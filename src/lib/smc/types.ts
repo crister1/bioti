@@ -1,0 +1,130 @@
+// BIÓTI SMC engine — core types
+export type Timeframe = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+export type Direction = "LONG" | "SHORT";
+export type Mode = "strict" | "frequency";
+export type AssetType = "crypto" | "forex" | "commodity" | "index" | "stock";
+
+export interface Candle {
+  ts: number; // ms epoch
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface TimeframeMatrix {
+  name: "A" | "B" | "C";
+  label: string;
+  ltf: Timeframe;
+  mtf: Timeframe;
+  htf: Timeframe;
+}
+
+export interface LiquidityPool {
+  price: number;
+  side: "BSL" | "SSL";
+  swept: boolean;
+  ts: number;
+}
+
+export interface OrderBlock {
+  high: number;
+  low: number;
+  mid: number;
+  direction: Direction;
+  ts: number;
+}
+
+export interface FairValueGap {
+  high: number;
+  low: number;
+  mid: number;
+  direction: Direction;
+  ts: number;
+}
+
+export type POIStatus = "VALID_PROTECTED" | "INVALID_INDUCEMENT" | "PENDING";
+
+export interface POI {
+  ob: OrderBlock;
+  fvg?: FairValueGap;
+  status: POIStatus;
+  label: "Protected Low" | "Protected High" | "Inducement";
+  inducementPrice?: number;
+}
+
+export interface CHoCHResult {
+  valid: boolean;
+  validationType: "BODY_CHOCH_STRICT" | "BODY_CHOCH_FREQUENCY" | "NONE";
+  preRaidLevel?: number;
+  sweepPrice?: number;
+  message: string;
+}
+
+export interface ChecklistRule {
+  key: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ConfluenceModule {
+  key: "CORE_SMC" | "SUPPLY_DEMAND" | "CRT" | "BREAKOUT_RETEST" | "HORIZONTAL_SR";
+  label: string;
+  points: number;
+  max: number;
+  passed: boolean;
+  detail: string;
+}
+
+export interface RRProfile {
+  profile: "A_VELOCITY" | "B_STRUCTURAL" | "NONE";
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  rr: number;
+}
+
+export type TradeStatus =
+  | "Waiting For Entry"
+  | "Execution Triggered"
+  | "Invalidated"
+  | "Setup Spoiled"
+  | "Dormant";
+
+export interface AnalysisResult {
+  symbol: string;
+  matrix: TimeframeMatrix;
+  mode: Mode;
+  direction: Direction;
+  currentPrice: number;
+  atr14: number;
+  entryAggressive: number; // Layer A — FVG 0.5
+  entryConservative: number; // Layer B — OB 0.5
+  stopLoss: number;
+  inducement: { price: number; state: "pending" | "swept" };
+  tp1: number;
+  tp2: number;
+  bsl: number;
+  ssl: number;
+  bslDistancePct: number;
+  sslDistancePct: number;
+  unsweptPools: number;
+  killzone: { name: "LONDON" | "NEW YORK" | "SILVER BULLET" | "OFF"; active: boolean };
+  checklist: ChecklistRule[];
+  confluence: {
+    modules: ConfluenceModule[];
+    total: number;
+    threshold: number;
+    triggered: boolean;
+  };
+  rr: RRProfile;
+  winRateProjection: number;
+  criticalFilterFailed: boolean;
+  failureReasons: string[];
+  tradeStatus: TradeStatus;
+  choch: CHoCHResult;
+  poi: POI;
+}
