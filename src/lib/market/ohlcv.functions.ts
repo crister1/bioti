@@ -1,0 +1,104 @@
+import { createServerFn } from "@tanstack/react-start";
+import type { Candle } from "@/lib/smc/types";
+
+type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+
+const MEXC_TF: Record<TF, string> = {
+  M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "60m", "4H": "4h", "1D": "1d",
+};
+const BITGET_TF: Record<TF, string> = {
+  M1: "1min", M5: "5min", M15: "15min", M30: "30min", "1H": "1h", "4H": "4h", "1D": "1day",
+};
+
+function normalizeCryptoSymbol(sym: string): string {
+  return sym.replace("/", "").toUpperCase();
+}
+
+async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const s = normalizeCryptoSymbol(symbol);
+  const url = `https://api.mexc.com/api/v3/klines?symbol=${s}&interval=${MEXC_TF[tf]}&limit=${Math.min(limit, 1000)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`MEXC ${res.status}`);
+  const rows = (await res.json()) as unknown[][];
+  return rows.map((r) => ({
+    ts: Number(r[0]),
+    open: Number(r[1]),
+    high: Number(r[2]),
+    low: Number(r[3]),
+    close: Number(r[4]),
+    volume: Number(r[5]),
+  }));
+}
+
+async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const s = normalizeCryptoSymbol(symbol);
+  const url = `https://api.bitget.com/api/v2/spot/market/candles?symbol=${s}&granularity=${BITGET_TF[tf]}&limit=${Math.min(limit, 1000)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Bitget ${res.status}`);
+  const j = (await res.json()) as { data: string[][] };
+  return (j.data ?? [])
+    .map((r) => ({
+      ts: Number(r[0]),
+      open: Number(r[1]),
+      high: Number(r[2]),
+      low: Number(r[3]),
+      close: Number(r[4]),
+      volume: Number(r[5]),
+    }))
+    .sort((a, b) => a.ts - b.ts);
+}
+
+export const getOhlcv = createServerFn({ method: "GET" })
+  .inputValidator((raw: unknown) => {
+    const d = raw as { symbol?: string; timeframe?: TF; limit?: number };
+    if (!d?.symbol || !d?.timeframe) throw new Error("symbol/timeframe required");
+    return { symbol: d.symbol, timeframe: d.timeframe, limit: d.limit ?? 500 };
+  })
+  .handler(async ({ data }) => {
+    try {
+      const candles = await fetchMexc(data.symbol, data.timeframe, data.limit);
+      if (candles.length > 0) return { source: "mexc", candles };
+    } catch (e) {
+      console.warn("[ohlcv] MEXC failed", (e as Error).message);
+    }
+    try {
+      const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
+      return { source: "bitget", candles };
+    } catch (e) {
+      console.error("[ohlcv] Bitget failed", (e as Error).message);
+      return { source: "none", candles: [] as Candle[] };
+    }
+  });
+
+// Pyth Hermes latest price for tradfi symbols. Feed IDs — public.
+const PYTH_FEEDS: Record<string, string> = {
+  "XAU/USD": "0x765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2",
+  "EUR/USD": "0xa995d00bb36a63cef7fd2c287dc105fc8f3d93779f062f09551b0af3e81ec30b",
+  "GBP/USD": "0x84c2dde9633d93d1bcad84e7dc41c9d56578b7ec52fabedc1f335d673df0a7c1",
+  "USD/JPY": "0xef2c98c804ba503c6a707e38be4dfbb16683775f195b091252bf24693042fd52",
+  "XTI/USD": "0xb84acd7cea56cef8f0836d5f4a1a5a05eeda66d13c0a08bda9e6b8fdfd67d5eb",
+  SPX: "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+  NDX: "0x92fe48f8cc7f3d34a3aecbb2f95c9c1a1e2fa5b8b3d3f5a3f0a1e4a0d3f2b3c4",
+  AAPL: "0x49f6b65cb1de6b10eaf75e7c03ca029c306d0357e91b5311b175084a5ad55688",
+  NVDA: "0xb1073854ed24cbc755dc527418f52b7d271f6cc967bbf8d8129112b18860a593",
+};
+
+export const getPythPrice = createServerFn({ method: "GET" })
+  .inputValidator((raw: unknown) => {
+    const d = raw as { symbol?: string };
+    if (!d?.symbol) throw new Error("symbol required");
+    return { symbol: d.symbol };
+  })
+  .handler(async ({ data }) => {
+    const id = PYTH_FEEDS[data.symbol];
+    if (!id) return { symbol: data.symbol, price: null, ts: Date.now() };
+    const url = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${id}`;
+    const res = await fetch(url);
+    if (!res.ok) return { symbol: data.symbol, price: null, ts: Date.now() };
+    const j = (await res.json()) as { parsed?: Array<{ price: { price: string; expo: number; conf: string; publish_time: number } }> };
+    const p = j.parsed?.[0]?.price;
+    if (!p) return { symbol: data.symbol, price: null, ts: Date.now() };
+    const price = Number(p.price) * Math.pow(10, p.expo);
+    const conf = Number(p.conf) * Math.pow(10, p.expo);
+    return { symbol: data.symbol, price, confidence: conf, ts: p.publish_time * 1000 };
+  });
