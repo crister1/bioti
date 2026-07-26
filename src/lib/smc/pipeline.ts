@@ -48,13 +48,22 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   const stopLoss = direction === "LONG" ? slRaw - slBuffer * 0.15 : slRaw + slBuffer * 0.15;
 
   const target = nearestTargetLiquidity(pools, entryB, direction);
-  const bsl = pools.filter((p) => p.side === "BSL").sort((a, b) => a.price - b.price)[0]?.price ?? last.close * 1.005;
-  const ssl = pools.filter((p) => p.side === "SSL").sort((a, b) => b.price - a.price)[0]?.price ?? last.close * 0.995;
+  // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
+  // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
+  const bslPool = pools
+    .filter((p) => p.side === "BSL" && !p.swept && p.price > last.close)
+    .sort((a, b) => a.price - b.price)[0];
+  const sslPool = pools
+    .filter((p) => p.side === "SSL" && !p.swept && p.price < last.close)
+    .sort((a, b) => b.price - a.price)[0];
+  const bsl = bslPool?.price ?? last.close * 1.005;
+  const ssl = sslPool?.price ?? last.close * 0.995;
   const tp2Fallback = target?.price ?? (direction === "LONG" ? bsl : ssl);
   const tp1Fallback = direction === "LONG" ? entryB + (tp2Fallback - entryB) * 0.6 : entryB - (entryB - tp2Fallback) * 0.6;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
-  const unsweptCount = pools.filter((p) => !p.swept).length;
+  // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
+  const unsweptCount = unsweptBeyond.length;
 
   const swingHigh = Math.max(...ltfCandles.slice(-50).map((c) => c.high));
   const swingLow = Math.min(...ltfCandles.slice(-50).map((c) => c.low));
