@@ -9,3 +9,4 @@ export * from "./confluence";
 export * from "./rr";
 export * from "./pipeline";
 export * from "./fixture";
+export * from "./backtest";
