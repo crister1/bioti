@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
@@ -7,8 +9,8 @@ import {
   ALL_MATRICES,
   MATRIX_C,
   formatMatrix,
-  generateFixtureCandles,
   processSMCStream,
+  type Candle,
   type Mode,
   type TimeframeMatrix,
 } from "@/lib/smc";
@@ -33,14 +35,50 @@ function AnalysisPage() {
   const [exchange, setExchange] = useState("MEXC");
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
-  const [seed, setSeed] = useState(42);
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
   const [engineOpen, setEngineOpen] = useState(true);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [source, setSource] = useState<string>("");
+  const [loading, setLoading] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState<number>(0);
+  const fetchOhlcv = useServerFn(getOhlcv);
+  const tick = useRef(0);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } });
+      setCandles(res.candles);
+      setSource(res.source);
+      setLastUpdate(Date.now());
+    } catch (e) {
+      console.error("[analysis] ohlcv error", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix]);
+  useEffect(() => {
+    const id = setInterval(() => { tick.current++; void load(); }, 15000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line
+  }, [symbol, matrix]);
 
   const analysis = useMemo(() => {
-    const candles = generateFixtureCandles(240, seed);
+    if (candles.length < 60) return null;
     return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, volumeMultiplier });
-  }, [symbol, matrix, mode, seed, volumeMultiplier]);
+  }, [candles, symbol, matrix, mode, volumeMultiplier]);
+
+  if (!analysis) {
+    return (
+      <AppShell title="Analysis" subtitle={loading ? "Loading live data…" : "Awaiting data"}>
+        <div className="mx-3 my-6 rounded-2xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+          {loading ? "Streaming candles from MEXC/Bitget…" : "No candles yet — tap refresh."}
+        </div>
+      </AppShell>
+    );
+  }
 
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
@@ -50,14 +88,14 @@ function AnalysisPage() {
   return (
     <AppShell
       title="Analysis"
-      subtitle={`SMC engine · ${matrix.ltf}`}
+      subtitle={source ? `Live via ${source.toUpperCase()} · ${matrix.ltf}` : `SMC engine · ${matrix.ltf}`}
       headerRight={
         <button
-          onClick={() => setSeed((s) => s + 1)}
+          onClick={() => void load()}
           className="h-9 w-9 rounded-full bg-card border border-border flex items-center justify-center"
           aria-label="Rescan"
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
         </button>
       }
     >
@@ -74,11 +112,17 @@ function AnalysisPage() {
       </div>
 
       <div className="mx-3 mb-3 grid grid-cols-4 gap-2">
-        <button onClick={() => setSeed((s) => s + 1)} className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan</button>
+        <button onClick={() => void load()} className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan</button>
         <button className="rounded-xl bg-primary text-primary-foreground py-2 text-[11px] font-semibold">Save plan</button>
         <button className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan Favs</button>
         <button className="rounded-xl border border-border bg-card py-2 text-[11px]">+ Add Fav</button>
       </div>
+
+      {lastUpdate ? (
+        <div className="mx-3 mb-2 text-[10px] text-muted-foreground text-right">
+          Last stream: {new Date(lastUpdate).toLocaleTimeString()} · auto 15s
+        </div>
+      ) : null}
 
       <div className="mx-3 mb-3 flex items-center justify-between text-[11px] text-muted-foreground">
         <span>Interpret</span>
