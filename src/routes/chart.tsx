@@ -55,6 +55,12 @@ function ChartPage() {
 
   useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix]);
 
+  useEffect(() => {
+    const id = setInterval(() => { void load(); }, 15000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line
+  }, [symbol, matrix]);
+
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
     return processSMCStream({ symbol, matrix, mode, ltfCandles: candles });
