@@ -1,11 +1,14 @@
-import type { AnalysisResult, Candle, Direction, Mode, TimeframeMatrix, ChecklistRule } from "./types";
+import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr, slBufferCrypto } from "./atr";
-import { buildLiquidityPools, distancePct, nearestTargetLiquidity, unsweptPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
-import { fibRetracement } from "./fib";
+import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
 import { calculateRR } from "./rr";
+import { buildTimeframeViews } from "./matrix";
+import { resolveBias } from "./bias";
+import { detectLiquiditySweep } from "./sweep";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -18,10 +21,35 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
-function inferDirection(candles: Candle[]): Direction {
-  const closes = candles.slice(-20).map((c) => c.close);
-  const first = closes[0]; const last = closes.at(-1) ?? first;
-  return last >= first ? "SHORT" : "LONG";
+/** Pick the best available OB/FVG POI, preferring HTF, then MTF, then LTF. */
+function resolvePOI(htf: Candle[], mtf: Candle[], ltf: Candle[], direction: Direction): { poi: POI; origin: string } {
+  const tiers: { name: string; candles: Candle[] }[] = [
+    { name: "HTF", candles: htf },
+    { name: "MTF", candles: mtf },
+    { name: "LTF", candles: ltf },
+  ];
+  for (const t of tiers) {
+    if (t.candles.length < 12) continue;
+    const poi = buildPOI(t.candles, direction);
+    if (poi.status === "VALID_PROTECTED") return { poi, origin: t.name };
+  }
+  return { poi: buildPOI(ltf, direction), origin: "LTF" };
+}
+
+/** Major recent swing high/low used as the TP2 magnet. */
+function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
+  const window = candles.slice(-Math.min(candles.length, 80));
+  const { highs, lows } = findSwings(window);
+  if (direction === "LONG") {
+    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
+    if (cands.length) return Math.max(...cands);
+    const hi = Math.max(...window.map((c) => c.high));
+    return hi > entry ? hi : null;
+  }
+  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
+  if (cands.length) return Math.min(...cands);
+  const lo = Math.min(...window.map((c) => c.low));
+  return lo < entry ? lo : null;
 }
 
 export interface ProcessInput {
@@ -34,20 +62,35 @@ export interface ProcessInput {
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
-  const direction = inferDirection(ltfCandles);
+  const views = buildTimeframeViews(matrix, ltfCandles);
   const last = ltfCandles.at(-1)!;
   const atr14 = atr(ltfCandles, 14);
+
+  // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
+  const bias = resolveBias(views.htf, views.mtf, mode);
+  const direction = bias.direction;
+
   const pools = buildLiquidityPools(ltfCandles);
-  const poi = buildPOI(ltfCandles, direction);
+
+  // ---- STEP 2: POI resolved from the HTF/MTF (never a raw LTF guess) -------
+  const { poi, origin: poiOrigin } = resolvePOI(views.htf, views.mtf, ltfCandles, direction);
+
+  // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
+  const sweep = detectLiquiditySweep(ltfCandles, direction);
   const choch = detectCHoCH(ltfCandles, direction, mode);
 
   const entryA = poi.fvg?.mid ?? poi.ob.mid;
   const entryB = poi.ob.mid;
-  const slRaw = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const slBuffer = slBufferCrypto(atr14);
-  const stopLoss = direction === "LONG" ? slRaw - slBuffer * 0.15 : slRaw + slBuffer * 0.15;
 
-  const target = nearestTargetLiquidity(pools, entryB, direction);
+  // ---- Stop loss: safest structural extreme + full 1.8x ATR buffer --------
+  const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const sweepExtreme = sweep.price;
+  const slAnchor = direction === "LONG"
+    ? Math.min(obExtreme || Infinity, sweepExtreme ?? Infinity)
+    : Math.max(obExtreme || -Infinity, sweepExtreme ?? -Infinity);
+  const safeAnchor = Number.isFinite(slAnchor) ? slAnchor : obExtreme;
+  const slBuffer = slBufferCrypto(atr14); // 1.8 x ATR
+  const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -58,29 +101,61 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     .sort((a, b) => b.price - a.price)[0];
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
-  const tp2Fallback = target?.price ?? (direction === "LONG" ? bsl : ssl);
-  const tp1Fallback = direction === "LONG" ? entryB + (tp2Fallback - entryB) * 0.6 : entryB - (entryB - tp2Fallback) * 0.6;
+
+  // ---- Targets: TP2 = major recent swing high/low, TP1 = 60% of TP2 -------
+  const tp2 = majorSwingTarget(views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
+    ?? (direction === "LONG" ? bsl : ssl);
+  const tp1 = entryB + (tp2 - entryB) * 0.6;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
   const unsweptCount = unsweptBeyond.length;
 
-  const swingHigh = Math.max(...ltfCandles.slice(-50).map((c) => c.high));
-  const swingLow = Math.min(...ltfCandles.slice(-50).map((c) => c.low));
-  const fibVal = fibRetracement(entryB, swingHigh, swingLow, direction);
-  const fibValid = fibVal >= 0.5;
+  // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
+  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
+  const fibWindow = fibSource.slice(-50);
+  const swingHigh = Math.max(...fibWindow.map((c) => c.high));
+  const swingLow = Math.min(...fibWindow.map((c) => c.low));
+  const fibVal = fibLevel(entryB, swingHigh, swingLow);
+  const zone = fibZone(fibVal);
+  const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
 
   const volMA5 = ltfCandles.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = last.volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
   const killzone = detectKillzone(last.ts);
 
+  // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
   const checklist: ChecklistRule[] = [
-    { key: "htf_bias", label: "HTF Bias Alignment", passed: true, detail: direction === "SHORT" ? "Bearish HTF" : "Bullish HTF" },
-    { key: "liq_sweep", label: "Liquidity Sweep", passed: !!choch.sweepPrice, detail: choch.sweepPrice ? `swept @ ${choch.sweepPrice.toFixed(2)}` : "no sweep yet" },
-    { key: "choch", label: "CHoCH (post-raid)", passed: choch.valid, detail: choch.valid ? choch.message : "no valid pre-raid break" },
-    { key: "loading_zone", label: "Loading Zone + Inducement", passed: poi.status === "VALID_PROTECTED", detail: poi.inducementPrice ? `OB ok · IDM @ ${poi.inducementPrice.toFixed(4)}` : "no protected zone" },
-    { key: "premium_discount", label: "Discount/Premium (≥ 0.5)", passed: fibValid, detail: `Fib ${(fibVal * 100).toFixed(0)}%` },
+    {
+      key: "htf_bias",
+      label: "HTF Bias Alignment",
+      passed: true,
+      detail: bias.counterTrendAllowed
+        ? `${bias.htfBias} HTF · counter-trend ${direction} unlocked`
+        : `${bias.htfReason} → ${direction} only`,
+    },
+    {
+      key: "liq_sweep",
+      label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
+      passed: sweep.swept,
+      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+    },
+    { key: "choch", label: `CHoCH (post-raid · ${mode})`, passed: choch.valid, detail: choch.valid ? choch.message : choch.message },
+    {
+      key: "loading_zone",
+      label: `Loading Zone + Inducement (${poiOrigin} POI)`,
+      passed: poi.status === "VALID_PROTECTED",
+      detail: poi.inducementPrice
+        ? `${poi.label} · IDM ${direction === "LONG" ? "above" : "below"} @ ${poi.inducementPrice.toFixed(4)}`
+        : "no protected zone",
+    },
+    {
+      key: "premium_discount",
+      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
+      passed: fibValid,
+      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}`,
+    },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
@@ -97,7 +172,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     horizontalSR: fibValid && atr14 > 0 && Math.abs(entryB - swingLow) / atr14 < 8,
   });
 
-  const rr = calculateRR({
+  const rrProfile = calculateRR({
     entry: entryB,
     direction,
     crtActive,
@@ -105,10 +180,21 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     crtWickExtreme: direction === "LONG" ? Math.min(...ltfCandles.slice(-3).map((c) => c.low)) : Math.max(...ltfCandles.slice(-3).map((c) => c.high)),
     structuralSwing: direction === "LONG" ? poi.ob.low : poi.ob.high,
   });
+  // The executed plan always uses the ATR-buffered SL and the swing-based TP2.
+  const risk = Math.abs(entryB - stopLoss);
+  const rr = {
+    ...rrProfile,
+    entry: entryB,
+    stopLoss,
+    tp1,
+    tp2,
+    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
+  };
 
   const failureReasons: string[] = [];
-  if (!checklist[1].passed) failureReasons.push("No liquidity raid detected");
+  if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
+  if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — invalidated`);
 
@@ -124,15 +210,21 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     entryAggressive: entryA,
     entryConservative: entryB,
     stopLoss,
-    inducement: { price: poi.inducementPrice ?? 0, state: "pending" },
-    tp1: rr.tp1 || tp1Fallback,
-    tp2: rr.tp2 || tp2Fallback,
+    inducement: { price: poi.inducementPrice ?? 0, state: sweep.swept ? "swept" : "pending" },
+    tp1,
+    tp2,
     bsl,
     ssl,
     bslDistancePct: distancePct(last.close, bsl),
     sslDistancePct: distancePct(last.close, ssl),
     unsweptPools: unsweptCount,
     killzone,
+    htfBias: bias.htfBias,
+    biasReason: bias.htfReason,
+    counterTrendAllowed: bias.counterTrendAllowed,
+    counterTrendReason: bias.counterTrendReason,
+    fibLevel: fibVal,
+    fibZone: zone,
     checklist,
     confluence,
     rr,
