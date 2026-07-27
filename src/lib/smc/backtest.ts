@@ -10,6 +10,8 @@ export interface BacktestTrade {
   tp: number;
   exit: number;
   outcome: "WIN" | "LOSS";
+  /** True when the win came from TP1 (M1 / M15 fast-target rule). */
+  hitTP1: boolean;
   r: number;
 }
 
@@ -21,6 +23,8 @@ export interface BacktestResult {
   avgR: number;
   equityCurve: { ts: number; equity: number }[];
   filteredSetups: number;
+  /** Trades closed as a win at TP1 (M1 / M15 timeframes). */
+  tp1Hits: number;
 }
 
 export interface BacktestOptions {
@@ -40,35 +44,43 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let filtered = 0;
+  // M1 and M15 execution timeframes: no un-swept liquidity beyond SL, and TP1 counts as a win.
+  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M15";
 
   for (let i = window; i < candles.length - 20; i += step) {
     const slice = candles.slice(i - window, i);
     const res = processSMCStream({ symbol, matrix, mode, ltfCandles: slice });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
+    // M1/M15: reject any setup that still has un-swept liquidity pools beyond the stop loss.
+    if (fastTF && res.unsweptPools > 0) { filtered++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
+    const tp1 = res.tp1;
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk)) continue;
     const dir = res.direction;
     let outcome: "WIN" | "LOSS" | null = null;
     let exit = entry;
     let exitTs = candles[i].ts;
+    let hitTP1 = false;
     for (let j = i; j < Math.min(i + 60, candles.length); j++) {
       const c = candles[j];
       if (dir === "LONG") {
         if (c.low <= sl) { outcome = "LOSS"; exit = sl; exitTs = c.ts; break; }
+        if (fastTF && c.high >= tp1) { outcome = "WIN"; hitTP1 = true; exit = tp1; exitTs = c.ts; break; }
         if (c.high >= tp) { outcome = "WIN"; exit = tp; exitTs = c.ts; break; }
       } else {
         if (c.high >= sl) { outcome = "LOSS"; exit = sl; exitTs = c.ts; break; }
+        if (fastTF && c.low <= tp1) { outcome = "WIN"; hitTP1 = true; exit = tp1; exitTs = c.ts; break; }
         if (c.low <= tp) { outcome = "WIN"; exit = tp; exitTs = c.ts; break; }
       }
     }
     if (!outcome) continue;
-    const r = outcome === "WIN" ? Math.abs(tp - entry) / risk : -1;
+    const r = outcome === "WIN" ? Math.abs(exit - entry) / risk : -1;
     equity += r;
-    trades.push({ ts: candles[i].ts, direction: dir, entry, sl, tp, exit, outcome, r });
+    trades.push({ ts: candles[i].ts, direction: dir, entry, sl, tp, exit, outcome, hitTP1, r });
     equityCurve.push({ ts: exitTs, equity });
   }
 
@@ -84,5 +96,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     filteredSetups: filtered,
+    tp1Hits: trades.filter((t) => t.hitTP1).length,
   };
 }
