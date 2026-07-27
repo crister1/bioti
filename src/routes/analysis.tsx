@@ -134,6 +134,15 @@ function AnalysisPage() {
         </button>
       </div>
 
+      {analysis.counterTrendAllowed ? (
+        <div className="mx-3 mb-3 rounded-2xl border border-bull/40 bg-bull/10 p-4">
+          <div className="flex items-center gap-2 text-bull font-semibold text-sm">
+            <CircleCheck className="h-4 w-4" /> Counter-trend unlocked — {analysis.direction}
+          </div>
+          <p className="mt-1 text-[11px] text-bull/90">{analysis.counterTrendReason}</p>
+        </div>
+      ) : null}
+
       {analysis.criticalFilterFailed ? (
         <div className="mx-3 mb-3 rounded-2xl border border-bear/40 bg-bear/10 p-4">
           <div className="flex items-center gap-2 text-bear font-semibold text-sm">
@@ -155,20 +164,25 @@ function AnalysisPage() {
           </Chip>
           <Chip>{analysis.tradeStatus}</Chip>
           <Chip>POI: OB + IDM</Chip>
-          <Chip>SL buf 0.15%</Chip>
+          <Chip>SL buf 1.8× ATR</Chip>
+          <Chip className={analysis.fibZone === "PREMIUM" ? "text-bear border-bear/40" : "text-bull border-bull/40"}>
+            {analysis.fibZone} {(analysis.fibLevel * 100).toFixed(0)}%
+          </Chip>
           <Chip>{formatMatrix(matrix)}</Chip>
         </div>
 
         <dl className="mt-3 divide-y divide-border text-[12px]">
           <Row label="Pair"><span>{symbol.replace("/", "")}</span></Row>
           <Row label="Direction"><span className={analysis.direction === "SHORT" ? "text-bear" : "text-bull"}>{analysis.direction}</span></Row>
+          <Row label="HTF Bias"><span className={analysis.htfBias === "SHORT" ? "text-bear" : "text-bull"}>{analysis.htfBias} · {analysis.biasReason}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="Entry A · Aggressive (FVG 0.5)"><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
           <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
-          <Row label="Stop Loss"><span className="tabular-nums text-bull">{fmt(analysis.stopLoss)}</span></Row>
+          <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
-          <Row label="Take Profit 2"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
+          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
+          <Row label="Take Profit 2 (major swing)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
+          <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
           <Row label="ATR (14)"><span className="tabular-nums">{analysis.atr14.toFixed(4)}</span></Row>
           <Row label="Un-swept pools beyond SL"><span className="tabular-nums text-warn">{analysis.unsweptPools}</span></Row>
