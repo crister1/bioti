@@ -113,6 +113,12 @@ export interface AnalysisResult {
   sslDistancePct: number;
   unsweptPools: number;
   killzone: { name: "LONDON" | "NEW YORK" | "SILVER BULLET" | "OFF"; active: boolean };
+  htfBias: Direction;
+  biasReason: string;
+  counterTrendAllowed: boolean;
+  counterTrendReason: string;
+  fibLevel: number;
+  fibZone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
   checklist: ChecklistRule[];
   confluence: {
     modules: ConfluenceModule[];
