@@ -1,40 +1,31 @@
 import type { Candle, CHoCHResult, Direction, Mode } from "./types";
 import { findSwings } from "./liquidity";
+import { detectLiquiditySweep } from "./sweep";
 
-function detectWickSweep(candles: Candle[], preRaidLevel: number, direction: Direction): { sweptAt: number; sweepPrice: number } | null {
-  for (let i = 2; i < candles.length; i++) {
-    const c = candles[i];
-    if (direction === "SHORT") {
-      if (c.high > preRaidLevel && c.close <= preRaidLevel) return { sweptAt: i, sweepPrice: c.high };
-    } else {
-      if (c.low < preRaidLevel && c.close >= preRaidLevel) return { sweptAt: i, sweepPrice: c.low };
-    }
-  }
-  return null;
-}
-
+/**
+ * FREQUENCY MODE — Signature A (shared wick-only raid) + Signature B (body close through
+ * the EXACT minor swing that immediately preceded the raid).
+ */
 function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
-  const { highs, lows } = findSwings(candles);
-  const preRaidLevel = direction === "SHORT" ? candles[highs.at(-1) ?? -1]?.high : candles[lows.at(-1) ?? -1]?.low;
-  if (preRaidLevel == null) return { valid: false, validationType: "NONE", message: "No pre-raid anchor found" };
-  const sweep = detectWickSweep(candles, preRaidLevel, direction);
-  if (!sweep) return { valid: false, validationType: "NONE", preRaidLevel, message: "Whales haven't raided the honey pot yet" };
+  const sweep = detectLiquiditySweep(candles, direction);
+  if (!sweep.swept || sweep.index == null) {
+    return { valid: false, validationType: "NONE", message: "Whales haven't raided the honey pot yet" };
+  }
+  const preRaidOpposite = sweep.preRaidMinor;
+  if (preRaidOpposite == null) {
+    return { valid: false, validationType: "NONE", preRaidLevel: sweep.level, sweepPrice: sweep.price, message: "No pre-raid minor level" };
+  }
 
-  const preRaidOpposite = direction === "SHORT"
-    ? lows.filter((i) => i < sweep.sweptAt).map((i) => candles[i].low).at(-1)
-    : highs.filter((i) => i < sweep.sweptAt).map((i) => candles[i].high).at(-1);
-  if (preRaidOpposite == null) return { valid: false, validationType: "NONE", preRaidLevel, message: "No pre-raid minor level" };
-
-  for (let i = sweep.sweptAt + 1; i < candles.length; i++) {
+  for (let i = sweep.index + 1; i < candles.length; i++) {
     const c = candles[i];
     if (direction === "SHORT" && c.close < preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.sweepPrice, message: "A+ still valid" };
+      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid" };
     }
     if (direction === "LONG" && c.close > preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.sweepPrice, message: "A+ still valid" };
+      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid" };
     }
   }
-  return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.sweepPrice, message: "Sweep locked, awaiting body close" };
+  return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "Sweep locked, awaiting body close" };
 }
 
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
