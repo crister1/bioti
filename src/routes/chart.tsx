@@ -124,6 +124,11 @@ function ChartPage() {
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
       <div className="px-3 space-y-3">
+        {analysis?.counterTrendAllowed ? (
+          <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-400">
+            Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason}
+          </div>
+        ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
           <div className="grid grid-cols-3 gap-2 text-xs">
             <select className="bg-background border border-border rounded-lg px-2 py-2" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
@@ -142,7 +147,8 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
               <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
-              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100</span>
+              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Trigger ≥75</span>
+              <span className="text-muted-foreground">· {analysis.fibZone}</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
           ) : null}

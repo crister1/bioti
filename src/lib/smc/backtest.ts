@@ -1,5 +1,6 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { processSMCStream } from "./pipeline";
+import { CONFLUENCE_THRESHOLD } from "./confluence";
 
 export interface BacktestTrade {
   ts: number;
@@ -43,7 +44,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   for (let i = window; i < candles.length - 20; i += step) {
     const slice = candles.slice(i - window, i);
     const res = processSMCStream({ symbol, matrix, mode, ltfCandles: slice });
-    if (!res.confluence.triggered) { filtered++; continue; }
+    // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
+    if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;

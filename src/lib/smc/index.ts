@@ -3,6 +3,8 @@ export * from "./matrix";
 export * from "./atr";
 export * from "./liquidity";
 export * from "./choch";
+export * from "./sweep";
+export * from "./bias";
 export * from "./pois";
 export * from "./fib";
 export * from "./confluence";
