@@ -186,11 +186,12 @@ function ChartPage() {
             </div>
           </div>
           {backtest ? (
-            <div className="grid grid-cols-4 gap-2 text-center text-xs">
+            <div className="grid grid-cols-5 gap-2 text-center text-xs">
               <Stat label="Trades" value={String(backtest.totalTrades)} />
               <Stat label="Win %" value={backtest.winRate.toFixed(1)} accent={backtest.winRate >= 60 ? "green" : "red"} />
               <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
               <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
+              <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
             </div>
           ) : <p className="text-xs text-muted-foreground">Load enough candles to run backtest.</p>}
           {strictVsFreq ? (
