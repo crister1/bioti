@@ -148,6 +148,7 @@ function AnalysisPage() {
             <CircleCheck className="h-4 w-4" /> Counter-trend unlocked — {analysis.direction}
           </div>
           <p className="mt-1 text-[11px] text-bull/90">{analysis.counterTrendReason}</p>
+          <p className="mt-1 text-[10px] text-bull/70">Bias source: {analysis.biasTimeframe} MTF</p>
         </div>
       ) : null}
 
