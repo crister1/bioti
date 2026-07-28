@@ -57,17 +57,28 @@ export interface ProcessInput {
   matrix: TimeframeMatrix;
   mode: Mode;
   ltfCandles: Candle[];
+  /** Native MTF candles from the data provider. Falls back to aggregation when absent. */
+  mtfCandles?: Candle[];
+  /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
+  htfCandles?: Candle[];
   volumeMultiplier?: number;
 }
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
-  const views = buildTimeframeViews(matrix, ltfCandles);
+  const aggregated = buildTimeframeViews(matrix, ltfCandles);
+  // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
+  // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
+  const views = {
+    ltf: ltfCandles,
+    mtf: (input.mtfCandles?.length ?? 0) >= 30 ? input.mtfCandles! : aggregated.mtf,
+    htf: (input.htfCandles?.length ?? 0) >= 30 ? input.htfCandles! : aggregated.htf,
+  };
   const last = ltfCandles.at(-1)!;
   const atr14 = atr(ltfCandles, 14);
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
-  const bias = resolveBias(views.htf, views.mtf, mode);
+  const bias = resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf });
   const direction = bias.direction;
 
   const pools = buildLiquidityPools(ltfCandles);
@@ -130,9 +141,11 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: true,
+      passed: bias.htfBias !== "RANGING" || bias.counterTrendAllowed,
       detail: bias.counterTrendAllowed
-        ? `${bias.htfBias} HTF · counter-trend ${direction} unlocked`
+        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
+        : bias.htfBias === "RANGING"
+        ? `${bias.htfReason} — no directional mandate`
         : `${bias.htfReason} → ${direction} only`,
     },
     {
@@ -192,6 +205,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   };
 
   const failureReasons: string[] = [];
+  if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
@@ -221,6 +235,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     killzone,
     htfBias: bias.htfBias,
     biasReason: bias.htfReason,
+    biasTimeframe: bias.biasTimeframe,
     counterTrendAllowed: bias.counterTrendAllowed,
     counterTrendReason: bias.counterTrendReason,
     fibLevel: fibVal,

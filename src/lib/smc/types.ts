@@ -1,6 +1,8 @@
 // BIÓTI SMC engine — core types
 export type Timeframe = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 export type Direction = "LONG" | "SHORT";
+/** HTF read can legitimately be non-directional. */
+export type BiasDirection = Direction | "RANGING";
 export type Mode = "strict" | "frequency";
 export type AssetType = "crypto" | "forex" | "commodity" | "index" | "stock";
 
@@ -113,8 +115,10 @@ export interface AnalysisResult {
   sslDistancePct: number;
   unsweptPools: number;
   killzone: { name: "LONDON" | "NEW YORK" | "SILVER BULLET" | "OFF"; active: boolean };
-  htfBias: Direction;
+  htfBias: BiasDirection;
   biasReason: string;
+  /** Timeframe the tradable direction was read from (HTF, or MTF when counter-trend unlocks). */
+  biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
   fibLevel: number;

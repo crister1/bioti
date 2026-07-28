@@ -1,63 +1,37 @@
-# BIÓTI — SMC Trading Dashboard Build Plan
+## What that line actually means
 
-Full spec is ~2 weeks of engineering. I'll ship in 4 phases so each turn delivers a working, testable slice instead of one broken mega-commit. Analysis page is priority; Trade page stays blank per your ask.
+"SHORT · Bearish HTF — price pinned below range equilibrium" is **not** the Fibonacci premium/discount gate. It comes from the fallback branch in `src/lib/smc/bias.ts` (`structuralBias`): when the HTF candles don't produce a clean higher-high + higher-low or lower-high + lower-low pair, the code falls back to comparing the last close to the midpoint of the HTF range `(highest high + lowest low) / 2`. Below midpoint = SHORT, above = LONG.
 
----
+You're right that this is the wrong way to decide bias. Two real problems behind it:
 
-## Phase 1 (this turn) — Foundation + Analysis page
+1. **The fallback is a range-position read, not a trend read.** It can print "Bearish HTF" during a bullish pullback simply because price sits in the lower half of the lookback window.
+2. **The HTF candles are synthetic.** `processSMCStream` builds the HTF/MTF series by aggregating the LTF stream (`buildTimeframeViews`). On Matrix B (M5 → 1H → 4H) each 4H candle needs 48 M5 bars, so a 500-bar M5 fetch yields only ~10 usable 4H candles — below the threshold `findSwings` needs to see two clean swing pairs, which is exactly why it keeps landing in the equilibrium fallback.
 
-**Backend**
-- Enable Lovable Cloud (Postgres + edge/server functions + secrets).
-- Tables: `watchlist_assets`, `trade_journal`, `ohlcv_cache`, `pyth_cache`, `analysis_cache`, `user_settings`. RLS + grants per policy.
+## The fix
 
-**Design system** (`src/styles.css`)
-- AMOLED dark: `--background: oklch(0.02 0 0)`, deep card `oklch(0.08 0.005 250)`, primary emerald `oklch(0.72 0.18 155)`, danger `oklch(0.65 0.22 27)`, muted borders. Inter font via `<link>` in `__root`. Semantic tokens only.
+### 1. Fetch native HTF and MTF candles
+Extend the market layer so Analysis and Chart request the matrix's real MTF and HTF series (1H, 4H, 1D from MEXC/Bitget/Pyth) instead of aggregating the LTF stream. Pass them into `processSMCStream` as first-class inputs; keep aggregation only as a fallback when a provider can't serve that timeframe.
 
-**Mobile shell**
-- Sticky top header (hamburger + BIÓTI logo + page title).
-- Fixed bottom tab bar: Market · Chart · Analysis · AI · Trade · Profile (6 icons, active = emerald).
-- Routes: `/` → Market (watchlist), `/chart`, `/analysis`, `/ai`, `/trade` (blank placeholder), `/profile`.
+### 2. Rewrite bias as a trend read
+Replace `structuralBias` with a swing-structure engine on the HTF series:
 
-**Analysis page (full)**
-- Symbol / exchange / timeframe selectors with the strict 3-tier matrix auto-lock (M1→M15→1H · M5→1H→4H · M15→1H→1D).
-- Scan / Save plan / Scan Favs / Add Fav actions. STRICT ↔ FREQUENCY toggle.
-- Critical filter red banner when rules fail.
-- Current Setup table (Pair, Direction, LTF/MTF/HTF, Entry A aggressive FVG 0.5, Entry B conservative OB 0.5, SL, IDM, TP1, TP2, live price, ATR, un-swept pools, trade status).
-- **Matrix Confluence progress bar** bound to 0–100 score, header text "Filtered — X/100 Matrix Score" or "Execution Triggered — X/100".
-- 6-rule SMC checklist + 4 new confluence nodes (S&D +20, CRT +15, BR +15, S&R +15).
-- Win-rate projection, killzone (London/NY/Silver Bullet), BSL/SSL distance %.
-- Engine Settings drawer at bottom: volume mult, Fib window, London/NY killzones, news blackout, verify SL liquidity toggle, strict-mode switch.
+- Map confirmed swing highs/lows (body-close confirmed, consistent with the strict-mode rule already in `choch.ts`).
+- **Bullish** = last confirmed break of structure was a close above the prior swing high, and the most recent swing low is higher than the one before it.
+- **Bearish** = last confirmed BOS was a close below the prior swing low, and the most recent swing high is lower than the one before it.
+- **No confirmed BOS in the lookback** → bias is `RANGING`, not a coin flip on the midpoint. A ranging HTF produces a neutral verdict and the checklist reports "HTF ranging — no directional mandate" instead of forcing LONG/SHORT.
 
-**SMC engine (TypeScript, modular, tested-shape)**
-- `src/lib/smc/` : `matrix.ts` (3-tier), `liquidity.ts` (BSL/SSL invert), `choch.ts` (strict + frequency two-signature), `pois.ts` (No-Sweep-No-POI), `fib.ts`, `atr.ts`, `pipeline.ts` (`processSMCStream()`), `confluence.ts` (5 modules, 100pt), `rr.ts` (Profile A velocity 1:5 / Profile B structural 1:3).
-- Pure functions on candle arrays; runs on server fn + client with same code.
+Reasons become explicit, e.g. "Bearish 4H — close below swing low @ 62,140, lower high confirmed".
 
-## Phase 2 — Chart page + live data + backtest
+### 3. Counter-trend routes bias to the 1H
+Keep the existing unlock rule (HTF sweeps a major extreme + MTF prints an opposing CHoCH). When `counterTrendAllowed` is true, the tradable direction is taken from the **MTF (1H) structure read**, not just a flip of the HTF label — so the green banner reflects what the 1H is actually doing. The raw `htfBias` stays reported separately for transparency.
 
-- MEXC WS (primary) + Bitget REST fallback for crypto OHLCV; Pyth Hermes WS for forex/commodities/indices/stocks. Server functions `getOhlcv`, `getLivePrice`. `ohlcv_cache` table + cron caching via `pg_cron` calling `/api/public/cache-refresh`.
-- Chart page with **TradingView Lightweight Charts**, symbol/exchange/TF selectors matching Analysis, overlays for OB / FVG / entries / SL / TP1 / TP2 / IDM, setup checklist sidebar.
-- Backtest engine at bottom of chart: up to 50k candles, strict vs frequency toggle, outputs win rate, PF, trades, avg R, equity curve, Body-close vs Wick CHoCH comparison.
-
-## Phase 3 — AI Interpreter + Volume pipeline
-
-- `/ai` page: "SMC Newbie Interpreter" chat, streaming via `google/gemini-2.5-flash`, server route `src/routes/api/chat.ts`. System prompt: whale/small-fish analogies, "bus already left the station" for invalid, TAKE/SKIP/WAIT verdict, Honey Pot distance, confidence score. Server-cached structural analysis per symbol.
-- Volume pipeline server fns computing RVOL, CVD/implied delta, institutional surge (RVOL ≥ 2.10× + 3:1 imbalance). Endpoint `/api/v1/smc-volume?symbol=&type=`. Ring buffers per asset, 60-min rolling.
-
-## Phase 4 — Market + Profile + polish
-
-- Market/Watchlist page: promo gradient banner ("Love BIÓTI?"), collapsible sections Crypto / Stocks / Commodities / Forex, MarketRow with icon, ticker, name, price, %chg (green/red), add-list, favorites.
-- Profile page: BIÓTI Trader card (strict mode · N/6 rules), Trade Journal list, **CSV export**.
-- Search 1500+ pairs modal on Chart/Analysis selectors (Crypto/Forex/Comm./Idx./Stock tabs).
-- Head metadata per route, sitemap.xml, robots.txt.
-
----
+### 4. UI
+- Analysis + Chart "HTF Bias" row shows the actual bias timeframe (`4H`, `1D`) next to the direction, and the new reason string.
+- `RANGING` renders neutral (muted, not red/green) and the verdict falls to WAIT.
+- Counter-trend green banner gains "Bias source: 1H MTF".
 
 ## Technical notes
 
-- Fonts: Inter via `<link>` in `__root.tsx` head, never `@import` in CSS.
-- All state-driving SMC logic is pure and lives in `src/lib/smc/*` so the same code powers Analysis UI, backtest, and AI context.
-- No mocks in shipped Analysis: it consumes the real engine over cached OHLCV. Phase 1 seeds `ohlcv_cache` with a BTCUSDT M15 fixture so the page renders real numbers before the WS lands in phase 2.
-- Trade page: intentionally blank placeholder ("Coming soon") per your instruction.
-- AI Interpreter uses `google/gemini-2.5-flash`, chat-route streaming pattern, deterministic per-symbol cache.
-
-Starting Phase 1 immediately after you approve.
+- Files: `src/lib/smc/bias.ts` (rewrite), `src/lib/smc/pipeline.ts` (accept native MTF/HTF inputs, thread `biasTimeframe`), `src/lib/smc/types.ts` (`Direction | "RANGING"` on the bias result, `biasTimeframe` field), `src/lib/market/ohlcv.functions.ts` (multi-timeframe fetch), `src/routes/analysis.tsx`, `src/routes/chart.tsx`.
+- The Fibonacci premium/discount gate in `fib.ts` is unchanged — it stays purely an entry-location filter (LONG < 0.50, SHORT > 0.50) and never feeds bias.
+- Extra timeframe fetches go through the existing server-side cache so no new rate-limit pressure.

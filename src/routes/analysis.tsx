@@ -38,6 +38,8 @@ function AnalysisPage() {
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
   const [engineOpen, setEngineOpen] = useState(true);
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
+  const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
@@ -47,8 +49,14 @@ function AnalysisPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } });
+      const [res, mtfRes, htfRes] = await Promise.all([
+        fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.mtf, limit: 300 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.htf, limit: 300 } }),
+      ]);
       setCandles(res.candles);
+      setMtfCandles(mtfRes.candles);
+      setHtfCandles(htfRes.candles);
       setSource(res.source);
       setLastUpdate(Date.now());
     } catch (e) {
@@ -67,8 +75,8 @@ function AnalysisPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, volumeMultiplier });
-  }, [candles, symbol, matrix, mode, volumeMultiplier]);
+    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles, volumeMultiplier });
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier]);
 
   if (!analysis) {
     return (
@@ -140,6 +148,7 @@ function AnalysisPage() {
             <CircleCheck className="h-4 w-4" /> Counter-trend unlocked — {analysis.direction}
           </div>
           <p className="mt-1 text-[11px] text-bull/90">{analysis.counterTrendReason}</p>
+          <p className="mt-1 text-[10px] text-bull/70">Bias source: {analysis.biasTimeframe} MTF</p>
         </div>
       ) : null}
 
@@ -174,7 +183,12 @@ function AnalysisPage() {
         <dl className="mt-3 divide-y divide-border text-[12px]">
           <Row label="Pair"><span>{symbol.replace("/", "")}</span></Row>
           <Row label="Direction"><span className={analysis.direction === "SHORT" ? "text-bear" : "text-bull"}>{analysis.direction}</span></Row>
-          <Row label="HTF Bias"><span className={analysis.htfBias === "SHORT" ? "text-bear" : "text-bull"}>{analysis.htfBias} · {analysis.biasReason}</span></Row>
+          <Row label={`HTF Bias (${matrix.htf})`}>
+            <span className={analysis.htfBias === "SHORT" ? "text-bear" : analysis.htfBias === "LONG" ? "text-bull" : "text-muted-foreground"}>
+              {analysis.htfBias} · {analysis.biasReason}
+            </span>
+          </Row>
+          <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="Entry A · Aggressive (FVG 0.5)"><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
           <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>

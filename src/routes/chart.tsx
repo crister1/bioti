@@ -34,6 +34,8 @@ function ChartPage() {
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
+  const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [backtestSize, setBacktestSize] = useState(1000);
@@ -43,8 +45,14 @@ function ChartPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } });
+      const [res, mtfRes, htfRes] = await Promise.all([
+        fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.mtf, limit: 300 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.htf, limit: 300 } }),
+      ]);
       setCandles(res.candles);
+      setMtfCandles(mtfRes.candles);
+      setHtfCandles(htfRes.candles);
       setSource(res.source);
     } catch (e) {
       console.error(e);
@@ -63,8 +71,8 @@ function ChartPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles });
-  }, [candles, symbol, matrix, mode]);
+    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles });
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode]);
 
   // Render lightweight-chart
   useEffect(() => {
@@ -126,7 +134,7 @@ function ChartPage() {
       <div className="px-3 space-y-3">
         {analysis?.counterTrendAllowed ? (
           <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-400">
-            Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason}
+            Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason} Bias source: {analysis.biasTimeframe} MTF.
           </div>
         ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
