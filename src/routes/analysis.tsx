@@ -182,7 +182,12 @@ function AnalysisPage() {
         <dl className="mt-3 divide-y divide-border text-[12px]">
           <Row label="Pair"><span>{symbol.replace("/", "")}</span></Row>
           <Row label="Direction"><span className={analysis.direction === "SHORT" ? "text-bear" : "text-bull"}>{analysis.direction}</span></Row>
-          <Row label="HTF Bias"><span className={analysis.htfBias === "SHORT" ? "text-bear" : "text-bull"}>{analysis.htfBias} · {analysis.biasReason}</span></Row>
+          <Row label={`HTF Bias (${matrix.htf})`}>
+            <span className={analysis.htfBias === "SHORT" ? "text-bear" : analysis.htfBias === "LONG" ? "text-bull" : "text-muted-foreground"}>
+              {analysis.htfBias} · {analysis.biasReason}
+            </span>
+          </Row>
+          <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="Entry A · Aggressive (FVG 0.5)"><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
           <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
