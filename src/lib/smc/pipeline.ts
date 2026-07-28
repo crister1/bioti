@@ -205,6 +205,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   };
 
   const failureReasons: string[] = [];
+  if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
