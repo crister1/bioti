@@ -143,14 +143,23 @@ const PYTH_FEEDS: Record<string, string> = {
 
 export const getPythPrice = createServerFn({ method: "GET" })
   .inputValidator((raw: unknown) => {
-    const d = raw as { symbol?: string };
+    const d = raw as { symbol?: string; feedId?: string };
     if (!d?.symbol) throw new Error("symbol required");
-    return { symbol: d.symbol };
+    return { symbol: d.symbol, feedId: d.feedId };
   })
   .handler(async ({ data }) => {
-    const id = PYTH_FEEDS[data.symbol];
+    let id = data.feedId ?? PYTH_FEEDS[data.symbol];
+    if (!id) {
+      // Fall back to the Hermes feed registry so any listed asset resolves.
+      const q = data.symbol.replace("/", "");
+      const r = await fetch(`https://hermes.pyth.network/v2/price_feeds?query=${encodeURIComponent(q)}`);
+      if (r.ok) {
+        const feeds = (await r.json()) as Array<{ id: string; attributes?: { display_symbol?: string } }>;
+        id = (feeds.find((f) => f.attributes?.display_symbol === data.symbol) ?? feeds[0])?.id;
+      }
+    }
     if (!id) return { symbol: data.symbol, price: null, ts: Date.now() };
-    const url = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${id}`;
+    const url = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${id.startsWith("0x") ? id : `0x${id}`}`;
     const res = await fetch(url);
     if (!res.ok) return { symbol: data.symbol, price: null, ts: Date.now() };
     const j = (await res.json()) as { parsed?: Array<{ price: { price: string; expo: number; conf: string; publish_time: number } }> };
