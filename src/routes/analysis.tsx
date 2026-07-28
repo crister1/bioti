@@ -38,6 +38,8 @@ function AnalysisPage() {
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
   const [engineOpen, setEngineOpen] = useState(true);
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
+  const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
@@ -47,8 +49,14 @@ function AnalysisPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } });
+      const [res, mtfRes, htfRes] = await Promise.all([
+        fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.mtf, limit: 300 } }),
+        fetchOhlcv({ data: { symbol, timeframe: matrix.htf, limit: 300 } }),
+      ]);
       setCandles(res.candles);
+      setMtfCandles(mtfRes.candles);
+      setHtfCandles(htfRes.candles);
       setSource(res.source);
       setLastUpdate(Date.now());
     } catch (e) {
@@ -67,8 +75,8 @@ function AnalysisPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, volumeMultiplier });
-  }, [candles, symbol, matrix, mode, volumeMultiplier]);
+    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles, volumeMultiplier });
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier]);
 
   if (!analysis) {
     return (
