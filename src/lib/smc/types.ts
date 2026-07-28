@@ -115,8 +115,10 @@ export interface AnalysisResult {
   sslDistancePct: number;
   unsweptPools: number;
   killzone: { name: "LONDON" | "NEW YORK" | "SILVER BULLET" | "OFF"; active: boolean };
-  htfBias: Direction;
+  htfBias: BiasDirection;
   biasReason: string;
+  /** Timeframe the tradable direction was read from (HTF, or MTF when counter-trend unlocks). */
+  biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
   fibLevel: number;
