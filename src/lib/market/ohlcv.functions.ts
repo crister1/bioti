@@ -48,13 +48,71 @@ async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candl
     .sort((a, b) => a.ts - b.ts);
 }
 
+/** Pyth Benchmarks (TradingView shim) resolutions. */
+const PYTH_RES: Record<TF, string> = {
+  M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
+};
+const TF_SECONDS: Record<TF, number> = {
+  M1: 60, M5: 300, M15: 900, M30: 1800, "1H": 3600, "4H": 14400, "1D": 86400,
+};
+
+/** Resolve a display symbol ("EUR/USD") to a full Pyth feed symbol ("FX.EUR/USD"). */
+async function resolvePythSymbol(symbol: string): Promise<string | null> {
+  const q = symbol.replace("/", "");
+  const res = await fetch(`https://hermes.pyth.network/v2/price_feeds?query=${encodeURIComponent(q)}`);
+  if (!res.ok) return null;
+  const feeds = (await res.json()) as Array<{ id: string; attributes?: { symbol?: string; display_symbol?: string } }>;
+  const hit = feeds.find((f) => f.attributes?.display_symbol === symbol) ?? feeds[0];
+  return hit?.attributes?.symbol ?? null;
+}
+
+/**
+ * OHLCV for forex / commodities / indices / stocks via the Pyth Benchmarks
+ * TradingView shim — decentralised, geo-agnostic and free of Web2 rate limits.
+ */
+async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF, limit: number): Promise<Candle[]> {
+  const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
+  if (!feed) return [];
+  const to = Math.floor(Date.now() / 1000);
+  const from = to - TF_SECONDS[tf] * Math.min(limit, 5000);
+  const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${PYTH_RES[tf]}&from=${from}&to=${to}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Pyth ${res.status}`);
+  const j = (await res.json()) as { s: string; t?: number[]; o?: number[]; h?: number[]; l?: number[]; c?: number[]; v?: number[] };
+  if (j.s !== "ok" || !j.t) return [];
+  return j.t.map((t, i) => ({
+    ts: t * 1000,
+    open: j.o![i],
+    high: j.h![i],
+    low: j.l![i],
+    close: j.c![i],
+    volume: j.v?.[i] ?? 0,
+  }));
+}
+
 export const getOhlcv = createServerFn({ method: "GET" })
   .inputValidator((raw: unknown) => {
-    const d = raw as { symbol?: string; timeframe?: TF; limit?: number };
+    const d = raw as { symbol?: string; timeframe?: TF; limit?: number; assetType?: string; pythSymbol?: string };
     if (!d?.symbol || !d?.timeframe) throw new Error("symbol/timeframe required");
-    return { symbol: d.symbol, timeframe: d.timeframe, limit: d.limit ?? 500 };
+    return {
+      symbol: d.symbol,
+      timeframe: d.timeframe,
+      limit: d.limit ?? 500,
+      assetType: d.assetType ?? "crypto",
+      pythSymbol: d.pythSymbol,
+    };
   })
   .handler(async ({ data }) => {
+    // Non-crypto assets are served exclusively by Pyth.
+    if (data.assetType !== "crypto") {
+      try {
+        const candles = await fetchPyth(data.symbol, data.pythSymbol, data.timeframe, data.limit);
+        return { source: "pyth", candles };
+      } catch (e) {
+        console.error("[ohlcv] Pyth failed", (e as Error).message);
+        return { source: "none", candles: [] as Candle[] };
+      }
+    }
     try {
       const candles = await fetchMexc(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "mexc", candles };
@@ -63,11 +121,11 @@ export const getOhlcv = createServerFn({ method: "GET" })
     }
     try {
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
-      return { source: "bitget", candles };
+      if (candles.length > 0) return { source: "bitget", candles };
     } catch (e) {
       console.error("[ohlcv] Bitget failed", (e as Error).message);
-      return { source: "none", candles: [] as Candle[] };
     }
+    return { source: "none", candles: [] as Candle[] };
   });
 
 // Pyth Hermes latest price for tradfi symbols. Feed IDs — public.
