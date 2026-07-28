@@ -1,6 +1,8 @@
 // BIÓTI SMC engine — core types
 export type Timeframe = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 export type Direction = "LONG" | "SHORT";
+/** HTF read can legitimately be non-directional. */
+export type BiasDirection = Direction | "RANGING";
 export type Mode = "strict" | "frequency";
 export type AssetType = "crypto" | "forex" | "commodity" | "index" | "stock";
 
