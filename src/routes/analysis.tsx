@@ -4,6 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
+import { SymbolPicker } from "@/components/SymbolPicker";
+import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
@@ -27,12 +29,12 @@ export const Route = createFileRoute("/analysis")({
   component: AnalysisPage,
 });
 
-const SYMBOLS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XAU/USD", "EUR/USD"];
-const EXCHANGES = ["MEXC", "Bitget", "Binance", "Pyth"];
+const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
 
 function AnalysisPage() {
-  const [symbol, setSymbol] = useState("BTC/USDT");
-  const [exchange, setExchange] = useState("MEXC");
+  const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const symbol = asset.symbol;
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
@@ -49,10 +51,11 @@ function AnalysisPage() {
   const load = async () => {
     setLoading(true);
     try {
+      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { symbol, timeframe: matrix.mtf, limit: 300 } }),
-        fetchOhlcv({ data: { symbol, timeframe: matrix.htf, limit: 300 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 300 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 300 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -66,12 +69,12 @@ function AnalysisPage() {
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix]);
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
   useEffect(() => {
     const id = setInterval(() => { tick.current++; void load(); }, 15000);
     return () => clearInterval(id);
     // eslint-disable-next-line
-  }, [symbol, matrix]);
+  }, [symbol, matrix, asset.type]);
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
@@ -108,14 +111,26 @@ function AnalysisPage() {
       }
     >
       <div className="mx-3 mb-3 flex gap-2">
-        <Select value={symbol} onChange={setSymbol} options={SYMBOLS} className="flex-1" />
-        <button className="rounded-xl border border-border bg-card px-3 text-[11px] font-medium">CRYPTO</button>
-        <button className="h-10 w-10 rounded-xl border border-border bg-card flex items-center justify-center">
-          <Star className="h-4 w-4 text-muted-foreground" />
+        <SymbolPicker
+          value={asset}
+          onChange={setAsset}
+          favorites={favorites}
+          onToggleFavorite={(s) => setFavorites((f) => (f.includes(s.symbol) ? f.filter((x) => x !== s.symbol) : [...f, s.symbol]))}
+          className="flex-1"
+        />
+        <button className="rounded-xl border border-border bg-card px-3 text-[11px] font-medium uppercase">{asset.type}</button>
+        <button
+          onClick={() => setFavorites((f) => (f.includes(symbol) ? f.filter((x) => x !== symbol) : [...f, symbol]))}
+          aria-label="Toggle favourite"
+          className="h-10 w-10 rounded-xl border border-border bg-card flex items-center justify-center"
+        >
+          <Star className={`h-4 w-4 ${favorites.includes(symbol) ? "fill-primary text-primary" : "text-muted-foreground"}`} />
         </button>
       </div>
       <div className="mx-3 mb-3 flex gap-2">
-        <Select value={exchange} onChange={setExchange} options={EXCHANGES} className="flex-1" />
+        <div className="flex-1 rounded-xl border border-border bg-card px-3 py-2.5 text-[13px] font-medium text-muted-foreground">
+          Feed: {(source || asset.venue).toUpperCase()}
+        </div>
         <MatrixSelect value={matrix} onChange={setMatrix} className="flex-1" />
       </div>
 
