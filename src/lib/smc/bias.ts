@@ -1,33 +1,85 @@
-import type { Candle, Direction, Mode } from "./types";
+import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
 import { findSwings } from "./liquidity";
 import { detectCHoCH } from "./choch";
 
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
   direction: Direction;
-  /** Raw HTF directional bias (never flipped). */
-  htfBias: Direction;
+  /** Raw HTF directional bias (never flipped). LONG | SHORT | RANGING. */
+  htfBias: BiasDirection;
   htfReason: string;
+  /** Which timeframe the tradable direction was actually read from. */
+  biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
 }
 
-/** Pure structural read: HH+HL = bullish, LH+LL = bearish, else range equilibrium. */
-export function structuralBias(candles: Candle[]): { dir: Direction; reason: string } {
-  if (candles.length < 10) return { dir: "LONG", reason: "insufficient HTF data" };
+export interface TrendRead {
+  dir: BiasDirection;
+  reason: string;
+}
+
+function fmtPrice(p: number): string {
+  return p >= 100 ? p.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p.toFixed(4);
+}
+
+/**
+ * Trend read from real market structure — NOT from range position and NOT from fib.
+ *
+ * Bullish  = the most recent confirmed break of structure was a BODY CLOSE above a prior swing high.
+ * Bearish  = the most recent confirmed break of structure was a BODY CLOSE below a prior swing low.
+ * Neither  = RANGING (no directional mandate — the engine waits).
+ *
+ * A wick through a level never counts; that is a liquidity sweep, handled elsewhere.
+ */
+export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
+  const tag = tf ? `${tf} ` : "";
+  if (candles.length < 12) return { dir: "RANGING", reason: `Insufficient ${tag}data for a structural read` };
+
   const { highs, lows } = findSwings(candles);
-  const hs = highs.slice(-2).map((i) => candles[i].high);
-  const ls = lows.slice(-2).map((i) => candles[i].low);
-  if (hs.length === 2 && ls.length === 2) {
-    if (hs[1] > hs[0] && ls[1] > ls[0]) return { dir: "LONG", reason: "Bullish HTF — higher high + higher low" };
-    if (hs[1] < hs[0] && ls[1] < ls[0]) return { dir: "SHORT", reason: "Bearish HTF — lower high + lower low" };
+  if (!highs.length || !lows.length) return { dir: "RANGING", reason: `No confirmed ${tag}swing structure yet` };
+
+  // Latest confirmed bullish BOS: a close above a swing high, printed after that swing.
+  let bullBos: { at: number; level: number } | null = null;
+  for (const h of highs) {
+    const level = candles[h].high;
+    for (let i = h + 2; i < candles.length; i++) {
+      if (candles[i].close > level) {
+        if (!bullBos || i > bullBos.at) bullBos = { at: i, level };
+        break;
+      }
+    }
   }
-  const hi = Math.max(...candles.map((c) => c.high));
-  const lo = Math.min(...candles.map((c) => c.low));
-  const last = candles[candles.length - 1].close;
-  return last >= (hi + lo) / 2
-    ? { dir: "LONG", reason: "Bullish HTF — price holding above range equilibrium" }
-    : { dir: "SHORT", reason: "Bearish HTF — price pinned below range equilibrium" };
+  // Latest confirmed bearish BOS: a close below a swing low, printed after that swing.
+  let bearBos: { at: number; level: number } | null = null;
+  for (const l of lows) {
+    const level = candles[l].low;
+    for (let i = l + 2; i < candles.length; i++) {
+      if (candles[i].close < level) {
+        if (!bearBos || i > bearBos.at) bearBos = { at: i, level };
+        break;
+      }
+    }
+  }
+
+  if (!bullBos && !bearBos) return { dir: "RANGING", reason: `${tag}ranging — no confirmed break of structure` };
+
+  const bullish = !!bullBos && (!bearBos || bullBos.at > bearBos.at);
+  const lastHighs = highs.slice(-2).map((i) => candles[i].high);
+  const lastLows = lows.slice(-2).map((i) => candles[i].low);
+
+  if (bullish) {
+    const hl = lastLows.length === 2 && lastLows[1] > lastLows[0];
+    return {
+      dir: "LONG",
+      reason: `Bullish ${tag}— close above swing high @ ${fmtPrice(bullBos!.level)}${hl ? ", higher low confirmed" : ", pullback in progress"}`,
+    };
+  }
+  const lh = lastHighs.length === 2 && lastHighs[1] < lastHighs[0];
+  return {
+    dir: "SHORT",
+    reason: `Bearish ${tag}— close below swing low @ ${fmtPrice(bearBos!.level)}${lh ? ", lower high confirmed" : ", pullback in progress"}`,
+  };
 }
 
 /** Major HTF liquidity raid: wick past the prior extreme, body closes back inside. */
@@ -50,25 +102,51 @@ function majorHtfSweep(candles: Candle[], side: "HIGH" | "LOW"): boolean {
  *   HTF bullish + HTF swept a major HIGH + MTF prints a bearish CHoCH => shorts unlocked.
  *   HTF bearish + HTF swept a major LOW  + MTF prints a bullish CHoCH => longs  unlocked.
  */
-export function resolveBias(htfCandles: Candle[], mtfCandles: Candle[], mode: Mode): BiasResult {
-  const { dir: htfBias, reason: htfReason } = structuralBias(htfCandles);
-  const counterDir: Direction = htfBias === "LONG" ? "SHORT" : "LONG";
+export function resolveBias(
+  htfCandles: Candle[],
+  mtfCandles: Candle[],
+  mode: Mode,
+  tfs?: { mtf: Timeframe; htf: Timeframe },
+): BiasResult {
+  const htfTf = tfs?.htf;
+  const mtfTf = tfs?.mtf;
+  const { dir: htfBias, reason: htfReason } = structuralBias(htfCandles, htfTf);
+  const mtfRead = structuralBias(mtfCandles, mtfTf);
+
+  // Counter-trend unlock only makes sense against a directional HTF.
+  const counterDir: Direction | null = htfBias === "LONG" ? "SHORT" : htfBias === "SHORT" ? "LONG" : null;
   const sweptSide = htfBias === "LONG" ? "HIGH" : "LOW";
 
   let counterTrendAllowed = false;
   let counterTrendReason = "";
-  if (mtfCandles.length >= 20 && majorHtfSweep(htfCandles, sweptSide)) {
+  if (counterDir && mtfCandles.length >= 20 && majorHtfSweep(htfCandles, sweptSide)) {
     const mtfChoch = detectCHoCH(mtfCandles, counterDir, mode);
     if (mtfChoch.valid) {
       counterTrendAllowed = true;
-      counterTrendReason = `HTF swept a major ${sweptSide.toLowerCase()} and the MTF confirmed a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH — ${counterDir} execution unlocked.`;
+      counterTrendReason = `HTF (${htfTf ?? "HTF"}) swept a major ${sweptSide.toLowerCase()} and the MTF (${mtfTf ?? "MTF"}) confirmed a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH — bias source switched to the ${mtfTf ?? "MTF"} structure.`;
     }
   }
 
+  // When counter-trend is unlocked the tradable direction is read from the MTF (1H) structure.
+  let direction: Direction;
+  let biasTimeframe: Timeframe = htfTf ?? "1D";
+  if (counterTrendAllowed && counterDir) {
+    direction = mtfRead.dir === "RANGING" ? counterDir : (mtfRead.dir as Direction);
+    biasTimeframe = mtfTf ?? "1H";
+  } else if (htfBias !== "RANGING") {
+    direction = htfBias;
+  } else {
+    // HTF ranging — no directional mandate. Fall back to the MTF read purely so the
+    // downstream POI/level maths has an orientation; the checklist marks bias as failed.
+    direction = mtfRead.dir === "RANGING" ? "LONG" : (mtfRead.dir as Direction);
+    biasTimeframe = mtfTf ?? "1H";
+  }
+
   return {
-    direction: counterTrendAllowed ? counterDir : htfBias,
+    direction,
     htfBias,
     htfReason,
+    biasTimeframe,
     counterTrendAllowed,
     counterTrendReason,
   };
