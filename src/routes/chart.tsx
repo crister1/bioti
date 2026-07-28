@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
+import { SymbolPicker } from "@/components/SymbolPicker";
+import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
@@ -27,10 +29,11 @@ export const Route = createFileRoute("/chart")({
   component: ChartPage,
 });
 
-const CRYPTO_SYMBOLS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT", "DOGE/USDT"];
+const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
 
 function ChartPage() {
-  const [symbol, setSymbol] = useState("BTC/USDT");
+  const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
+  const symbol = asset.symbol;
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -45,10 +48,11 @@ function ChartPage() {
   const load = async () => {
     setLoading(true);
     try {
+      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { symbol, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { symbol, timeframe: matrix.mtf, limit: 300 } }),
-        fetchOhlcv({ data: { symbol, timeframe: matrix.htf, limit: 300 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 300 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 300 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -61,13 +65,13 @@ function ChartPage() {
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix]);
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
 
   useEffect(() => {
     const id = setInterval(() => { void load(); }, 15000);
     return () => clearInterval(id);
     // eslint-disable-next-line
-  }, [symbol, matrix]);
+  }, [symbol, matrix, asset.type]);
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
@@ -139,9 +143,7 @@ function ChartPage() {
         ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
           <div className="grid grid-cols-3 gap-2 text-xs">
-            <select className="bg-background border border-border rounded-lg px-2 py-2" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-              {CRYPTO_SYMBOLS.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <SymbolPicker value={asset} onChange={setAsset} />
             <select className="bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
               {ALL_MATRICES.map((m) => <option key={m.name} value={m.name}>{m.label} · {m.ltf}</option>)}
             </select>
