@@ -90,6 +90,14 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   const sweep = detectLiquiditySweep(ltfCandles, direction);
   const choch = detectCHoCH(ltfCandles, direction, mode);
 
+  // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
+  // HTF/MTF Point of Interest — an LTF shift in open space is noise.
+  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
+  const poiTolerance = atr14 * 0.5;
+  const priceAtPOI =
+    last.close >= poi.ob.low - poiTolerance && last.close <= poi.ob.high + poiTolerance;
+  const chochQualified = choch.valid && htfPoiValid && priceAtPOI;
+
   const entryA = poi.fvg?.mid ?? poi.ob.mid;
   const entryB = poi.ob.mid;
 
@@ -154,7 +162,18 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
       passed: sweep.swept,
       detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
     },
-    { key: "choch", label: `CHoCH (post-raid · ${mode})`, passed: choch.valid, detail: choch.valid ? choch.message : choch.message },
+    {
+      key: "choch",
+      label: `CHoCH (LTF @ ${poiOrigin} POI · ${mode})`,
+      passed: chochQualified,
+      detail: !choch.valid
+        ? choch.message
+        : !htfPoiValid
+        ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
+        : !priceAtPOI
+        ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
+        : choch.message,
+    },
     {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiOrigin} POI)`,
@@ -173,10 +192,10 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   ];
 
   const passedCount = checklist.filter((r) => r.passed).length;
-  const coreSMCValid = passedCount >= 5 && choch.valid;
+  const coreSMCValid = passedCount >= 5 && chochQualified;
 
   const crtActive = detectCRT(ltfCandles, direction);
-  const brActive = choch.valid;
+  const brActive = chochQualified;
   const confluence = scoreConfluence({
     coreSMCValid,
     sdVolumeBacked: volumeOK && poi.status === "VALID_PROTECTED",
