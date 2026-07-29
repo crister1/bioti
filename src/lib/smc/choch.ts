@@ -3,8 +3,9 @@ import { findSwings } from "./liquidity";
 import { detectLiquiditySweep } from "./sweep";
 
 /**
- * FREQUENCY MODE — Signature A (shared wick-only raid) + Signature B (body close through
- * the EXACT minor swing that immediately preceded the raid).
+ * FREQUENCY MODE (diagram 2) — Signature A: wick-only liquidity raid of the range extreme.
+ * Signature B: a BODY CLOSE through the EXACT minor swing that immediately preceded the raid.
+ * A close through any other internal minor level (diagram 3) is NOT a CHoCH.
  */
 function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
   const sweep = detectLiquiditySweep(candles, direction);
@@ -18,6 +19,7 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
 
   for (let i = sweep.index + 1; i < candles.length; i++) {
     const c = candles[i];
+    // Strict body close beyond the pre-raid minor level — a wick through it is only a sweep.
     if (direction === "SHORT" && c.close < preRaidOpposite) {
       return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid" };
     }
@@ -28,36 +30,72 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
   return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "Sweep locked, awaiting body close" };
 }
 
+/**
+ * STRICT MODE (diagram 1).
+ *
+ * Bearish path:
+ *  1. Find the MOST RECENT bullish BOS — a body close above a prior swing high.
+ *  2. The valid Higher Low is the lowest wick of the pullback phase that produced that BOS
+ *     (between the broken swing high and the breaking candle). Internal minor lows printed
+ *     later never qualify (diagram 3 = invalid).
+ *  3. Bearish CHoCH triggers only on a subsequent BODY CLOSE below that valid_HL_price.
+ *     A wick below it with a close back above is a Liquidity Sweep, not a CHoCH.
+ *
+ * Bullish path is the exact mirror (valid_LH_price after the most recent bearish BOS).
+ */
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
+
   if (direction === "SHORT") {
-    for (const lowIdx of lows) {
-      const priorHighIdx = highs.filter((h) => h < lowIdx).at(-1);
-      if (priorHighIdx == null) continue;
-      const priorHigh = candles[priorHighIdx].high;
-      let confirmed = false;
-      for (let i = lowIdx + 1; i < candles.length; i++) if (candles[i].close > priorHigh) { confirmed = true; break; }
-      if (!confirmed) continue;
-      const hlPrice = candles[lowIdx].low;
-      for (let i = lowIdx + 1; i < candles.length; i++) {
-        if (candles[i].close < hlPrice) return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: hlPrice, message: "Strict CHoCH confirmed by body close" };
+    // Most recent bullish BOS.
+    let bos: { swing: number; at: number } | null = null;
+    for (const h of highs) {
+      const level = candles[h].high;
+      for (let i = h + 1; i < candles.length; i++) {
+        if (candles[i].close > level) {
+          if (!bos || i > bos.at) bos = { swing: h, at: i };
+          break;
+        }
       }
     }
-    return { valid: false, validationType: "NONE", message: "No strict bearish CHoCH — waiting for body close" };
+    if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bullish BOS — no valid Higher Low locked yet" };
+
+    // Lock the lowest wick of the pullback phase that led to the BOS.
+    let validHL = Infinity;
+    for (let j = bos.swing + 1; j <= bos.at; j++) validHL = Math.min(validHL, candles[j].low);
+    if (!Number.isFinite(validHL)) return { valid: false, validationType: "NONE", message: "No valid Higher Low locked yet" };
+
+    for (let i = bos.at + 1; i < candles.length; i++) {
+      if (candles[i].close < validHL) {
+        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low" };
+      }
+    }
+    return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: "Valid HL locked — awaiting body close below it" };
   }
-  for (const highIdx of highs) {
-    const priorLowIdx = lows.filter((l) => l < highIdx).at(-1);
-    if (priorLowIdx == null) continue;
-    const priorLow = candles[priorLowIdx].low;
-    let confirmed = false;
-    for (let i = highIdx + 1; i < candles.length; i++) if (candles[i].close < priorLow) { confirmed = true; break; }
-    if (!confirmed) continue;
-    const lhPrice = candles[highIdx].high;
-    for (let i = highIdx + 1; i < candles.length; i++) {
-      if (candles[i].close > lhPrice) return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: lhPrice, message: "Strict CHoCH confirmed by body close" };
+
+  // Most recent bearish BOS.
+  let bos: { swing: number; at: number } | null = null;
+  for (const l of lows) {
+    const level = candles[l].low;
+    for (let i = l + 1; i < candles.length; i++) {
+      if (candles[i].close < level) {
+        if (!bos || i > bos.at) bos = { swing: l, at: i };
+        break;
+      }
     }
   }
-  return { valid: false, validationType: "NONE", message: "No strict bullish CHoCH — waiting for body close" };
+  if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bearish BOS — no valid Lower High locked yet" };
+
+  let validLH = -Infinity;
+  for (let j = bos.swing + 1; j <= bos.at; j++) validLH = Math.max(validLH, candles[j].high);
+  if (!Number.isFinite(validLH)) return { valid: false, validationType: "NONE", message: "No valid Lower High locked yet" };
+
+  for (let i = bos.at + 1; i < candles.length; i++) {
+    if (candles[i].close > validLH) {
+      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High" };
+    }
+  }
+  return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: "Valid LH locked — awaiting body close above it" };
 }
 
 export function detectCHoCH(candles: Candle[], direction: Direction, mode: Mode): CHoCHResult {

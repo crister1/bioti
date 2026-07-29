@@ -1,18 +1,17 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
+import { activeOrderBlocks } from "./orderblocks";
 
+/**
+ * Order Block resolution now runs through the strict 6-rule OB engine
+ * (sweep → displacement → imbalance → BOS → unmitigated → mean-threshold valid).
+ */
 export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
-  for (let i = candles.length - 3; i > 3; i--) {
-    const impulse = candles[i + 1];
-    const prev = candles[i];
-    if (direction === "LONG") {
-      if (prev.close < prev.open && impulse.close > impulse.open && impulse.close > prev.high)
-        return { high: prev.high, low: prev.low, mid: (prev.high + prev.low) / 2, direction, ts: prev.ts };
-    } else {
-      if (prev.close > prev.open && impulse.close < impulse.open && impulse.close < prev.low)
-        return { high: prev.high, low: prev.low, mid: (prev.high + prev.low) / 2, direction, ts: prev.ts };
-    }
-  }
-  return null;
+  const zones = activeOrderBlocks(candles, direction === "LONG" ? "BULLISH" : "BEARISH");
+  if (!zones.length) return null;
+  // Prefer an untouched zone; otherwise the most recent still-valid (mitigated) zone.
+  const unmitigated = zones.filter((z) => z.status === "ACTIVE");
+  const z = (unmitigated.length ? unmitigated : zones).at(-1)!;
+  return { high: z.upper, low: z.lower, mid: z.mean, direction, ts: z.ts };
 }
 
 export function detectFVG(candles: Candle[], direction: Direction): FairValueGap | null {
