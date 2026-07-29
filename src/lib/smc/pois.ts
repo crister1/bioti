@@ -1,17 +1,34 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
-import { activeOrderBlocks } from "./orderblocks";
 
 /**
- * Order Block resolution now runs through the strict 6-rule OB engine
- * (sweep → displacement → imbalance → BOS → unmitigated → mean-threshold valid).
+ * Order Block = last opposing candle before an impulse that closes past it.
+ *
+ * Rule 6 (Invalidation / Mean Threshold): the zone is discarded the moment any later
+ * candle CLOSES past the 50% midpoint of candle i's BODY — below it for bullish
+ * zones, above it for bearish zones.
  */
 export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
-  const zones = activeOrderBlocks(candles, direction === "LONG" ? "BULLISH" : "BEARISH");
-  if (!zones.length) return null;
-  // Prefer an untouched zone; otherwise the most recent still-valid (mitigated) zone.
-  const unmitigated = zones.filter((z) => z.status === "ACTIVE");
-  const z = (unmitigated.length ? unmitigated : zones).at(-1)!;
-  return { high: z.upper, low: z.lower, mid: z.mean, direction, ts: z.ts };
+  for (let i = candles.length - 3; i > 3; i--) {
+    const impulse = candles[i + 1];
+    const prev = candles[i];
+    const isOB =
+      direction === "LONG"
+        ? prev.close < prev.open && impulse.close > impulse.open && impulse.close > prev.high
+        : prev.close > prev.open && impulse.close < impulse.open && impulse.close < prev.low;
+    if (!isOB) continue;
+
+    // 50% midpoint of candle i's BODY = the mean threshold.
+    const meanThreshold = (prev.open + prev.close) / 2;
+    let invalidated = false;
+    for (let j = i + 1; j < candles.length; j++) {
+      const c = candles[j];
+      if (direction === "LONG" ? c.close < meanThreshold : c.close > meanThreshold) { invalidated = true; break; }
+    }
+    if (invalidated) continue;
+
+    return { high: prev.high, low: prev.low, mid: meanThreshold, direction, ts: prev.ts };
+  }
+  return null;
 }
 
 export function detectFVG(candles: Candle[], direction: Direction): FairValueGap | null {
