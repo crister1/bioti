@@ -1,37 +1,30 @@
-## What that line actually means
+## Goal
 
-"SHORT · Bearish HTF — price pinned below range equilibrium" is **not** the Fibonacci premium/discount gate. It comes from the fallback branch in `src/lib/smc/bias.ts` (`structuralBias`): when the HTF candles don't produce a clean higher-high + higher-low or lower-high + lower-low pair, the code falls back to comparing the last close to the midpoint of the HTF range `(highest high + lowest low) / 2`. Below midpoint = SHORT, above = LONG.
+Drop the newly added strict 6-rule Order Block engine and go back to the previous, simpler OB detection — keeping only one addition: the mean-threshold invalidation rule. The recently fixed CHoCH logic stays untouched.
 
-You're right that this is the wrong way to decide bias. Two real problems behind it:
+## Changes
 
-1. **The fallback is a range-position read, not a trend read.** It can print "Bearish HTF" during a bullish pullback simply because price sits in the lower half of the lookback window.
-2. **The HTF candles are synthetic.** `processSMCStream` builds the HTF/MTF series by aggregating the LTF stream (`buildTimeframeViews`). On Matrix B (M5 → 1H → 4H) each 4H candle needs 48 M5 bars, so a 500-bar M5 fetch yields only ~10 usable 4H candles — below the threshold `findSwings` needs to see two clean swing pairs, which is exactly why it keeps landing in the equilibrium fallback.
+**1. Remove the new OB engine**
+- Delete `src/lib/smc/orderblocks.ts` (sweep / displacement / imbalance / BOS / mitigation logic added last turn).
+- Remove its import from `src/lib/smc/pois.ts`.
 
-## The fix
+**2. Restore the previous OB detection in `src/lib/smc/pois.ts`**
+Back to the original scan: walk candles backwards and take the last opposing candle immediately before an impulse that closes past it.
+- Bullish: candle i is bearish, candle i+1 is bullish and closes above high[i] → zone = high/low of candle i.
+- Bearish: candle i is bullish, candle i+1 is bearish and closes below low[i] → zone = high/low of candle i.
 
-### 1. Fetch native HTF and MTF candles
-Extend the market layer so Analysis and Chart request the matrix's real MTF and HTF series (1H, 4H, 1D from MEXC/Bitget/Pyth) instead of aggregating the LTF stream. Pass them into `processSMCStream` as first-class inputs; keep aggregation only as a fallback when a provider can't serve that timeframe.
+**3. Add ONLY Rule 6 (Invalidation / Mean Threshold)**
+For each candidate zone, compute the 50% midpoint of candle i's **body** — `(open + close) / 2`.
+- Bullish zone: if any later candle **closes below** that midpoint, the zone is invalid — skip it and keep scanning further back.
+- Bearish zone: if any later candle **closes above** that midpoint, the zone is invalid — skip it and keep scanning further back.
 
-### 2. Rewrite bias as a trend read
-Replace `structuralBias` with a swing-structure engine on the HTF series:
+The first still-valid zone found is returned as the POI order block. The OB `mid` used for the conservative (Layer B) entry becomes this body midpoint (mean threshold), consistent with the invalidation level.
 
-- Map confirmed swing highs/lows (body-close confirmed, consistent with the strict-mode rule already in `choch.ts`).
-- **Bullish** = last confirmed break of structure was a close above the prior swing high, and the most recent swing low is higher than the one before it.
-- **Bearish** = last confirmed BOS was a close below the prior swing low, and the most recent swing high is lower than the one before it.
-- **No confirmed BOS in the lookback** → bias is `RANGING`, not a coin flip on the midpoint. A ranging HTF produces a neutral verdict and the checklist reports "HTF ranging — no directional mandate" instead of forcing LONG/SHORT.
+**4. Backtester**
+`runBacktest` calls `processSMCStream`, which builds POIs through `buildPOI`, so the reverted detector plus the invalidation rule flow into every backtested setup automatically. No other backtest rules change: the hardcoded 75-point matrix threshold, the M1/M15 un-swept-liquidity rejection, and the M1/M15 TP1-as-win accounting all stay as they are.
 
-Reasons become explicit, e.g. "Bearish 4H — close below swing low @ 62,140, lower high confirmed".
+## Not changing
 
-### 3. Counter-trend routes bias to the 1H
-Keep the existing unlock rule (HTF sweeps a major extreme + MTF prints an opposing CHoCH). When `counterTrendAllowed` is true, the tradable direction is taken from the **MTF (1H) structure read**, not just a flip of the HTF label — so the green banner reflects what the 1H is actually doing. The raw `htfBias` stays reported separately for transparency.
-
-### 4. UI
-- Analysis + Chart "HTF Bias" row shows the actual bias timeframe (`4H`, `1D`) next to the direction, and the new reason string.
-- `RANGING` renders neutral (muted, not red/green) and the verdict falls to WAIT.
-- Counter-trend green banner gains "Bias source: 1H MTF".
-
-## Technical notes
-
-- Files: `src/lib/smc/bias.ts` (rewrite), `src/lib/smc/pipeline.ts` (accept native MTF/HTF inputs, thread `biasTimeframe`), `src/lib/smc/types.ts` (`Direction | "RANGING"` on the bias result, `biasTimeframe` field), `src/lib/market/ohlcv.functions.ts` (multi-timeframe fetch), `src/routes/analysis.tsx`, `src/routes/chart.tsx`.
-- The Fibonacci premium/discount gate in `fib.ts` is unchanged — it stays purely an entry-location filter (LONG < 0.50, SHORT > 0.50) and never feeds bias.
-- Extra timeframe fetches go through the existing server-side cache so no new rate-limit pressure.
+- `src/lib/smc/choch.ts` and the CHoCH checklist gating (LTF CHoCH at a valid HTF/MTF POI).
+- Bias, fib, liquidity/BSL-SSL, SL/ATR buffer, TP1/TP2 logic.
+- Any UI layout.
