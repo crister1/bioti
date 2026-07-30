@@ -21,10 +21,10 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
     const c = candles[i];
     // Strict body close beyond the pre-raid minor level — a wick through it is only a sweep.
     if (direction === "SHORT" && c.close < preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid" };
+      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid", index: i, ts: c.ts, direction };
     }
     if (direction === "LONG" && c.close > preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid" };
+      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid", index: i, ts: c.ts, direction };
     }
   }
   return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "Sweep locked, awaiting body close" };
@@ -67,7 +67,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
 
     for (let i = bos.at + 1; i < candles.length; i++) {
       if (candles[i].close < validHL) {
-        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low" };
+        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low", index: i, ts: candles[i].ts, direction };
       }
     }
     return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: "Valid HL locked — awaiting body close below it" };
@@ -92,7 +92,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
 
   for (let i = bos.at + 1; i < candles.length; i++) {
     if (candles[i].close > validLH) {
-      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High" };
+      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High", index: i, ts: candles[i].ts, direction };
     }
   }
   return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: "Valid LH locked — awaiting body close above it" };
@@ -101,4 +101,17 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
 export function detectCHoCH(candles: Candle[], direction: Direction, mode: Mode): CHoCHResult {
   if (candles.length < 20) return { valid: false, validationType: "NONE", message: "Insufficient candles" };
   return mode === "frequency" ? chochFrequency(candles, direction) : chochStrict(candles, direction);
+}
+
+/**
+ * Most recent CHoCH of EITHER direction. Used to reject a bias-direction CHoCH that has
+ * since been superseded by an opposing CHoCH printed on the same bias.
+ */
+export function detectLatestCHoCH(candles: Candle[], mode: Mode): CHoCHResult {
+  const long = detectCHoCH(candles, "LONG", mode);
+  const short = detectCHoCH(candles, "SHORT", mode);
+  if (long.valid && short.valid) return (long.index ?? -1) >= (short.index ?? -1) ? long : short;
+  if (long.valid) return long;
+  if (short.valid) return short;
+  return { valid: false, validationType: "NONE", message: "No CHoCH in either direction" };
 }

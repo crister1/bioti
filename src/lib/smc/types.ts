@@ -62,6 +62,12 @@ export interface CHoCHResult {
   preRaidLevel?: number;
   sweepPrice?: number;
   message: string;
+  /** Index of the candle whose BODY CLOSE confirmed the CHoCH. */
+  index?: number;
+  /** Timestamp of that confirming candle. */
+  ts?: number;
+  /** Direction of the confirmed CHoCH. */
+  direction?: Direction;
 }
 
 export interface ChecklistRule {
@@ -137,4 +143,6 @@ export interface AnalysisResult {
   tradeStatus: TradeStatus;
   choch: CHoCHResult;
   poi: POI;
+  /** Set when the M15 hierarchy setup was replaced by the opposing M5 hierarchy setup. */
+  hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
 }
