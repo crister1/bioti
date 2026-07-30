@@ -1,5 +1,6 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { processSMCStream } from "./pipeline";
+import { MATRIX_B, aggregateCandles, tfRatio } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 
 export interface BacktestTrade {
@@ -49,7 +50,18 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   for (let i = window; i < candles.length - 20; i += step) {
     const slice = candles.slice(i - window, i);
-    const res = processSMCStream({ symbol, matrix, mode, ltfCandles: slice });
+    // M15 hierarchy: feed the opposing M5 · 1H · 4H hierarchy so the cross-hierarchy
+    // override is exercised historically exactly as it is live.
+    const crossHierarchy =
+      matrix.ltf === "M15"
+        ? {
+            matrix: MATRIX_B,
+            ltfCandles: slice,
+            mtfCandles: aggregateCandles(slice, tfRatio("M15", "1H")),
+            htfCandles: aggregateCandles(slice, tfRatio("M15", "4H")),
+          }
+        : undefined;
+    const res = processSMCStream({ symbol, matrix, mode, ltfCandles: slice, crossHierarchy });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
     // M1/M15: reject any setup that still has un-swept liquidity pools beyond the stop loss.
