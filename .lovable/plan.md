@@ -1,30 +1,53 @@
 ## Goal
 
-Drop the newly added strict 6-rule Order Block engine and go back to the previous, simpler OB detection — keeping only one addition: the mean-threshold invalidation rule. The recently fixed CHoCH logic stays untouched.
+Two engine fixes, both flowing through `processSMCStream` so the analysis page, chart page and backtester all inherit them.
 
-## Changes
+---
 
-**1. Remove the new OB engine**
-- Delete `src/lib/smc/orderblocks.ts` (sweep / displacement / imbalance / BOS / mitigation logic added last turn).
-- Remove its import from `src/lib/smc/pois.ts`.
+## 1. Direction-aware LTF CHoCH checklist
 
-**2. Restore the previous OB detection in `src/lib/smc/pois.ts`**
-Back to the original scan: walk candles backwards and take the last opposing candle immediately before an impulse that closes past it.
-- Bullish: candle i is bearish, candle i+1 is bullish and closes above high[i] → zone = high/low of candle i.
-- Bearish: candle i is bullish, candle i+1 is bearish and closes below low[i] → zone = high/low of candle i.
+Today `detectCHoCH` is only ever asked "is there a CHoCH in the bias direction?" and returns the first match. It has no notion of a CHoCH printed against the bias.
 
-**3. Add ONLY Rule 6 (Invalidation / Mean Threshold)**
-For each candidate zone, compute the 50% midpoint of candle i's **body** — `(open + close) / 2`.
-- Bullish zone: if any later candle **closes below** that midpoint, the zone is invalid — skip it and keep scanning further back.
-- Bearish zone: if any later candle **closes above** that midpoint, the zone is invalid — skip it and keep scanning further back.
+**New behaviour in `src/lib/smc/choch.ts`:**
+- Return the **index/timestamp** of the confirming candle for a CHoCH (both strict and frequency paths already know it).
+- Add `detectLatestCHoCH(candles, mode)` that runs the detector for **both** directions and returns whichever CHoCH confirmed most recently, with its direction and bar index.
 
-The first still-valid zone found is returned as the POI order block. The OB `mid` used for the conservative (Layer B) entry becomes this body midpoint (mean threshold), consistent with the invalidation level.
+**New gating in `src/lib/smc/pipeline.ts`:**
+Let `biasDir` be the resolved tradable direction and `lastChoch` the most recent LTF CHoCH of either direction.
 
-**4. Backtester**
-`runBacktest` calls `processSMCStream`, which builds POIs through `buildPOI`, so the reverted detector plus the invalidation rule flow into every backtested setup automatically. No other backtest rules change: the hardcoded 75-point matrix threshold, the M1/M15 un-swept-liquidity rejection, and the M1/M15 TP1-as-win accounting all stay as they are.
+| Case | Checklist |
+|---|---|
+| Latest LTF CHoCH is in the bias direction | passed (as today, still requires a valid HTF/MTF POI tap) |
+| Latest LTF CHoCH is opposite the bias, and the bias has **not** flipped since | **failed** — detail: "LTF CHoCH printed against the {bias} bias" |
+| Bias BOS confirming the current bias printed **after** that opposite CHoCH (i.e. bias flipped to match it) | passed, labelled in the new bias direction |
+
+"Bias flipped after" is measured by comparing the CHoCH bar timestamp against the timestamp of the most recent confirmed HTF/MTF BOS that set the current bias — `structuralBias` in `src/lib/smc/bias.ts` will expose that BOS timestamp (it already computes it internally).
+
+Nothing else about strict/frequency CHoCH mechanics changes.
+
+---
+
+## 2. M15 hierarchy borrows the opposing M5 hierarchy setup
+
+Scope: **only** when the selected matrix is C (LTF M15 · MTF 1H · HTF 1D).
+
+**Trigger conditions (all must hold):**
+- The M15 hierarchy bias and the M5 hierarchy (M5 · 1H · 4H) bias are **opposite**.
+- Price is inside — or has just touched — the M15 hierarchy POI/OB (same ATR tolerance already used for `priceAtPOI`).
+- A CHoCH in the M5-hierarchy direction is confirmed on the **M5 LTF**, even though the M15 LTF has none.
+
+**Effects:**
+- The CHoCH checklist row on the M15 setup is marked **passed**, detail: "M5 LTF CHoCH confirmed at the M15 POI".
+- The **whole current setup is swapped to the M5 hierarchy output**: direction, OB/POI, Entry A + Entry B, Stop Loss (with its 1.8× ATR buffer), TP1/TP2, R:R, inducement, BSL/SSL and fib zone all come from the M5-hierarchy run.
+- Remaining checklist rows and the confluence score are taken from the M5-hierarchy run too, so the displayed setup and its validation stay internally consistent.
+- A badge on the Current Setup card marks the override: "M5 hierarchy override — setup sourced from M5 · 1H · 4H".
+
+**Data plumbing:** running matrix C now needs M5 and 4H series in addition to M15/1H/1D. `src/routes/analysis.tsx` and `src/routes/chart.tsx` will fetch those two extra series when matrix C is selected and pass them into the pipeline as an optional `crossHierarchy` input. When the extra series are absent (e.g. provider gap), the pipeline behaves exactly as it does today.
+
+**Backtester:** `src/lib/smc/backtest.ts` calls the same pipeline; for M15 backtests it will supply the aggregated M5/4H views so the override is exercised historically as well. The existing hardcoded ≥75 score rule, M1/M15 un-swept-liquidity rejection and TP1-as-win accounting are unchanged.
+
+---
 
 ## Not changing
 
-- `src/lib/smc/choch.ts` and the CHoCH checklist gating (LTF CHoCH at a valid HTF/MTF POI).
-- Bias, fib, liquidity/BSL-SSL, SL/ATR buffer, TP1/TP2 logic.
-- Any UI layout.
+- Strict/frequency CHoCH internals, OB detection + mean-threshold invalidation, fib gating, SL/ATR buffer, TP1/TP2 maths, bias engine rules, matrix A/B behaviour, page layouts (beyond the one override badge).
