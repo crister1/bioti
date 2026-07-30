@@ -12,11 +12,15 @@ export interface BiasResult {
   biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
+  /** Timestamp of the BOS candle that established the current directional bias. */
+  biasBosTs?: number;
 }
 
 export interface TrendRead {
   dir: BiasDirection;
   reason: string;
+  /** Timestamp of the confirming BOS candle (undefined when RANGING). */
+  ts?: number;
 }
 
 function fmtPrice(p: number): string {
@@ -73,12 +77,14 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
     return {
       dir: "LONG",
       reason: `Bullish ${tag}— close above swing high @ ${fmtPrice(bullBos!.level)}${hl ? ", higher low confirmed" : ", pullback in progress"}`,
+      ts: candles[bullBos!.at].ts,
     };
   }
   const lh = lastHighs.length === 2 && lastHighs[1] < lastHighs[0];
   return {
     dir: "SHORT",
     reason: `Bearish ${tag}— close below swing low @ ${fmtPrice(bearBos!.level)}${lh ? ", lower high confirmed" : ", pullback in progress"}`,
+    ts: candles[bearBos!.at].ts,
   };
 }
 
@@ -110,7 +116,8 @@ export function resolveBias(
 ): BiasResult {
   const htfTf = tfs?.htf;
   const mtfTf = tfs?.mtf;
-  const { dir: htfBias, reason: htfReason } = structuralBias(htfCandles, htfTf);
+  const htfRead = structuralBias(htfCandles, htfTf);
+  const { dir: htfBias, reason: htfReason } = htfRead;
   const mtfRead = structuralBias(mtfCandles, mtfTf);
 
   // Counter-trend unlock only makes sense against a directional HTF.
@@ -130,9 +137,11 @@ export function resolveBias(
   // When counter-trend is unlocked the tradable direction is read from the MTF (1H) structure.
   let direction: Direction;
   let biasTimeframe: Timeframe = htfTf ?? "1D";
+  let biasBosTs: number | undefined = htfRead.ts;
   if (counterTrendAllowed && counterDir) {
     direction = mtfRead.dir === "RANGING" ? counterDir : (mtfRead.dir as Direction);
     biasTimeframe = mtfTf ?? "1H";
+    biasBosTs = mtfRead.ts;
   } else if (htfBias !== "RANGING") {
     direction = htfBias;
   } else {
@@ -140,6 +149,7 @@ export function resolveBias(
     // downstream POI/level maths has an orientation; the checklist marks bias as failed.
     direction = mtfRead.dir === "RANGING" ? "LONG" : (mtfRead.dir as Direction);
     biasTimeframe = mtfTf ?? "1H";
+    biasBosTs = mtfRead.ts;
   }
 
   return {
@@ -149,5 +159,6 @@ export function resolveBias(
     biasTimeframe,
     counterTrendAllowed,
     counterTrendReason,
+    biasBosTs,
   };
 }
