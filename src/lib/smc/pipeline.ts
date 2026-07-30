@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr, slBufferCrypto } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
-import { detectCHoCH } from "./choch";
+import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
@@ -62,9 +62,20 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
+  /**
+   * Opposing-hierarchy feed (M5 · 1H · 4H) used only when the selected matrix is the
+   * M15 hierarchy. When the two hierarchies disagree and the M5 LTF confirms the CHoCH
+   * the M15 LTF is missing, the whole setup is sourced from this hierarchy instead.
+   */
+  crossHierarchy?: {
+    matrix: TimeframeMatrix;
+    ltfCandles: Candle[];
+    mtfCandles?: Candle[];
+    htfCandles?: Candle[];
+  };
 }
 
-export function processSMCStream(input: ProcessInput): AnalysisResult {
+function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
   const aggregated = buildTimeframeViews(matrix, ltfCandles);
   // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
@@ -89,6 +100,13 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = detectLiquiditySweep(ltfCandles, direction);
   const choch = detectCHoCH(ltfCandles, direction, mode);
+  // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
+  // bias itself has not flipped, cancels the CHoCH tick.
+  const latestChoch = detectLatestCHoCH(ltfCandles, mode);
+  const opposingChochLive =
+    latestChoch.valid &&
+    latestChoch.direction !== direction &&
+    !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
 
   // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
@@ -96,7 +114,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   const poiTolerance = atr14 * 0.5;
   const priceAtPOI =
     last.close >= poi.ob.low - poiTolerance && last.close <= poi.ob.high + poiTolerance;
-  const chochQualified = choch.valid && htfPoiValid && priceAtPOI;
+  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   const entryA = poi.fvg?.mid ?? poi.ob.mid;
   const entryB = poi.ob.mid;
@@ -168,6 +186,8 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
       passed: chochQualified,
       detail: !choch.valid
         ? choch.message
+        : opposingChochLive
+        ? `LTF CHoCH printed against the ${direction} bias — bias has not flipped yet`
         : !htfPoiValid
         ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
         : !priceAtPOI
@@ -268,5 +288,59 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
+  };
+}
+
+/**
+ * Public entry point.
+ *
+ * M15 hierarchy (M15 · 1H · 1D) exception: when the M5 hierarchy (M5 · 1H · 4H) is running
+ * in the OPPOSITE direction, price is at/just touched the M15 POI, the M15 LTF has no CHoCH
+ * but the M5 LTF confirms one in the M5-hierarchy direction — the entire setup (OB, entries,
+ * SL, TPs, pools, score) is sourced from the M5 hierarchy and the CHoCH row passes.
+ */
+export function processSMCStream(input: ProcessInput): AnalysisResult {
+  const base = runPipeline({ ...input, crossHierarchy: undefined });
+  const cross = input.crossHierarchy;
+  if (!cross || input.matrix.ltf !== "M15" || cross.ltfCandles.length < 60) return base;
+
+  const crossRes = runPipeline({
+    symbol: input.symbol,
+    matrix: cross.matrix,
+    mode: input.mode,
+    ltfCandles: cross.ltfCandles,
+    mtfCandles: cross.mtfCandles,
+    htfCandles: cross.htfCandles,
+    volumeMultiplier: input.volumeMultiplier,
+  });
+
+  const opposite = crossRes.direction !== base.direction;
+  const baseTolerance = base.atr14 * 0.5;
+  const atBasePOI =
+    base.poi.status === "VALID_PROTECTED" &&
+    base.currentPrice >= base.poi.ob.low - baseTolerance &&
+    base.currentPrice <= base.poi.ob.high + baseTolerance;
+  const m15ChochMissing = !base.choch.valid;
+  const m5ChochConfirmed = crossRes.choch.valid && crossRes.choch.direction === crossRes.direction;
+
+  if (!(opposite && atBasePOI && m15ChochMissing && m5ChochConfirmed)) return base;
+
+  const note = `M15 hierarchy is ${base.direction} but the ${cross.matrix.ltf} hierarchy confirmed a ${crossRes.direction} CHoCH at the M15 POI — setup sourced from ${cross.matrix.ltf} · ${cross.matrix.mtf} · ${cross.matrix.htf}.`;
+  const checklist = crossRes.checklist.map((r) =>
+    r.key === "choch"
+      ? { ...r, passed: true, detail: `${cross.matrix.ltf} LTF CHoCH confirmed at the M15 POI` }
+      : r,
+  );
+
+  return {
+    ...crossRes,
+    // Keep the user's selected matrix on the card; the override banner explains the source.
+    matrix: input.matrix,
+    checklist,
+    hierarchyOverride: {
+      active: true,
+      sourceMatrix: `${cross.matrix.ltf} · ${cross.matrix.mtf} · ${cross.matrix.htf}`,
+      note,
+    },
   };
 }
