@@ -8,6 +8,7 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import {
   ALL_MATRICES,
   MATRIX_C,
+  MATRIX_B,
   formatMatrix,
   processSMCStream,
   runBacktest,
@@ -39,6 +40,8 @@ function ChartPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
+  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
+  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [backtestSize, setBacktestSize] = useState(1000);
@@ -58,6 +61,17 @@ function ChartPage() {
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
       setSource(res.source);
+      if (matrix.ltf === "M15") {
+        const [m5, h4] = await Promise.all([
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 300 } }),
+        ]);
+        setCrossLtf(m5.candles);
+        setCrossHtf(h4.candles);
+      } else {
+        setCrossLtf([]);
+        setCrossHtf([]);
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -75,8 +89,13 @@ function ChartPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode]);
+    return processSMCStream({
+      symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles,
+      crossHierarchy: crossLtf.length >= 60
+        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles, htfCandles: crossHtf }
+        : undefined,
+    });
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode]);
 
   // Render lightweight-chart
   useEffect(() => {

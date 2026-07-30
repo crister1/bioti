@@ -10,6 +10,7 @@ import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } fro
 import {
   ALL_MATRICES,
   MATRIX_C,
+  MATRIX_B,
   formatMatrix,
   processSMCStream,
   type Candle,
@@ -42,6 +43,8 @@ function AnalysisPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
+  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
+  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
@@ -52,6 +55,7 @@ function AnalysisPage() {
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
+      const needsCross = matrix.ltf === "M15";
       const [res, mtfRes, htfRes] = await Promise.all([
         fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 300 } }),
@@ -62,6 +66,17 @@ function AnalysisPage() {
       setHtfCandles(htfRes.candles);
       setSource(res.source);
       setLastUpdate(Date.now());
+      if (needsCross) {
+        const [m5, h4] = await Promise.all([
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 300 } }),
+        ]);
+        setCrossLtf(m5.candles);
+        setCrossHtf(h4.candles);
+      } else {
+        setCrossLtf([]);
+        setCrossHtf([]);
+      }
     } catch (e) {
       console.error("[analysis] ohlcv error", e);
     } finally {
@@ -78,8 +93,13 @@ function AnalysisPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    return processSMCStream({ symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles, volumeMultiplier });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier]);
+    return processSMCStream({
+      symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles, volumeMultiplier,
+      crossHierarchy: crossLtf.length >= 60
+        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles, htfCandles: crossHtf }
+        : undefined,
+    });
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier]);
 
   if (!analysis) {
     return (
@@ -164,6 +184,16 @@ function AnalysisPage() {
           </div>
           <p className="mt-1 text-[11px] text-bull/90">{analysis.counterTrendReason}</p>
           <p className="mt-1 text-[10px] text-bull/70">Bias source: {analysis.biasTimeframe} MTF</p>
+        </div>
+      ) : null}
+
+      {analysis.hierarchyOverride?.active ? (
+        <div className="mx-3 mb-3 rounded-2xl border border-warn/40 bg-warn/10 p-4">
+          <div className="flex items-center gap-2 text-warn font-semibold text-sm">
+            <TriangleAlert className="h-4 w-4" /> {MATRIX_B.ltf} hierarchy override — {analysis.direction}
+          </div>
+          <p className="mt-1 text-[11px] text-warn/90">{analysis.hierarchyOverride.note}</p>
+          <p className="mt-1 text-[10px] text-warn/70">Setup sourced from {analysis.hierarchyOverride.sourceMatrix}</p>
         </div>
       ) : null}
 
