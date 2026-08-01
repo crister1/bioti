@@ -21,19 +21,48 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
-/** Pick the best available OB/FVG POI, preferring HTF, then MTF, then LTF. */
-function resolvePOI(htf: Candle[], mtf: Candle[], ltf: Candle[], direction: Direction): { poi: POI; origin: string } {
+/**
+ * Pick the best available OB/FVG POI, preferring HTF, then MTF, then LTF.
+ *
+ * A zone is only useful if price can realistically work it: an HTF order block sitting days
+ * away from the current LTF range is not the POI we are executing against. We therefore take
+ * the highest tier that price is actually engaging (tapped in the recent LTF window, or within
+ * a few ATR of the current price) and only fall back to "highest valid" when none qualify.
+ */
+function resolvePOI(
+  htf: Candle[],
+  mtf: Candle[],
+  ltf: Candle[],
+  direction: Direction,
+  reach: { price: number; atr: number },
+): { poi: POI; origin: string } {
   const tiers: { name: string; candles: Candle[] }[] = [
     { name: "HTF", candles: htf },
     { name: "MTF", candles: mtf },
     { name: "LTF", candles: ltf },
   ];
+  const recent = ltf.slice(-60);
+  const hi = Math.max(...recent.map((c) => c.high));
+  const lo = Math.min(...recent.map((c) => c.low));
+  const valid: { poi: POI; origin: string; distance: number }[] = [];
+
   for (const t of tiers) {
     if (t.candles.length < 12) continue;
     const poi = buildPOI(t.candles, direction);
-    if (poi.status === "VALID_PROTECTED") return { poi, origin: t.name };
+    if (poi.status !== "VALID_PROTECTED") continue;
+    const distance =
+      reach.price > poi.ob.high ? reach.price - poi.ob.high : poi.ob.low > reach.price ? poi.ob.low - reach.price : 0;
+    // Highest tier that price is already working wins outright — but an LTF zone never
+    // outranks an existing HTF/MTF zone, otherwise the CHoCH anchor loses its higher-timeframe
+    // reference.
+    if (t.name !== "LTF" && poi.ob.high >= lo && poi.ob.low <= hi) return { poi, origin: t.name };
+    valid.push({ poi, origin: t.name, distance });
   }
-  return { poi: buildPOI(ltf, direction), origin: "LTF" };
+  // Nothing tapped yet: keep the anchor on the highest timeframe available and pick the
+  // nearest higher-timeframe zone, so the CHoCH rule still judges an HTF/MTF POI.
+  const higher = valid.filter((v) => v.origin !== "LTF").sort((a, b) => a.distance - b.distance)[0];
+  if (higher) return { poi: higher.poi, origin: higher.origin };
+  return valid[0] ?? { poi: buildPOI(ltf, direction), origin: "LTF" };
 }
 
 /** Major recent swing high/low used as the TP2 magnet. */
@@ -50,6 +79,26 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
   if (cands.length) return Math.min(...cands);
   const lo = Math.min(...window.map((c) => c.low));
   return lo < entry ? lo : null;
+}
+
+/**
+ * Did price actually WORK the POI?
+ *
+ * A POI tap is a wick interaction, not a closing price. Requiring the latest close to sit
+ * inside an HTF order block is effectively never true (the HTF zone is only touched for a
+ * handful of LTF candles), which silently killed every CHoCH confirmation. We therefore
+ * test whether ANY candle in the confirmation window traded through the zone.
+ */
+function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
+  if (poi.ob.high <= 0 && poi.ob.low <= 0) return false;
+  const lo = poi.ob.low - tolerance;
+  const hi = poi.ob.high + tolerance;
+  const start = Math.max(0, Math.min(fromIndex, candles.length - 1));
+  for (let i = start; i < candles.length; i++) {
+    const c = candles[i];
+    if (c.high >= lo && c.low <= hi) return true;
+  }
+  return false;
 }
 
 export interface ProcessInput {
@@ -73,6 +122,12 @@ export interface ProcessInput {
     mtfCandles?: Candle[];
     htfCandles?: Candle[];
   };
+  /**
+   * Overrides the tradable direction while KEEPING the hierarchy's own bias read intact.
+   * Used by the M15 cross-hierarchy override: the M5 hierarchy stays (for example) bullish,
+   * but only bearish setups are generated from its candles.
+   */
+  forcedDirection?: Direction;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -90,12 +145,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
   const bias = resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf });
-  const direction = bias.direction;
+  // A forced direction never rewrites the bias read — it only decides which side we build.
+  const direction = input.forcedDirection ?? bias.direction;
+  const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
 
   const pools = buildLiquidityPools(ltfCandles);
 
   // ---- STEP 2: POI resolved from the HTF/MTF (never a raw LTF guess) -------
-  const { poi, origin: poiOrigin } = resolvePOI(views.htf, views.mtf, ltfCandles, direction);
+  const { poi, origin: poiOrigin } = resolvePOI(views.htf, views.mtf, ltfCandles, direction, {
+    price: last.close,
+    atr: atr14,
+  });
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = detectLiquiditySweep(ltfCandles, direction);
@@ -104,6 +164,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // bias itself has not flipped, cancels the CHoCH tick.
   const latestChoch = detectLatestCHoCH(ltfCandles, mode);
   const opposingChochLive =
+    !directionForced &&
     latestChoch.valid &&
     latestChoch.direction !== direction &&
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
@@ -112,8 +173,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   const poiTolerance = atr14 * 0.5;
-  const priceAtPOI =
-    last.close >= poi.ob.low - poiTolerance && last.close <= poi.ob.high + poiTolerance;
+  // The tap must happen at or after the CHoCH candle (fallback: the last 20 LTF candles).
+  // Price must be working the zone around the shift: from the CHoCH candle onwards, or within
+  // the last 20 LTF candles — whichever window opens earlier.
+  const tapFrom = Math.min(choch.index ?? ltfCandles.length - 20, Math.max(0, ltfCandles.length - 20));
+  const priceAtPOI = tappedPOI(ltfCandles, poi, poiTolerance, tapFrom);
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   const entryA = poi.fvg?.mid ?? poi.ob.mid;
@@ -167,8 +231,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.htfBias !== "RANGING" || bias.counterTrendAllowed,
-      detail: bias.counterTrendAllowed
+      passed: directionForced || bias.htfBias !== "RANGING" || bias.counterTrendAllowed,
+      detail: directionForced
+        ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
+        : bias.counterTrendAllowed
         ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
         : bias.htfBias === "RANGING"
         ? `${bias.htfReason} — no directional mandate`
@@ -294,17 +360,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 /**
  * Public entry point.
  *
- * M15 hierarchy (M15 · 1H · 1D) exception: when the M5 hierarchy (M5 · 1H · 4H) is running
- * in the OPPOSITE direction, price is at/just touched the M15 POI, the M15 LTF has no CHoCH
- * but the M5 LTF confirms one in the M5-hierarchy direction — the entire setup (OB, entries,
- * SL, TPs, pools, score) is sourced from the M5 hierarchy and the CHoCH row passes.
+ * M15 hierarchy (M15 · 1H · 1D) exception.
+ *
+ * Conditions (mirrored for the bullish case):
+ *  1. The M15 hierarchy is BEARISH while the M5 hierarchy (M5 · 1H · 4H) is BULLISH.
+ *  2. Price is at / has just touched the M15 hierarchy POI.
+ *  3. A BEARISH CHoCH — i.e. a CHoCH in the M15 hierarchy's direction — printed on the M5 LTF.
+ *
+ * Then the M5 hierarchy's own bullish bias is IGNORED for setup generation only: the engine
+ * looks for a valid bearish supply OB / FVG on the M5 hierarchy around the CHoCH and emits
+ * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
+ * bullish and is reported as such.
  */
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const base = runPipeline({ ...input, crossHierarchy: undefined });
   const cross = input.crossHierarchy;
   if (!cross || input.matrix.ltf !== "M15" || cross.ltfCandles.length < 60) return base;
 
-  const crossRes = runPipeline({
+  const crossBase = {
     symbol: input.symbol,
     matrix: cross.matrix,
     mode: input.mode,
@@ -312,28 +385,37 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     mtfCandles: cross.mtfCandles,
     htfCandles: cross.htfCandles,
     volumeMultiplier: input.volumeMultiplier,
-  });
+  };
+  // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
+  const crossNative = runPipeline(crossBase);
 
-  const opposite = crossRes.direction !== base.direction;
+  const opposite = crossNative.direction !== base.direction;
   const baseTolerance = base.atr14 * 0.5;
   const atBasePOI =
     base.poi.status === "VALID_PROTECTED" &&
-    base.currentPrice >= base.poi.ob.low - baseTolerance &&
-    base.currentPrice <= base.poi.ob.high + baseTolerance;
-  const m15ChochMissing = !base.choch.valid;
-  const m5ChochConfirmed = crossRes.choch.valid && crossRes.choch.direction === crossRes.direction;
+    tappedPOI(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60));
+  // The CHoCH that unlocks the override must be in the M15 hierarchy's direction:
+  // bearish CHoCH for a bearish override, bullish CHoCH for a bullish override.
+  const overrideChoch = detectCHoCH(cross.ltfCandles, base.direction, input.mode);
 
-  if (!(opposite && atBasePOI && m15ChochMissing && m5ChochConfirmed)) return base;
+  if (!(opposite && atBasePOI && overrideChoch.valid)) return base;
 
-  const note = `M15 hierarchy is ${base.direction} but the ${cross.matrix.ltf} hierarchy confirmed a ${crossRes.direction} CHoCH at the M15 POI — setup sourced from ${cross.matrix.ltf} · ${cross.matrix.mtf} · ${cross.matrix.htf}.`;
+  // Rebuild the M5 hierarchy forced to the M15 direction: bearish OB / supply (or bullish
+  // OB / demand) around the CHoCH, with the M5 bias itself left untouched.
+  const crossRes = runPipeline({ ...crossBase, forcedDirection: base.direction });
+  if (crossRes.poi.status !== "VALID_PROTECTED") return base;
+
+  const note = `M15 hierarchy is ${base.direction} while the ${cross.matrix.ltf} hierarchy is ${crossNative.direction}; a ${base.direction} CHoCH confirmed on ${cross.matrix.ltf} at the M15 POI — ${base.direction} setup sourced from the ${cross.matrix.ltf} hierarchy (its ${crossNative.direction} bias ignored for execution).`;
   const checklist = crossRes.checklist.map((r) =>
     r.key === "choch"
-      ? { ...r, passed: true, detail: `${cross.matrix.ltf} LTF CHoCH confirmed at the M15 POI` }
+      ? { ...r, passed: true, detail: `${cross.matrix.ltf} LTF ${base.direction} CHoCH confirmed at the M15 POI` }
       : r,
   );
 
   return {
     ...crossRes,
+    direction: base.direction,
+    choch: overrideChoch,
     // Keep the user's selected matrix on the card; the override banner explains the source.
     matrix: input.matrix,
     checklist,

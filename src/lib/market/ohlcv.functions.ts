@@ -14,20 +14,44 @@ function normalizeCryptoSymbol(sym: string): string {
   return sym.replace("/", "").toUpperCase();
 }
 
+const TF_MS: Record<TF, number> = {
+  M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
+};
+
+/**
+ * MEXC hard-caps a single klines call at 500 rows and ignores a lone `endTime`, so deeper
+ * history is paged backwards with an explicit startTime + endTime window.
+ */
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
-  const url = `https://api.mexc.com/api/v3/klines?symbol=${s}&interval=${MEXC_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`MEXC ${res.status}`);
-  const rows = (await res.json()) as unknown[][];
-  return rows.map((r) => ({
-    ts: Number(r[0]),
-    open: Number(r[1]),
-    high: Number(r[2]),
-    low: Number(r[3]),
-    close: Number(r[4]),
-    volume: Number(r[5]),
-  }));
+  const target = Math.min(limit, 3000);
+  const byTs = new Map<number, Candle>();
+  const span = TF_MS[tf] * 500;
+  let endTime: number | undefined;
+
+  for (let page = 0; page < 8 && byTs.size < target; page++) {
+    const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
+    if (endTime != null) {
+      params.set("startTime", String(endTime - span));
+      params.set("endTime", String(endTime));
+    }
+    const res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`);
+    if (!res.ok) {
+      if (byTs.size) break;
+      throw new Error(`MEXC ${res.status}`);
+    }
+    const rows = (await res.json()) as unknown[][];
+    if (!rows.length) break;
+    for (const r of rows) {
+      const ts = Number(r[0]);
+      byTs.set(ts, { ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) });
+    }
+    const oldest = Math.min(...rows.map((r) => Number(r[0])));
+    if (endTime != null && oldest >= endTime) break;
+    endTime = oldest - 1;
+  }
+
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
