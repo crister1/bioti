@@ -139,18 +139,27 @@ function ChartPage() {
   }, [candles, analysis]);
 
   const backtest = useMemo(() => {
-    if (candles.length < 200) return null;
+    if (candles.length < 400) return null;
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    return runBacktest({ symbol, matrix, mode, candles: slice });
-  }, [candles, matrix, mode, symbol, backtestSize]);
+    return runBacktest({
+      symbol, matrix, mode, candles: slice,
+      mtfCandles, htfCandles,
+      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+    });
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, mode, symbol, backtestSize]);
 
   const strictVsFreq = useMemo(() => {
-    if (candles.length < 200) return null;
+    if (candles.length < 400) return null;
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    const s = runBacktest({ symbol, matrix, mode: "strict", candles: slice });
-    const f = runBacktest({ symbol, matrix, mode: "frequency", candles: slice });
+    const shared = {
+      symbol, matrix, candles: slice,
+      mtfCandles, htfCandles,
+      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+    };
+    const s = runBacktest({ ...shared, mode: "strict" as const });
+    const f = runBacktest({ ...shared, mode: "frequency" as const });
     return { s, f };
-  }, [candles, matrix, symbol, backtestSize]);
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, symbol, backtestSize]);
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
