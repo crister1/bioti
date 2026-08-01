@@ -1,53 +1,38 @@
-## Goal
+## What's wrong with the backtester
 
-Two engine fixes, both flowing through `processSMCStream` so the analysis page, chart page and backtester all inherit them.
+I reviewed `src/lib/smc/backtest.ts` and how `src/routes/chart.tsx` calls it. The engine runs, but five bugs make its numbers unreliable.
 
----
+### 1. The same setup is counted as many separate trades
+The loop advances 4 candles at a time, while a trade is held for up to 60 candles. So one setup gets re-detected and re-recorded up to 15 times, each with nearly identical entry/SL/TP and the same outcome. Trade count, win rate and profit factor are all distorted by these duplicates.
 
-## 1. Direction-aware LTF CHoCH checklist
+**Fix:** track the exit index of the open trade and skip any signal that starts before it (one position at a time), plus de-duplicate identical entry/SL levels.
 
-Today `detectCHoCH` is only ever asked "is there a CHoCH in the bias direction?" and returns the first match. It has no notion of a CHoCH printed against the bias.
+### 2. Entries are assumed filled instantly, even when price never got there
+Entry is the order-block mean (`entryConservative`), which normally sits away from the current price. The exit loop starts scanning at the signal candle itself, so:
+- a stop can be "hit" before price ever traded at the entry, and
+- if price has already run past the entry, the trade books an instant win.
 
-**New behaviour in `src/lib/smc/choch.ts`:**
-- Return the **index/timestamp** of the confirming candle for a CHoCH (both strict and frequency paths already know it).
-- Add `detectLatestCHoCH(candles, mode)` that runs the detector for **both** directions and returns whichever CHoCH confirmed most recently, with its direction and bar index.
+**Fix:** first walk forward until a candle actually trades through the entry price (limit fill), with a fill-timeout of N candles; only then start SL/TP scanning from that candle. Unfilled setups are recorded as "no fill", not as trades.
 
-**New gating in `src/lib/smc/pipeline.ts`:**
-Let `biasDir` be the resolved tradable direction and `lastChoch` the most recent LTF CHoCH of either direction.
+### 3. The backtest sees no real MTF/HTF data, so it doesn't match the live analysis
+The chart page passes only the LTF slice. The pipeline then aggregates MTF/HTF from that slice — a 120-candle M15 window yields roughly one 1D bar, so bias and POI resolution degrade to noise. Live analysis, by contrast, gets native 1H/4H/1D candles. Same symbol, same moment, different result.
 
-| Case | Checklist |
-|---|---|
-| Latest LTF CHoCH is in the bias direction | passed (as today, still requires a valid HTF/MTF POI tap) |
-| Latest LTF CHoCH is opposite the bias, and the bias has **not** flipped since | **failed** — detail: "LTF CHoCH printed against the {bias} bias" |
-| Bias BOS confirming the current bias printed **after** that opposite CHoCH (i.e. bias flipped to match it) | passed, labelled in the new bias direction |
+**Fix:** widen the rolling window (e.g. 300 LTF candles minimum) and pass time-aligned slices of the already-fetched native MTF/HTF candle arrays into `runBacktest`, so each historical step is scored with the same inputs the live pipeline uses.
 
-"Bias flipped after" is measured by comparing the CHoCH bar timestamp against the timestamp of the most recent confirmed HTF/MTF BOS that set the current bias — `structuralBias` in `src/lib/smc/bias.ts` will expose that BOS timestamp (it already computes it internally).
+### 4. The M15 cross-hierarchy feed is fake
+For the M15 matrix the backtest builds a "M5 hierarchy" from the *same M15 slice*, labelling it MATRIX_B and aggregating with M15 ratios. The override logic then compares a stream against itself, so it can never reproduce the live M5-vs-M15 behaviour.
 
-Nothing else about strict/frequency CHoCH mechanics changes.
+**Fix:** pass the real M5 and 4H candle arrays (the chart page already fetches them for the M15 matrix) and slice them by timestamp for each step; skip the override when they're absent instead of faking it.
 
----
+### 5. Open trades are silently discarded
+If neither SL nor TP is hit inside 60 candles, the trade is dropped entirely. That removes exactly the trades that went nowhere, biasing win rate upward.
 
-## 2. M15 hierarchy borrows the opposing M5 hierarchy setup
+**Fix:** close them at the last candle's price, mark the outcome by sign of R, and report a separate "timed out" count.
 
-Scope: **only** when the selected matrix is C (LTF M15 · MTF 1H · HTF 1D).
+### Also worth correcting
+- Losses are hardcoded at `-1R`; once fills are correct this should be computed from the actual exit so partial/gap fills are honest.
+- The equity curve is pushed in entry order but stamped with exit time, so it can go backwards in time — sort by exit timestamp.
+- When a single candle spans both SL and TP, SL is taken first. That's the conservative choice; I'll keep it and document it in the results panel.
 
-**Trigger conditions (all must hold):**
-- The M15 hierarchy bias and the M5 hierarchy (M5 · 1H · 4H) bias are **opposite**.
-- Price is inside — or has just touched — the M15 hierarchy POI/OB (same ATR tolerance already used for `priceAtPOI`).
-- A CHoCH in the M5-hierarchy direction is confirmed on the **M5 LTF**, even though the M15 LTF has none.
-
-**Effects:**
-- The CHoCH checklist row on the M15 setup is marked **passed**, detail: "M5 LTF CHoCH confirmed at the M15 POI".
-- The **whole current setup is swapped to the M5 hierarchy output**: direction, OB/POI, Entry A + Entry B, Stop Loss (with its 1.8× ATR buffer), TP1/TP2, R:R, inducement, BSL/SSL and fib zone all come from the M5-hierarchy run.
-- Remaining checklist rows and the confluence score are taken from the M5-hierarchy run too, so the displayed setup and its validation stay internally consistent.
-- A badge on the Current Setup card marks the override: "M5 hierarchy override — setup sourced from M5 · 1H · 4H".
-
-**Data plumbing:** running matrix C now needs M5 and 4H series in addition to M15/1H/1D. `src/routes/analysis.tsx` and `src/routes/chart.tsx` will fetch those two extra series when matrix C is selected and pass them into the pipeline as an optional `crossHierarchy` input. When the extra series are absent (e.g. provider gap), the pipeline behaves exactly as it does today.
-
-**Backtester:** `src/lib/smc/backtest.ts` calls the same pipeline; for M15 backtests it will supply the aggregated M5/4H views so the override is exercised historically as well. The existing hardcoded ≥75 score rule, M1/M15 un-swept-liquidity rejection and TP1-as-win accounting are unchanged.
-
----
-
-## Not changing
-
-- Strict/frequency CHoCH internals, OB detection + mean-threshold invalidation, fib gating, SL/ATR buffer, TP1/TP2 maths, bias engine rules, matrix A/B behaviour, page layouts (beyond the one override badge).
+## Technical notes
+Changes are limited to `src/lib/smc/backtest.ts` (fill model, one-position state, timeout handling, extended `BacktestOptions` for native MTF/HTF and real cross-hierarchy candles) and the call sites in `src/routes/chart.tsx` (pass the candle arrays it already holds, raise the minimum window). `BacktestResult` gains `noFillSetups` and `timedOutTrades`; the existing stats grid gets those two tiles. The hardcoded 75-point confluence rule and the M1/M15 TP1 win rule stay exactly as they are.

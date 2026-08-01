@@ -139,18 +139,27 @@ function ChartPage() {
   }, [candles, analysis]);
 
   const backtest = useMemo(() => {
-    if (candles.length < 200) return null;
+    if (candles.length < 400) return null;
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    return runBacktest({ symbol, matrix, mode, candles: slice });
-  }, [candles, matrix, mode, symbol, backtestSize]);
+    return runBacktest({
+      symbol, matrix, mode, candles: slice,
+      mtfCandles, htfCandles,
+      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+    });
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, mode, symbol, backtestSize]);
 
   const strictVsFreq = useMemo(() => {
-    if (candles.length < 200) return null;
+    if (candles.length < 400) return null;
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    const s = runBacktest({ symbol, matrix, mode: "strict", candles: slice });
-    const f = runBacktest({ symbol, matrix, mode: "frequency", candles: slice });
+    const shared = {
+      symbol, matrix, candles: slice,
+      mtfCandles, htfCandles,
+      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+    };
+    const s = runBacktest({ ...shared, mode: "strict" as const });
+    const f = runBacktest({ ...shared, mode: "frequency" as const });
     return { s, f };
-  }, [candles, matrix, symbol, backtestSize]);
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, symbol, backtestSize]);
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
@@ -206,7 +215,7 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               <label className="text-muted-foreground">Candles</label>
               <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
-                {[200, 500, 1000].map((n) => <option key={n} value={n}>{n}</option>)}
+                {[500, 1000].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
@@ -215,13 +224,22 @@ function ChartPage() {
             </div>
           </div>
           {backtest ? (
-            <div className="grid grid-cols-5 gap-2 text-center text-xs">
-              <Stat label="Trades" value={String(backtest.totalTrades)} />
-              <Stat label="Win %" value={backtest.winRate.toFixed(1)} accent={backtest.winRate >= 60 ? "green" : "red"} />
-              <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
-              <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
-              <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
-            </div>
+            <>
+              <div className="grid grid-cols-5 gap-2 text-center text-xs">
+                <Stat label="Trades" value={String(backtest.totalTrades)} />
+                <Stat label="Win %" value={backtest.winRate.toFixed(1)} accent={backtest.winRate >= 60 ? "green" : "red"} />
+                <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
+                <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
+                <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-xs">
+                <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
+              </div>
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                One position at a time · limit fill required at entry · a candle spanning SL and TP is resolved as SL first.
+              </p>
+            </>
           ) : <p className="text-xs text-muted-foreground">Load enough candles to run backtest.</p>}
           {strictVsFreq ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
