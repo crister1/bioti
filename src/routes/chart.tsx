@@ -44,7 +44,7 @@ function ChartPage() {
   const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [backtestSize, setBacktestSize] = useState(1000);
+  const [backtestSize, setBacktestSize] = useState(2000);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
 
@@ -53,9 +53,10 @@ function ChartPage() {
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 300 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 300 } }),
+        // Deep LTF history so the backtester has enough qualified setups to be meaningful.
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 2500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -63,8 +64,8 @@ function ChartPage() {
       setSource(res.source);
       if (matrix.ltf === "M15") {
         const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 300 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
         ]);
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);
@@ -118,7 +119,7 @@ function ChartPage() {
         upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
         wickUpColor: "#10b981", wickDownColor: "#ef4444",
       });
-      series.setData(candles.map((k) => ({
+      series.setData(candles.slice(-600).map((k) => ({
         time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
@@ -215,7 +216,7 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               <label className="text-muted-foreground">Candles</label>
               <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
-                {[500, 1000].map((n) => <option key={n} value={n}>{n}</option>)}
+                {[500, 1000, 2000, 3000].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>

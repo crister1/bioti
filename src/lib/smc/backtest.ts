@@ -64,8 +64,10 @@ function upTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefin
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { candles, matrix, mode, symbol } = opts;
-  const window = opts.window ?? 300;
-  const step = opts.step ?? 4;
+  // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright, which is
+  // why the engine used to report dozens of filtered setups and zero trades.
+  const window = opts.window ?? 200;
+  const step = opts.step ?? 1;
   const fillWindow = opts.fillWindow ?? 20;
   const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
