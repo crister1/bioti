@@ -1,6 +1,6 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { processSMCStream } from "./pipeline";
-import { MATRIX_B, aggregateCandles, tfRatio } from "./matrix";
+import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 
 export interface BacktestTrade {
@@ -13,6 +13,8 @@ export interface BacktestTrade {
   outcome: "WIN" | "LOSS";
   /** True when the win came from TP1 (M1 / M15 fast-target rule). */
   hitTP1: boolean;
+  /** True when neither SL nor TP printed inside the holding window (closed at market). */
+  timedOut: boolean;
   r: number;
 }
 
@@ -26,6 +28,10 @@ export interface BacktestResult {
   filteredSetups: number;
   /** Trades closed as a win at TP1 (M1 / M15 timeframes). */
   tp1Hits: number;
+  /** Qualified setups whose limit entry was never traded through. */
+  noFillSetups: number;
+  /** Trades force-closed at market after the holding window expired. */
+  timedOutTrades: number;
 }
 
 export interface BacktestOptions {
@@ -33,35 +39,71 @@ export interface BacktestOptions {
   matrix: TimeframeMatrix;
   mode: Mode;
   candles: Candle[];
+  /** Native MTF candles so each historical step is scored with live-equivalent inputs. */
+  mtfCandles?: Candle[];
+  /** Native HTF candles so each historical step is scored with live-equivalent inputs. */
+  htfCandles?: Candle[];
+  /** Real M5 stream for the M15 cross-hierarchy override (never synthesised). */
+  crossLtfCandles?: Candle[];
+  /** Real 4H stream for the M15 cross-hierarchy override. */
+  crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
+  /** Candles allowed for the limit entry to fill before the setup is abandoned. */
+  fillWindow?: number;
+  /** Candles a filled trade is held before it is closed at market. */
+  holdWindow?: number;
+}
+
+/** Candles at or before `cutoff` — keeps every timeframe strictly free of look-ahead. */
+function upTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
+  if (!candles?.length) return undefined;
+  const out = candles.filter((c) => c.ts <= cutoff);
+  return out.length ? out : undefined;
 }
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { candles, matrix, mode, symbol } = opts;
-  const window = opts.window ?? 120;
+  const window = opts.window ?? 300;
   const step = opts.step ?? 4;
+  const fillWindow = opts.fillWindow ?? 20;
+  const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let filtered = 0;
+  let noFill = 0;
+  let timedOut = 0;
+  // One position at a time: no new signal is taken until the open trade has closed.
+  let busyUntil = -1;
   // M1 and M15 execution timeframes: no un-swept liquidity beyond SL, and TP1 counts as a win.
   const fastTF = matrix.ltf === "M1" || matrix.ltf === "M15";
 
-  for (let i = window; i < candles.length - 20; i += step) {
+  for (let i = window; i < candles.length - 5; i += step) {
+    if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
-    // M15 hierarchy: feed the opposing M5 · 1H · 4H hierarchy so the cross-hierarchy
-    // override is exercised historically exactly as it is live.
+    const cutoff = slice[slice.length - 1].ts;
+    // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
+    // override is exercised historically exactly as it is live. Never synthesised.
+    const crossLtf = matrix.ltf === "M15" ? upTo(opts.crossLtfCandles, cutoff) : undefined;
     const crossHierarchy =
-      matrix.ltf === "M15"
+      crossLtf && crossLtf.length >= 60
         ? {
             matrix: MATRIX_B,
-            ltfCandles: slice,
-            mtfCandles: aggregateCandles(slice, tfRatio("M15", "1H")),
-            htfCandles: aggregateCandles(slice, tfRatio("M15", "4H")),
+            ltfCandles: crossLtf,
+            mtfCandles: upTo(opts.mtfCandles, cutoff),
+            htfCandles: upTo(opts.crossHtfCandles, cutoff),
           }
         : undefined;
-    const res = processSMCStream({ symbol, matrix, mode, ltfCandles: slice, crossHierarchy });
+    const res = processSMCStream({
+      symbol,
+      matrix,
+      mode,
+      ltfCandles: slice,
+      mtfCandles: upTo(opts.mtfCandles, cutoff),
+      htfCandles: upTo(opts.htfCandles, cutoff),
+      crossHierarchy,
+    });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
     // M1/M15: reject any setup that still has un-swept liquidity pools beyond the stop loss.
@@ -73,12 +115,30 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk)) continue;
     const dir = res.direction;
+    // Directional sanity: the stop must sit on the correct side of the entry.
+    if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
+
+    // ---- Limit fill: the entry must actually be traded through ------------
+    let fillIdx = -1;
+    for (let j = i; j < Math.min(i + fillWindow, candles.length); j++) {
+      const c = candles[j];
+      if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
+      // Stopped out before the entry ever filled — the setup simply never happened.
+      if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
+    }
+    if (fillIdx < 0) { noFill++; continue; }
+
     let outcome: "WIN" | "LOSS" | null = null;
     let exit = entry;
-    let exitTs = candles[i].ts;
+    let exitTs = candles[fillIdx].ts;
+    let exitIdx = fillIdx;
     let hitTP1 = false;
-    for (let j = i; j < Math.min(i + 60, candles.length); j++) {
+    let wasTimedOut = false;
+    const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
+    for (let j = fillIdx; j <= lastIdx; j++) {
       const c = candles[j];
+      exitIdx = j;
+      // A candle spanning both levels is resolved conservatively: SL first.
       if (dir === "LONG") {
         if (c.low <= sl) { outcome = "LOSS"; exit = sl; exitTs = c.ts; break; }
         if (fastTF && c.high >= tp1) { outcome = "WIN"; hitTP1 = true; exit = tp1; exitTs = c.ts; break; }
@@ -89,17 +149,33 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         if (c.low <= tp) { outcome = "WIN"; exit = tp; exitTs = c.ts; break; }
       }
     }
-    if (!outcome) continue;
-    const r = outcome === "WIN" ? Math.abs(exit - entry) / risk : -1;
+    if (!outcome) {
+      // Neither level printed inside the holding window — close at market, don't discard.
+      const closeCandle = candles[Math.min(lastIdx, candles.length - 1)];
+      exit = closeCandle.close;
+      exitTs = closeCandle.ts;
+      exitIdx = Math.min(lastIdx, candles.length - 1);
+      wasTimedOut = true;
+      timedOut++;
+      const move = dir === "LONG" ? exit - entry : entry - exit;
+      outcome = move > 0 ? "WIN" : "LOSS";
+    }
+    // R is always derived from the real exit, never hardcoded.
+    const signed = dir === "LONG" ? exit - entry : entry - exit;
+    const r = signed / risk;
     equity += r;
-    trades.push({ ts: candles[i].ts, direction: dir, entry, sl, tp, exit, outcome, hitTP1, r });
+    trades.push({ ts: candles[fillIdx].ts, direction: dir, entry, sl, tp, exit, outcome, hitTP1, timedOut: wasTimedOut, r });
     equityCurve.push({ ts: exitTs, equity });
+    busyUntil = exitIdx;
   }
 
   const wins = trades.filter((t) => t.outcome === "WIN");
   const losses = trades.filter((t) => t.outcome === "LOSS");
-  const grossWin = wins.reduce((a, t) => a + t.r, 0);
-  const grossLoss = Math.abs(losses.reduce((a, t) => a + t.r, 0));
+  const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
+  const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
+  // Equity is accumulated in entry order but stamped with the exit time — sort so the
+  // rendered curve is monotonic in time.
+  equityCurve.sort((a, b) => a.ts - b.ts);
   return {
     trades,
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
@@ -109,5 +185,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     equityCurve,
     filteredSetups: filtered,
     tp1Hits: trades.filter((t) => t.hitTP1).length,
+    noFillSetups: noFill,
+    timedOutTrades: timedOut,
   };
 }
