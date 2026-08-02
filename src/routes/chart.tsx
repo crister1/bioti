@@ -237,9 +237,18 @@ function ChartPage() {
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
               </div>
+              <button
+                onClick={runBacktests}
+                disabled={btRunning || candles.length < 400}
+                className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
+              >
+                {btRunning ? "Running…" : btResult ? "Re-run" : "Run"}
+              </button>
             </div>
           </div>
-          {backtest ? (
+          {btRunning ? (
+            <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
+          ) : backtest ? (
             <>
               <div className="grid grid-cols-5 gap-2 text-center text-xs">
                 <Stat label="Trades" value={String(backtest.totalTrades)} />
@@ -256,7 +265,11 @@ function ChartPage() {
                 One position at a time · limit fill required at entry · a candle spanning SL and TP is resolved as SL first.
               </p>
             </>
-          ) : <p className="text-xs text-muted-foreground">Load enough candles to run backtest.</p>}
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
+            </p>
+          )}
           {strictVsFreq ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
               <div className="border border-border rounded-lg p-2">
