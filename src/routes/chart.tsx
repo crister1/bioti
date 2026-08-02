@@ -12,6 +12,10 @@ import {
   formatMatrix,
   processSMCStream,
   runBacktest,
+  ledgerKey,
+  loadLedger,
+  mergeIntoLedger,
+  statsFromTrades,
   type Candle,
   type Mode,
   type TimeframeMatrix,
@@ -146,6 +150,20 @@ function ChartPage() {
     s: ReturnType<typeof runBacktest>;
     f: ReturnType<typeof runBacktest>;
   } | null>(null);
+  // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
+  // whatever candle history the exchange can serve in one pull.
+  const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
+  const [cumulativeAt, setCumulativeAt] = useState<number>(0);
+
+  const currentKey = ledgerKey({ symbol, matrix: matrix.name, mode });
+
+  useEffect(() => {
+    const l = loadLedger(currentKey);
+    setCumulative(
+      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+    );
+    setCumulativeAt(l?.updatedAt ?? 0);
+  }, [currentKey]);
 
   const runBacktests = () => {
     if (candles.length < 400 || btRunning) return;
@@ -159,10 +177,17 @@ function ChartPage() {
     // Yield a frame first so the spinner paints before the main thread is blocked.
     setTimeout(() => {
       try {
-        setBtResult({
-          s: runBacktest({ ...shared, mode: "strict" as const }),
-          f: runBacktest({ ...shared, mode: "frequency" as const }),
-        });
+        const s = runBacktest({ ...shared, mode: "strict" as const });
+        const f = runBacktest({ ...shared, mode: "frequency" as const });
+        setBtResult({ s, f });
+        const coverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
+        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "strict" }), s, coverage);
+        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "frequency" }), f, coverage);
+        const l = loadLedger(ledgerKey({ symbol, matrix: matrix.name, mode }));
+        setCumulative(
+          l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+        );
+        setCumulativeAt(l?.updatedAt ?? 0);
       } catch (e) {
         console.error(e);
       } finally {
@@ -262,7 +287,8 @@ function ChartPage() {
                 <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
-                One position at a time · limit fill required at entry · a candle spanning SL and TP is resolved as SL first.
+                One position at a time · limit entry, or market entry when price already passed it (same as a live
+                “Execution Triggered” card) · a candle spanning SL and TP is resolved as SL first · {backtest.marketFills} market fill(s).
               </p>
             </>
           ) : (
@@ -281,6 +307,33 @@ function ChartPage() {
                 <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Frequency</div>
                 <div>{strictVsFreq.f.totalTrades} trades · {strictVsFreq.f.winRate.toFixed(0)}% WR</div>
                 <div className="text-muted-foreground">Filtered {strictVsFreq.f.filteredSetups}</div>
+              </div>
+            </div>
+          ) : null}
+          {cumulative && cumulative.totalTrades > 0 ? (
+            <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[9px] uppercase tracking-widest text-muted-foreground">
+                  Cached ledger · {mode}
+                </span>
+                <button
+                  onClick={() => {
+                    clearLedger(currentKey);
+                    setCumulative(null);
+                    setCumulativeAt(0);
+                  }}
+                  className="text-[10px] text-muted-foreground underline"
+                >
+                  Clear
+                </button>
+              </div>
+              <div>
+                {cumulative.totalTrades} trades · {cumulative.winRate.toFixed(1)}% WR ·{" "}
+                {isFinite(cumulative.profitFactor) ? cumulative.profitFactor.toFixed(2) : "∞"} PF ·{" "}
+                {cumulative.avgR.toFixed(2)} avg R
+              </div>
+              <div className="text-muted-foreground">
+                Accumulated across runs{cumulativeAt ? ` · last ${new Date(cumulativeAt).toLocaleString()}` : ""} — beats the exchange history cap.
               </div>
             </div>
           ) : null}
