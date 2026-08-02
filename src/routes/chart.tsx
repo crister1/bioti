@@ -14,6 +14,7 @@ import {
   runBacktest,
   ledgerKey,
   loadLedger,
+  clearLedger,
   mergeIntoLedger,
   statsFromTrades,
   type Candle,
