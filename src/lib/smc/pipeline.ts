@@ -277,8 +277,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
-  const passedCount = checklist.filter((r) => r.passed).length;
-  const coreSMCValid = passedCount >= 5 && chochQualified;
+  // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
+  // liquidity beyond SL still validates the core engine and books the full 35 points.
+  const coreSMCValid =
+    chochQualified && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = detectCRT(ltfCandles, direction);
   const brActive = chochQualified;
@@ -315,7 +317,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
   if (!volumeOK) failureReasons.push("Volume below average");
-  if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — invalidated`);
+  if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
   const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
 
