@@ -55,11 +55,21 @@ export interface BacktestOptions {
   holdWindow?: number;
 }
 
-/** Candles at or before `cutoff` — keeps every timeframe strictly free of look-ahead. */
+/**
+ * Candles at or before `cutoff` — keeps every timeframe strictly free of look-ahead.
+ * Binary search + slice: the old per-step `.filter()` was O(n) over every higher-timeframe
+ * array on every candle, which is what made the chart page hang on deep histories.
+ */
 function upTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
   if (!candles?.length) return undefined;
-  const out = candles.filter((c) => c.ts <= cutoff);
-  return out.length ? out : undefined;
+  let lo = 0;
+  let hi = candles.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].ts <= cutoff) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
@@ -108,8 +118,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
-    // M1/M15: reject any setup that still has un-swept liquidity pools beyond the stop loss.
-    if (fastTF && res.unsweptPools > 0) { filtered++; continue; }
+    // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;

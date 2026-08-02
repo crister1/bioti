@@ -139,28 +139,43 @@ function ChartPage() {
     return () => { disposed = true; chart?.remove(); };
   }, [candles, analysis]);
 
-  const backtest = useMemo(() => {
-    if (candles.length < 400) return null;
-    const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    return runBacktest({
-      symbol, matrix, mode, candles: slice,
-      mtfCandles, htfCandles,
-      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
-    });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, mode, symbol, backtestSize]);
+  // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
+  // that is what froze the page. It runs on demand against a snapshot of the current data.
+  const [btRunning, setBtRunning] = useState(false);
+  const [btResult, setBtResult] = useState<{
+    s: ReturnType<typeof runBacktest>;
+    f: ReturnType<typeof runBacktest>;
+  } | null>(null);
 
-  const strictVsFreq = useMemo(() => {
-    if (candles.length < 400) return null;
+  const runBacktests = () => {
+    if (candles.length < 400 || btRunning) return;
+    setBtRunning(true);
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
     const shared = {
       symbol, matrix, candles: slice,
       mtfCandles, htfCandles,
       crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
     };
-    const s = runBacktest({ ...shared, mode: "strict" as const });
-    const f = runBacktest({ ...shared, mode: "frequency" as const });
-    return { s, f };
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, matrix, symbol, backtestSize]);
+    // Yield a frame first so the spinner paints before the main thread is blocked.
+    setTimeout(() => {
+      try {
+        setBtResult({
+          s: runBacktest({ ...shared, mode: "strict" as const }),
+          f: runBacktest({ ...shared, mode: "frequency" as const }),
+        });
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setBtRunning(false);
+      }
+    }, 50);
+  };
+
+  // Any change of symbol, matrix or window invalidates the previous run.
+  useEffect(() => { setBtResult(null); }, [symbol, matrix, backtestSize]);
+
+  const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
+  const strictVsFreq = btResult;
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
@@ -222,9 +237,18 @@ function ChartPage() {
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
               </div>
+              <button
+                onClick={runBacktests}
+                disabled={btRunning || candles.length < 400}
+                className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
+              >
+                {btRunning ? "Running…" : btResult ? "Re-run" : "Run"}
+              </button>
             </div>
           </div>
-          {backtest ? (
+          {btRunning ? (
+            <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
+          ) : backtest ? (
             <>
               <div className="grid grid-cols-5 gap-2 text-center text-xs">
                 <Stat label="Trades" value={String(backtest.totalTrades)} />
@@ -241,7 +265,11 @@ function ChartPage() {
                 One position at a time · limit fill required at entry · a candle spanning SL and TP is resolved as SL first.
               </p>
             </>
-          ) : <p className="text-xs text-muted-foreground">Load enough candles to run backtest.</p>}
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
+            </p>
+          )}
           {strictVsFreq ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
               <div className="border border-border rounded-lg p-2">
