@@ -173,11 +173,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   const poiTolerance = atr14 * 0.5;
-  // The tap must happen at or after the CHoCH candle (fallback: the last 20 LTF candles).
-  // Price must be working the zone around the shift: from the CHoCH candle onwards, or within
-  // the last 20 LTF candles — whichever window opens earlier.
-  const tapFrom = Math.min(choch.index ?? ltfCandles.length - 20, Math.max(0, ltfCandles.length - 20));
-  const priceAtPOI = tappedPOI(ltfCandles, poi, poiTolerance, tapFrom);
+  // The tap must be RECENT and at/after the CHoCH candle. Using the earlier of the two windows
+  // let a tap from 150 candles ago keep validating a setup price had long abandoned: the card
+  // said "triggered" while the limit entry sat several ATR away and was never traded again.
+  const tapFrom = Math.max(choch.index ?? 0, Math.max(0, ltfCandles.length - 20));
+  const tapped = tappedPOI(ltfCandles, poi, poiTolerance, tapFrom);
+  // Executable reach: price must still be within striking distance of the limit entry,
+  // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
+  const entryReach = Math.abs(poi.ob.mid - last.close);
+  const poiInReach = atr14 > 0 ? entryReach <= atr14 * 3 : true;
+  const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   const entryA = poi.fvg?.mid ?? poi.ob.mid;
@@ -256,8 +261,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? `LTF CHoCH printed against the ${direction} bias — bias has not flipped yet`
         : !htfPoiValid
         ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
-        : !priceAtPOI
+        : !tapped
         ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
+        : !poiInReach
+        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
         : choch.message,
     },
     {

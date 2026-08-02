@@ -15,6 +15,8 @@ export interface BacktestTrade {
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
+  /** True when the limit was already passed and the signal was executed at market. */
+  marketFill: boolean;
   r: number;
 }
 
@@ -32,6 +34,8 @@ export interface BacktestResult {
   noFillSetups: number;
   /** Trades force-closed at market after the holding window expired. */
   timedOutTrades: number;
+  /** Trades entered at market because price had already traded through the limit. */
+  marketFills: number;
 }
 
 export interface BacktestOptions {
@@ -53,6 +57,12 @@ export interface BacktestOptions {
   fillWindow?: number;
   /** Candles a filled trade is held before it is closed at market. */
   holdWindow?: number;
+  /**
+   * When true (default) a qualified setup whose limit price has already been passed is
+   * executed at the signal candle open — exactly what the analysis card instructs when it
+   * flips to "Execution Triggered". Set false to only ever count resting limit fills.
+   */
+  allowMarketFill?: boolean;
 }
 
 /**
@@ -80,12 +90,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const step = opts.step ?? 1;
   const fillWindow = opts.fillWindow ?? 20;
   const holdWindow = opts.holdWindow ?? 60;
+  const allowMarketFill = opts.allowMarketFill ?? true;
   const trades: BacktestTrade[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let filtered = 0;
   let noFill = 0;
   let timedOut = 0;
+  let marketFills = 0;
   // One position at a time: no new signal is taken until the open trade has closed.
   let busyUntil = -1;
   // M1 and M15 execution timeframes: no un-swept liquidity beyond SL, and TP1 counts as a win.
@@ -131,16 +143,36 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     // ---- Limit fill: the entry must actually be traded through ------------
     let fillIdx = -1;
+    let fillPrice = entry;
+    let usedMarketFill = false;
     for (let j = i; j < Math.min(i + fillWindow, candles.length); j++) {
       const c = candles[j];
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
     }
-    if (fillIdx < 0) { noFill++; continue; }
+    if (fillIdx < 0) {
+      // Price already ran past the limit: the live card says "Execution Triggered", so the
+      // backtest must take the same trade at market instead of silently dropping it.
+      const signalPx = candles[i - 1]?.close ?? candles[i].open;
+      const passed = dir === "LONG" ? signalPx > entry : signalPx < entry;
+      if (allowMarketFill && passed) {
+        fillIdx = i;
+        fillPrice = candles[i].open;
+        usedMarketFill = true;
+        marketFills++;
+      } else {
+        noFill++;
+        continue;
+      }
+    }
+    // Risk and direction sanity are re-checked against the price actually paid.
+    const filledRisk = Math.abs(fillPrice - sl);
+    if (filledRisk <= 0 || !isFinite(filledRisk)) { noFill++; continue; }
+    if (dir === "LONG" ? sl >= fillPrice || tp <= fillPrice : sl <= fillPrice || tp >= fillPrice) { filtered++; continue; }
 
     let outcome: "WIN" | "LOSS" | null = null;
-    let exit = entry;
+    let exit = fillPrice;
     let exitTs = candles[fillIdx].ts;
     let exitIdx = fillIdx;
     let hitTP1 = false;
@@ -168,14 +200,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       exitIdx = Math.min(lastIdx, candles.length - 1);
       wasTimedOut = true;
       timedOut++;
-      const move = dir === "LONG" ? exit - entry : entry - exit;
+      const move = dir === "LONG" ? exit - fillPrice : fillPrice - exit;
       outcome = move > 0 ? "WIN" : "LOSS";
     }
     // R is always derived from the real exit, never hardcoded.
-    const signed = dir === "LONG" ? exit - entry : entry - exit;
-    const r = signed / risk;
+    const signed = dir === "LONG" ? exit - fillPrice : fillPrice - exit;
+    const r = signed / filledRisk;
     equity += r;
-    trades.push({ ts: candles[fillIdx].ts, direction: dir, entry, sl, tp, exit, outcome, hitTP1, timedOut: wasTimedOut, r });
+    trades.push({ ts: candles[fillIdx].ts, direction: dir, entry: fillPrice, sl, tp, exit, outcome, hitTP1, timedOut: wasTimedOut, marketFill: usedMarketFill, r });
     equityCurve.push({ ts: exitTs, equity });
     busyUntil = exitIdx;
   }
@@ -198,5 +230,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     tp1Hits: trades.filter((t) => t.hitTP1).length,
     noFillSetups: noFill,
     timedOutTrades: timedOut,
+    marketFills,
   };
 }
