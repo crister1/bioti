@@ -3,20 +3,26 @@ import { processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 
+export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
+
 export interface BacktestTrade {
   ts: number;
   direction: "LONG" | "SHORT";
+  /** Always the order-block mean threshold — the engine never fills anywhere else. */
   entry: number;
   sl: number;
+  tp1: number;
   tp: number;
   exit: number;
   outcome: "WIN" | "LOSS";
-  /** True when the win came from TP1 (M1 / M15 fast-target rule). */
+  /** Which level actually resolved the trade. */
+  exitReason: ExitReason;
+  /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
+  tp1Touched: boolean;
+  /** True when the trade was closed AT TP1 (M1 / M15 fast-target rule). */
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
-  /** True when the limit was already passed and the signal was executed at market. */
-  marketFill: boolean;
   r: number;
 }
 
@@ -27,15 +33,22 @@ export interface BacktestResult {
   totalTrades: number;
   avgR: number;
   equityCurve: { ts: number; equity: number }[];
+  /** Candles scored by the full checklist. */
+  signalsScored: number;
+  /** Scored candles that reached the hardcoded 75-point threshold at a valid POI. */
+  qualifiedSignals: number;
+  /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Trades closed as a win at TP1 (M1 / M15 timeframes). */
-  tp1Hits: number;
-  /** Qualified setups whose limit entry was never traded through. */
+  /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
+  slHits: number;
+  /** Trades closed AT TP1 (M1 / M15 timeframes). */
+  tp1Hits: number;
+  /** Trades that traded through TP1 at any point during the hold. */
+  tp1Touches: number;
+  tp2Hits: number;
   /** Trades force-closed at market after the holding window expired. */
   timedOutTrades: number;
-  /** Trades entered at market because price had already traded through the limit. */
-  marketFills: number;
 }
 
 export interface BacktestOptions {
@@ -53,30 +66,35 @@ export interface BacktestOptions {
   crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
-  /** Candles allowed for the limit entry to fill before the setup is abandoned. */
+  /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
   fillWindow?: number;
   /** Candles a filled trade is held before it is closed at market. */
   holdWindow?: number;
-  /**
-   * When true (default) a qualified setup whose limit price has already been passed is
-   * executed at the signal candle open — exactly what the analysis card instructs when it
-   * flips to "Execution Triggered". Set false to only ever count resting limit fills.
-   */
-  allowMarketFill?: boolean;
+}
+
+/** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
+export function barInterval(candles: Candle[]): number {
+  if (candles.length < 3) return 0;
+  const diffs: number[] = [];
+  for (let i = 1; i < Math.min(candles.length, 50); i++) diffs.push(candles[i].ts - candles[i - 1].ts);
+  diffs.sort((a, b) => a - b);
+  return diffs[diffs.length >> 1] ?? 0;
 }
 
 /**
- * Candles at or before `cutoff` — keeps every timeframe strictly free of look-ahead.
- * Binary search + slice: the old per-step `.filter()` was O(n) over every higher-timeframe
- * array on every candle, which is what made the chart page hang on deep histories.
+ * Higher-timeframe candles that had fully CLOSED at `cutoff`.
+ * Timestamp-only filtering leaked the still-forming bar (a 1D bar opened this morning) into
+ * the historical bias — that is look-ahead. Binary search keeps this O(log n) per step.
  */
-function upTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
+export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
   if (!candles?.length) return undefined;
+  const interval = barInterval(candles);
   let lo = 0;
   let hi = candles.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (candles[mid].ts <= cutoff) lo = mid + 1;
+    // A bar is usable only once its close time (open + interval) is at or before the cutoff.
+    if (candles[mid].ts + interval <= cutoff + 1) lo = mid + 1;
     else hi = mid;
   }
   return lo > 0 ? candles.slice(0, lo) : undefined;
@@ -84,23 +102,25 @@ function upTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefin
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { candles, matrix, mode, symbol } = opts;
-  // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright, which is
-  // why the engine used to report dozens of filtered setups and zero trades.
+  // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
-  const fillWindow = opts.fillWindow ?? 20;
+  const fillWindow = opts.fillWindow ?? 30;
   const holdWindow = opts.holdWindow ?? 60;
-  const allowMarketFill = opts.allowMarketFill ?? true;
   const trades: BacktestTrade[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
+  let scored = 0;
+  let qualified = 0;
   let filtered = 0;
   let noFill = 0;
   let timedOut = 0;
-  let marketFills = 0;
   // One position at a time: no new signal is taken until the open trade has closed.
   let busyUntil = -1;
-  // M1 and M15 execution timeframes: no un-swept liquidity beyond SL, and TP1 counts as a win.
+  // The same setup re-prints on every candle until price reaches it. Count each distinct
+  // direction/entry/stop combination once so the counters describe setups, not candles.
+  const seenSetups = new Set<string>();
+  // M1 and M15 execution timeframes: TP1 closes the trade as a win.
   const fastTF = matrix.ltf === "M1" || matrix.ltf === "M15";
 
   for (let i = window; i < candles.length - 5; i += step) {
@@ -109,105 +129,112 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const cutoff = slice[slice.length - 1].ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.
-    const crossLtf = matrix.ltf === "M15" ? upTo(opts.crossLtfCandles, cutoff) : undefined;
+    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff) : undefined;
     const crossHierarchy =
       crossLtf && crossLtf.length >= 60
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtf,
-            mtfCandles: upTo(opts.mtfCandles, cutoff),
-            htfCandles: upTo(opts.crossHtfCandles, cutoff),
+            mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
+            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff),
           }
         : undefined;
+    scored++;
     const res = processSMCStream({
       symbol,
       matrix,
       mode,
       ltfCandles: slice,
-      mtfCandles: upTo(opts.mtfCandles, cutoff),
-      htfCandles: upTo(opts.htfCandles, cutoff),
+      mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
+      htfCandles: closedUpTo(opts.htfCandles, cutoff),
       crossHierarchy,
+      // Reachability is proven by the fill loop below, not by a screen-distance filter.
+      requirePoiReach: false,
     });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
-    if (res.confluence.total < CONFLUENCE_THRESHOLD) { filtered++; continue; }
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
+    // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
+    if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
+    // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
+    // ticks every candle, so a price key would let the same zone be counted dozens of times.
+    const setupKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    if (seenSetups.has(setupKey)) continue;
+    seenSetups.add(setupKey);
+    qualified++;
     const risk = Math.abs(entry - sl);
-    if (risk <= 0 || !isFinite(risk)) continue;
+    if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
     const dir = res.direction;
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
-    // ---- Limit fill: the entry must actually be traded through ------------
+    // ---- Limit fill: the OB mean must actually be traded through ----------
     let fillIdx = -1;
-    let fillPrice = entry;
-    let usedMarketFill = false;
     for (let j = i; j < Math.min(i + fillWindow, candles.length); j++) {
       const c = candles[j];
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
     }
-    if (fillIdx < 0) {
-      // Price already ran past the limit: the live card says "Execution Triggered", so the
-      // backtest must take the same trade at market instead of silently dropping it.
-      const signalPx = candles[i - 1]?.close ?? candles[i].open;
-      const passed = dir === "LONG" ? signalPx > entry : signalPx < entry;
-      if (allowMarketFill && passed) {
-        fillIdx = i;
-        fillPrice = candles[i].open;
-        usedMarketFill = true;
-        marketFills++;
-      } else {
-        noFill++;
-        continue;
-      }
-    }
-    // Risk and direction sanity are re-checked against the price actually paid.
-    const filledRisk = Math.abs(fillPrice - sl);
-    if (filledRisk <= 0 || !isFinite(filledRisk)) { noFill++; continue; }
-    if (dir === "LONG" ? sl >= fillPrice || tp <= fillPrice : sl <= fillPrice || tp >= fillPrice) { filtered++; continue; }
+    if (fillIdx < 0) { noFill++; continue; }
 
-    let outcome: "WIN" | "LOSS" | null = null;
-    let exit = fillPrice;
+    let exitReason: ExitReason | null = null;
+    let exit = entry;
     let exitTs = candles[fillIdx].ts;
     let exitIdx = fillIdx;
-    let hitTP1 = false;
-    let wasTimedOut = false;
+    let tp1Touched = false;
     const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
     for (let j = fillIdx; j <= lastIdx; j++) {
       const c = candles[j];
       exitIdx = j;
+      const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
       // A candle spanning both levels is resolved conservatively: SL first.
-      if (dir === "LONG") {
-        if (c.low <= sl) { outcome = "LOSS"; exit = sl; exitTs = c.ts; break; }
-        if (fastTF && c.high >= tp1) { outcome = "WIN"; hitTP1 = true; exit = tp1; exitTs = c.ts; break; }
-        if (c.high >= tp) { outcome = "WIN"; exit = tp; exitTs = c.ts; break; }
-      } else {
-        if (c.high >= sl) { outcome = "LOSS"; exit = sl; exitTs = c.ts; break; }
-        if (fastTF && c.low <= tp1) { outcome = "WIN"; hitTP1 = true; exit = tp1; exitTs = c.ts; break; }
-        if (c.low <= tp) { outcome = "WIN"; exit = tp; exitTs = c.ts; break; }
+      const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
+      const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+      if (slPrint) {
+        // TP1 is still recorded as touched when the same candle also reached it.
+        if (tp1Print) tp1Touched = true;
+        exitReason = "SL"; exit = sl; exitTs = c.ts; break;
       }
+      if (tp1Print) {
+        tp1Touched = true;
+        // Fast timeframes bank TP1 as the win; slower matrices keep running to TP2.
+        if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+      }
+      if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
     }
-    if (!outcome) {
+    if (!exitReason) {
       // Neither level printed inside the holding window — close at market, don't discard.
-      const closeCandle = candles[Math.min(lastIdx, candles.length - 1)];
+      const closeIdx = Math.min(lastIdx, candles.length - 1);
+      const closeCandle = candles[closeIdx];
       exit = closeCandle.close;
       exitTs = closeCandle.ts;
-      exitIdx = Math.min(lastIdx, candles.length - 1);
-      wasTimedOut = true;
+      exitIdx = closeIdx;
+      exitReason = "TIMEOUT";
       timedOut++;
-      const move = dir === "LONG" ? exit - fillPrice : fillPrice - exit;
-      outcome = move > 0 ? "WIN" : "LOSS";
     }
-    // R is always derived from the real exit, never hardcoded.
-    const signed = dir === "LONG" ? exit - fillPrice : fillPrice - exit;
-    const r = signed / filledRisk;
+    // R is always derived from the real exit against the OB entry, never hardcoded.
+    const signed = dir === "LONG" ? exit - entry : entry - exit;
+    const r = signed / risk;
     equity += r;
-    trades.push({ ts: candles[fillIdx].ts, direction: dir, entry: fillPrice, sl, tp, exit, outcome, hitTP1, timedOut: wasTimedOut, marketFill: usedMarketFill, r });
+    trades.push({
+      ts: candles[fillIdx].ts,
+      direction: dir,
+      entry,
+      sl,
+      tp1,
+      tp,
+      exit,
+      outcome: r > 0 ? "WIN" : "LOSS",
+      exitReason,
+      tp1Touched,
+      hitTP1: exitReason === "TP1",
+      timedOut: exitReason === "TIMEOUT",
+      r,
+    });
     equityCurve.push({ ts: exitTs, equity });
     busyUntil = exitIdx;
   }
@@ -226,10 +253,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     totalTrades: trades.length,
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
+    signalsScored: scored,
+    qualifiedSignals: qualified,
     filteredSetups: filtered,
-    tp1Hits: trades.filter((t) => t.hitTP1).length,
     noFillSetups: noFill,
+    slHits: trades.filter((t) => t.exitReason === "SL").length,
+    tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
+    tp1Touches: trades.filter((t) => t.tp1Touched).length,
+    tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: timedOut,
-    marketFills,
   };
 }
