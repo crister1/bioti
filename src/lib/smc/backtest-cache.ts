@@ -51,12 +51,7 @@ export function clearLedger(key: string): void {
 /** Recompute the headline stats from an arbitrary trade set. */
 export function statsFromTrades(
   trades: BacktestTrade[],
-  extras: {
-    filteredSetups: number;
-    noFillSetups: number;
-    signalsScored?: number;
-    qualifiedSignals?: number;
-  },
+  extras: { filteredSetups: number; noFillSetups: number },
 ): BacktestResult {
   const sorted = [...trades].sort((a, b) => a.ts - b.ts);
   const wins = sorted.filter((t) => t.outcome === "WIN");
@@ -75,15 +70,11 @@ export function statsFromTrades(
     totalTrades: sorted.length,
     avgR: sorted.length ? sorted.reduce((a, t) => a + t.r, 0) / sorted.length : 0,
     equityCurve,
-    signalsScored: extras.signalsScored ?? 0,
-    qualifiedSignals: extras.qualifiedSignals ?? sorted.length,
     filteredSetups: extras.filteredSetups,
+    tp1Hits: sorted.filter((t) => t.hitTP1).length,
     noFillSetups: extras.noFillSetups,
-    slHits: sorted.filter((t) => t.exitReason === "SL").length,
-    tp1Hits: sorted.filter((t) => t.exitReason === "TP1").length,
-    tp1Touches: sorted.filter((t) => t.tp1Touched).length,
-    tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
-    timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
+    timedOutTrades: sorted.filter((t) => t.timedOut).length,
+    marketFills: sorted.filter((t) => t.marketFill).length,
   };
 }
 

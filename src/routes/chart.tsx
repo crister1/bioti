@@ -12,7 +12,6 @@ import {
   formatMatrix,
   processSMCStream,
   runBacktest,
-  closedUpTo,
   ledgerKey,
   loadLedger,
   clearLedger,
@@ -50,7 +49,7 @@ function ChartPage() {
   const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [backtestSize, setBacktestSize] = useState(3000);
+  const [backtestSize, setBacktestSize] = useState(2000);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
 
@@ -60,7 +59,7 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
         // Deep LTF history so the backtester has enough qualified setups to be meaningful.
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 2500 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
@@ -96,18 +95,10 @@ function ChartPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    const now = Date.now();
-    const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
-    const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     return processSMCStream({
-      symbol, matrix, mode, ltfCandles: candles, mtfCandles: mtfClosed, htfCandles: htfClosed,
+      symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles,
       crossHierarchy: crossLtf.length >= 60
-        ? {
-            matrix: MATRIX_B,
-            ltfCandles: crossLtf,
-            mtfCandles: mtfClosed,
-            htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
-          }
+        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles, htfCandles: crossHtf }
         : undefined,
     });
   }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode]);
@@ -211,10 +202,6 @@ function ChartPage() {
 
   const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
   const strictVsFreq = btResult;
-  // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
-  const sweptCandles = Math.min(backtestSize, candles.length);
-  const evaluatedCandles = Math.max(0, sweptCandles - 205);
-  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
@@ -260,24 +247,7 @@ function ChartPage() {
                   </div>
                 </li>
               ))}
-              {/* The other four confluence engines, same as the analysis page. */}
-              {analysis.confluence.modules.slice(1).map((m) => (
-                <li key={m.key} className="flex items-start gap-2">
-                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${m.passed ? "bg-emerald-400" : "bg-red-400"}`} />
-                  <div className="flex-1">
-                    <div className={m.passed ? "" : "text-muted-foreground"}>
-                      {m.label} <span className="text-muted-foreground">({m.points}/{m.max})</span>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground">{m.detail}</div>
-                  </div>
-                </li>
-              ))}
             </ul>
-            <div className="mt-2 border-t border-border pt-2 text-[11px]">
-              <span className={analysis.confluence.triggered ? "text-emerald-400" : "text-muted-foreground"}>
-                {analysis.confluence.total}/100 · trigger ≥{analysis.confluence.threshold}
-              </span>
-            </div>
           </div>
         ) : null}
 
@@ -287,9 +257,7 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               <label className="text-muted-foreground">Candles</label>
               <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
-                {[500, 1000, 2000, 3000]
-                  .filter((n) => n <= Math.max(candles.length, 500))
-                  .map((n) => <option key={n} value={n}>{n}</option>)}
+                {[500, 1000, 2000, 3000].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
@@ -308,26 +276,20 @@ function ChartPage() {
             <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
           ) : backtest ? (
             <>
-              <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              <div className="grid grid-cols-5 gap-2 text-center text-xs">
                 <Stat label="Trades" value={String(backtest.totalTrades)} />
                 <Stat label="Win %" value={backtest.winRate.toFixed(1)} accent={backtest.winRate >= 60 ? "green" : "red"} />
                 <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
                 <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
-              </div>
-              <div className="mt-2 grid grid-cols-5 gap-2 text-center text-xs">
-                <Stat label="SL hits" value={String(backtest.slHits)} accent="red" />
                 <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
-                <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
-                <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-center text-xs">
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
-                {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
-                {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
-              </p>
-              <p className="mt-1 text-[10px] text-muted-foreground">
-                OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
-                {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
+                One position at a time · limit entry, or market entry when price already passed it (same as a live
+                “Execution Triggered” card) · a candle spanning SL and TP is resolved as SL first · {backtest.marketFills} market fill(s).
               </p>
             </>
           ) : (
@@ -335,9 +297,6 @@ function ChartPage() {
               {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
             </p>
           )}
-          {!btRunning && !backtest && candles.length >= 400 ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
-          ) : null}
           {strictVsFreq ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
               <div className="border border-border rounded-lg p-2">

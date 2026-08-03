@@ -128,13 +128,6 @@ export interface ProcessInput {
    * but only bearish setups are generated from its candles.
    */
   forcedDirection?: Direction;
-  /**
-   * Live cards hide a qualified setup once price has walked more than 3x ATR away from the
-   * OB mean — it is no longer actionable on screen. A historical sweep must NOT apply that
-   * filter: it verifies reachability directly by requiring the OB mean to be traded through
-   * inside the fill window. Set false from the backtester only.
-   */
-  requirePoiReach?: boolean;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -188,8 +181,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
-  const poiInReach =
-    input.requirePoiReach === false ? true : atr14 > 0 ? entryReach <= atr14 * 3 : true;
+  const poiInReach = atr14 > 0 ? entryReach <= atr14 * 3 : true;
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
@@ -402,7 +394,6 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     mtfCandles: cross.mtfCandles,
     htfCandles: cross.htfCandles,
     volumeMultiplier: input.volumeMultiplier,
-    requirePoiReach: input.requirePoiReach,
   };
   // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
   const crossNative = runPipeline(crossBase);

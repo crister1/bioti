@@ -13,7 +13,6 @@ import {
   MATRIX_B,
   formatMatrix,
   processSMCStream,
-  closedUpTo,
   type Candle,
   type Mode,
   type TimeframeMatrix,
@@ -94,15 +93,10 @@ function AnalysisPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    // Only CLOSED higher-timeframe bars may inform the bias — the forming bar is look-ahead.
-    const now = Date.now();
-    const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
-    const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    const crossHtfClosed = closedUpTo(crossHtf, now) ?? crossHtf;
     return processSMCStream({
-      symbol, matrix, mode, ltfCandles: candles, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier,
+      symbol, matrix, mode, ltfCandles: candles, mtfCandles, htfCandles, volumeMultiplier,
       crossHierarchy: crossLtf.length >= 60
-        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
+        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles, htfCandles: crossHtf }
         : undefined,
     });
   }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier]);
