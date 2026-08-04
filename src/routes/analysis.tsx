@@ -94,15 +94,17 @@ function AnalysisPage() {
 
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
-    // Only CLOSED higher-timeframe bars may inform the bias — the forming bar is look-ahead.
+    // Only CLOSED bars may inform structure — the forming bar is look-ahead, LTF included.
     const now = Date.now();
+    const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     const crossHtfClosed = closedUpTo(crossHtf, now) ?? crossHtf;
+    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
-      symbol, matrix, mode, ltfCandles: candles, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier,
-      crossHierarchy: crossLtf.length >= 60
-        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
+      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier,
+      crossHierarchy: crossLtfClosed.length >= 60
+        ? { matrix: MATRIX_B, ltfCandles: crossLtfClosed, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
         : undefined,
     });
   }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier]);
