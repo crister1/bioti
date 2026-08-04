@@ -23,6 +23,8 @@ export interface BacktestTrade {
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
+  /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
+  unfilledRunner: boolean;
   r: number;
 }
 
@@ -49,6 +51,8 @@ export interface BacktestResult {
   tp2Hits: number;
   /** Trades force-closed at market after the holding window expired. */
   timedOutTrades: number;
+  /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
+  unfilledRunners: number;
 }
 
 export interface BacktestOptions {
@@ -101,7 +105,9 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candl
 }
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
-  const { candles, matrix, mode, symbol } = opts;
+  const { matrix, mode, symbol } = opts;
+  // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
+  const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
@@ -115,6 +121,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let filtered = 0;
   let noFill = 0;
   let timedOut = 0;
+  let unfilledRunners = 0;
   // One position at a time: no new signal is taken until the open trade has closed.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
@@ -173,11 +180,42 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     // ---- Limit fill: the OB mean must actually be traded through ----------
     let fillIdx = -1;
+    let runnerIdx = -1;
+    let runnerTarget: "TP1" | "TP2" | null = null;
     for (let j = i; j < Math.min(i + fillWindow, candles.length); j++) {
       const c = candles[j];
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
+      // Price ran the intended direction WITHOUT ever returning to the OB (CHoCH printed
+      // right at / just off the block). It reached target without risking the stop — a win.
+      if (dir === "LONG" ? c.high >= tp : c.low <= tp) { runnerIdx = j; runnerTarget = "TP2"; break; }
+      if (fastTF && (dir === "LONG" ? c.high >= tp1 : c.low <= tp1)) { runnerIdx = j; runnerTarget = "TP1"; break; }
+    }
+    if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
+      const target = runnerTarget === "TP1" ? tp1 : tp;
+      const r = Math.abs(target - entry) / risk;
+      equity += r;
+      unfilledRunners++;
+      trades.push({
+        ts: candles[i].ts,
+        direction: dir,
+        entry,
+        sl,
+        tp1,
+        tp,
+        exit: target,
+        outcome: "WIN",
+        exitReason: runnerTarget,
+        tp1Touched: true,
+        hitTP1: runnerTarget === "TP1",
+        timedOut: false,
+        unfilledRunner: true,
+        r,
+      });
+      equityCurve.push({ ts: candles[runnerIdx].ts, equity });
+      busyUntil = runnerIdx;
+      continue;
     }
     if (fillIdx < 0) { noFill++; continue; }
 
@@ -233,6 +271,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       tp1Touched,
       hitTP1: exitReason === "TP1",
       timedOut: exitReason === "TIMEOUT",
+      unfilledRunner: false,
       r,
     });
     equityCurve.push({ ts: exitTs, equity });
@@ -262,5 +301,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: timedOut,
+    unfilledRunners,
   };
 }
