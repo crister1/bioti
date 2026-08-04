@@ -26,12 +26,6 @@ export interface BacktestTrade {
   /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
   unfilledRunner: boolean;
   r: number;
-  /** Counter-trend unlock (HTF raid + MTF CHoCH) was active when the setup printed. */
-  counterTrend?: boolean;
-  /** M15 hierarchy override was active — setup sourced from the M5 · 1H · 4H hierarchy. */
-  hierarchyOverride?: boolean;
-  /** Timeframe the tradable bias was read from (HTF, or MTF while counter-trend is unlocked). */
-  biasTimeframe?: string;
 }
 
 export interface BacktestResult {
@@ -59,10 +53,6 @@ export interface BacktestResult {
   timedOutTrades: number;
   /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
   unfilledRunners: number;
-  /** Trades taken while the counter-trend unlock was active. */
-  counterTrendTrades: number;
-  /** Trades sourced from the M15 cross-hierarchy override. */
-  overrideTrades: number;
 }
 
 export interface BacktestOptions {
@@ -185,11 +175,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
     const dir = res.direction;
-    const meta = {
-      counterTrend: res.counterTrendAllowed,
-      hierarchyOverride: !!res.hierarchyOverride?.active,
-      biasTimeframe: res.biasTimeframe as string,
-    };
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
@@ -227,7 +212,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         timedOut: false,
         unfilledRunner: true,
         r,
-        ...meta,
       });
       equityCurve.push({ ts: candles[runnerIdx].ts, equity });
       busyUntil = runnerIdx;
@@ -289,7 +273,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       timedOut: exitReason === "TIMEOUT",
       unfilledRunner: false,
       r,
-      ...meta,
     });
     equityCurve.push({ ts: exitTs, equity });
     busyUntil = exitIdx;
@@ -319,7 +302,5 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: timedOut,
     unfilledRunners,
-    counterTrendTrades: trades.filter((t) => t.counterTrend).length,
-    overrideTrades: trades.filter((t) => t.hierarchyOverride).length,
   };
 }

@@ -85,8 +85,6 @@ export function statsFromTrades(
     tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
     unfilledRunners: sorted.filter((t) => t.unfilledRunner).length,
-    counterTrendTrades: sorted.filter((t) => t.counterTrend).length,
-    overrideTrades: sorted.filter((t) => t.hierarchyOverride).length,
   };
 }
 

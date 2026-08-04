@@ -324,8 +324,6 @@ function ChartPage() {
                 <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
                 <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
-                <Stat label="Counter-trend" value={String(backtest.counterTrendTrades ?? 0)} />
-                <Stat label="M15 override" value={String(backtest.overrideTrades ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
@@ -333,8 +331,7 @@ function ChartPage() {
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
-                {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first · TP2 is the
-                nearest major swing beyond entry, clamped to a 1.2R–2.5R band.
+                {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
             </>
           ) : (

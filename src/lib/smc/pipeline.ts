@@ -65,31 +65,18 @@ function resolvePOI(
   return valid[0] ?? { poi: buildPOI(ltf, direction), origin: "LTF" };
 }
 
-/**
- * TP2 magnet = the NEAREST major swing beyond the entry, not the furthest.
- *
- * Taking the extreme of the 80-bar window put TP2 five-plus R away: the sweep showed zero
- * TP2 hits — every trade either timed out or was stopped out first. Institutional exits sit
- * at the first untapped liquidity pool beyond entry, so the nearest qualifying swing (at
- * least one ATR away so it is a real magnet, not noise) is the correct target.
- */
-function majorSwingTarget(
-  candles: Candle[],
-  entry: number,
-  direction: Direction,
-  minDistance: number,
-): number | null {
+/** Major recent swing high/low used as the TP2 magnet. */
+function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 80));
   const { highs, lows } = findSwings(window);
-  const floor = Math.max(minDistance, 0);
   if (direction === "LONG") {
-    const cands = highs.map((i) => window[i].high).filter((p) => p - entry >= floor);
-    if (cands.length) return Math.min(...cands);
+    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
+    if (cands.length) return Math.max(...cands);
     const hi = Math.max(...window.map((c) => c.high));
     return hi > entry ? hi : null;
   }
-  const cands = lows.map((i) => window[i].low).filter((p) => entry - p >= floor);
-  if (cands.length) return Math.max(...cands);
+  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
+  if (cands.length) return Math.min(...cands);
   const lo = Math.min(...window.map((c) => c.low));
   return lo < entry ? lo : null;
 }
@@ -230,19 +217,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // ---- Targets: TP2 = major recent swing high/low, TP1 = 60% of TP2 -------
-  const riskDistance = Math.abs(entryB - stopLoss);
-  // A target closer than 1.5R is not worth the risk; anything past 4R never printed inside
-  // the holding window in the historical sweep, so the magnet is clamped to that band.
-  const minTargetDistance = Math.max(atr14, riskDistance * 1.2);
-  const rawTp2 =
-    majorSwingTarget(views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction, minTargetDistance) ??
-    (direction === "LONG" ? bsl : ssl);
-  const maxTargetDistance = riskDistance * 2.5;
-  const cappedTp2 =
-    direction === "LONG"
-      ? Math.min(rawTp2, entryB + Math.max(maxTargetDistance, minTargetDistance))
-      : Math.max(rawTp2, entryB - Math.max(maxTargetDistance, minTargetDistance));
-  const tp2 = riskDistance > 0 ? cappedTp2 : rawTp2;
+  const tp2 = majorSwingTarget(views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
+    ?? (direction === "LONG" ? bsl : ssl);
   const tp1 = entryB + (tp2 - entryB) * 0.6;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
