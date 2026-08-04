@@ -6,7 +6,7 @@ import type { Candle } from "@/lib/smc/types";
 
 const TF_MS: any = { M1:60000, M5:300000, M15:900000, "1H":3600000, "4H":14400000, "1D":86400000 };
 const MEXC: any = { M1:"1m", M5:"5m", M15:"15m", "1H":"60m", "4H":"4h", "1D":"1d" };
-async function fetchMexc(symbol: string, tf: string, limit: number): Promise<Candle[]> {
+async function fetchMexcRaw(symbol: string, tf: string, limit: number): Promise<Candle[]> {
   const byTs = new Map<number, Candle>(); const span = TF_MS[tf]*500; let endTime: number|undefined;
   for (let p=0;p<8 && byTs.size<limit;p++){
     const params = new URLSearchParams({symbol, interval: MEXC[tf], limit:"500"});
@@ -19,8 +19,12 @@ async function fetchMexc(symbol: string, tf: string, limit: number): Promise<Can
   return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-limit);
 }
 
+import fs from "fs";
+async function fetchMexc(symbol:string,tf:string,limit:number){const f=`/tmp/diag/${symbol}-${tf}-${limit}.json`;
+ if(fs.existsSync(f)) return JSON.parse(fs.readFileSync(f,"utf8"));
+ const d=await fetchMexcRaw(symbol,tf,limit); fs.writeFileSync(f,JSON.stringify(d)); return d;}
 const matrices: any = { A: MATRIX_A, B: MATRIX_B, C: MATRIX_C };
-const symbols = ["BTCUSDT","ETHUSDT","SOLUSDT"];
+const symbols = ["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT","BNBUSDT","DOGEUSDT","ADAUSDT","LINKUSDT"];
 const rows: any[] = [];
 
 for (const sym of symbols) for (const mk of ["A","B","C"]) {
@@ -75,7 +79,11 @@ for (const sym of symbols) for (const mk of ["A","B","C"]) {
 console.log("TOTAL",rows.length);
 function group(key:string){const g:any={};for(const r of rows){const k=String((r as any)[key]);g[k]??={n:0,w:0,sumR:0};g[k].n++;if(r.r>0)g[k].w++;g[k].sumR+=r.r;}
  console.log("--",key);for(const [k,v] of Object.entries<any>(g))console.log(`  ${k}: n=${v.n} win%=${(100*v.w/v.n).toFixed(0)} avgR=${(v.sumR/v.n).toFixed(2)}`);}
-["mk","reason","dir","counterTrend","override","aligned","fibZone","kz","poiLabel"].forEach(group);
+rows.forEach((r:any)=>{r.slAfterTp1 = r.reason==="SL"&&r.tp1T?"SL_after_TP1":r.reason;});
+["mk","reason","slAfterTp1","dir","counterTrend","override","aligned","fibZone","kz"].forEach(group);
+const t1=rows.filter((r:any)=>r.tp1T).length; console.log("tp1 touched",t1,"of",rows.length);
+console.log("hypothetical: exit at TP1 always ->", (rows.reduce((a:number,r:any)=>a+(r.tp1T? (Math.abs(0)+ (r.rr*0.6)) : r.r),0)/rows.length).toFixed(2), "avgR, win%", (100*rows.filter((r:any)=>r.tp1T).length/rows.length).toFixed(0));
+const be=rows.map((r:any)=> r.tp1T ? (r.reason==="SL"?0:r.r) : r.r); console.log("hypothetical: BE stop after TP1 ->", (be.reduce((a:number,b:number)=>a+b,0)/be.length).toFixed(2),"avgR, loss trades", be.filter((x:number)=>x<0).length);
 const bucket=(x:number,b:number[])=>b.find(v=>x<v)??999;
 const g:any={};for(const r of rows){const k=String(bucket(r.rr,[1,1.5,2,3,5]));g[k]??={n:0,w:0,s:0};g[k].n++;if(r.r>0)g[k].w++;g[k].s+=r.r;}
 console.log("-- rr bucket"); for(const[k,v] of Object.entries<any>(g))console.log(`  <${k}: n=${v.n} win%=${(100*v.w/v.n).toFixed(0)} avgR=${(v.s/v.n).toFixed(2)}`);
