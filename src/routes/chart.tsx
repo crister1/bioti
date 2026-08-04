@@ -323,6 +323,7 @@ function ChartPage() {
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
                 <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
