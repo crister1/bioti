@@ -84,6 +84,7 @@ export function statsFromTrades(
     tp1Touches: sorted.filter((t) => t.tp1Touched).length,
     tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
+    unfilledRunners: sorted.filter((t) => t.unfilledRunner).length,
   };
 }
 

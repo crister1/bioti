@@ -97,14 +97,17 @@ function ChartPage() {
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
     const now = Date.now();
+    // LTF too: the still-forming bar must never feed CHoCH / structure.
+    const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
+    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
-      symbol, matrix, mode, ltfCandles: candles, mtfCandles: mtfClosed, htfCandles: htfClosed,
-      crossHierarchy: crossLtf.length >= 60
+      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
+      crossHierarchy: crossLtfClosed.length >= 60
         ? {
             matrix: MATRIX_B,
-            ltfCandles: crossLtf,
+            ltfCandles: crossLtfClosed,
             mtfCandles: mtfClosed,
             htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
           }
@@ -320,6 +323,7 @@ function ChartPage() {
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
                 <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
