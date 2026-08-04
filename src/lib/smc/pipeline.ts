@@ -233,11 +233,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const riskDistance = Math.abs(entryB - stopLoss);
   // A target closer than 1.5R is not worth the risk; anything past 4R never printed inside
   // the holding window in the historical sweep, so the magnet is clamped to that band.
-  const minTargetDistance = Math.max(atr14, riskDistance * 1.5);
+  const minTargetDistance = Math.max(atr14, riskDistance * 1.2);
   const rawTp2 =
     majorSwingTarget(views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction, minTargetDistance) ??
     (direction === "LONG" ? bsl : ssl);
-  const maxTargetDistance = riskDistance * 4;
+  const maxTargetDistance = riskDistance * 2.5;
   const cappedTp2 =
     direction === "LONG"
       ? Math.min(rawTp2, entryB + Math.max(maxTargetDistance, minTargetDistance))
