@@ -6,6 +6,7 @@ export * from "./choch";
 export * from "./sweep";
 export * from "./bias";
 export * from "./pois";
+export * from "./zones";
 export * from "./fib";
 export * from "./confluence";
 export * from "./rr";
