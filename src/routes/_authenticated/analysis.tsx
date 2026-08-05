@@ -183,7 +183,7 @@ function AnalysisPage() {
         <button onClick={() => void load()} className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan</button>
         <button className="rounded-xl bg-primary text-primary-foreground py-2 text-[11px] font-semibold">Save plan</button>
         <button className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan Favs</button>
-        <button className="rounded-xl border border-border bg-card py-2 text-[11px]">+ Add Fav</button>
+        <button onClick={() => toggleFavorite(asset)} className="rounded-xl border border-border bg-card py-2 text-[11px]">{favSymbols.includes(symbol) ? "− Remove Fav" : "+ Add Fav"}</button>
       </div>
 
       {lastUpdate ? (
