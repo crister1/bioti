@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 
-export const Route = createFileRoute("/trade")({
+export const Route = createFileRoute("/_authenticated/trade")({
   head: () => ({
     meta: [
       { title: "Trade — BIÓTI" },

@@ -5,6 +5,7 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
+import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
@@ -19,7 +20,7 @@ import {
   type TimeframeMatrix,
 } from "@/lib/smc";
 
-export const Route = createFileRoute("/analysis")({
+export const Route = createFileRoute("/_authenticated/analysis")({
   head: () => ({
     meta: [
       { title: "Analysis — BIÓTI" },
@@ -35,8 +36,24 @@ const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue:
 
 function AnalysisPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
-  const [favorites, setFavorites] = useState<string[]>([]);
+  const [favorites, setFavorites] = useState<MarketSymbol[]>([]);
   const symbol = asset.symbol;
+  const favSymbols = favorites.map((f) => f.symbol);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("bioti:favorites");
+      if (raw) setFavorites(JSON.parse(raw) as MarketSymbol[]);
+    } catch { /* ignore */ }
+  }, []);
+
+  const toggleFavorite = (s: MarketSymbol) => {
+    setFavorites((f) => {
+      const next = f.some((x) => x.symbol === s.symbol) ? f.filter((x) => x.symbol !== s.symbol) : [...f, s];
+      try { localStorage.setItem("bioti:favorites", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
@@ -142,17 +159,17 @@ function AnalysisPage() {
         <SymbolPicker
           value={asset}
           onChange={setAsset}
-          favorites={favorites}
-          onToggleFavorite={(s) => setFavorites((f) => (f.includes(s.symbol) ? f.filter((x) => x !== s.symbol) : [...f, s.symbol]))}
+          favorites={favSymbols}
+          onToggleFavorite={toggleFavorite}
           className="flex-1"
         />
         <button className="rounded-xl border border-border bg-card px-3 text-[11px] font-medium uppercase">{asset.type}</button>
         <button
-          onClick={() => setFavorites((f) => (f.includes(symbol) ? f.filter((x) => x !== symbol) : [...f, symbol]))}
+          onClick={() => toggleFavorite(asset)}
           aria-label="Toggle favourite"
           className="h-10 w-10 rounded-xl border border-border bg-card flex items-center justify-center"
         >
-          <Star className={`h-4 w-4 ${favorites.includes(symbol) ? "fill-primary text-primary" : "text-muted-foreground"}`} />
+          <Star className={`h-4 w-4 ${favSymbols.includes(symbol) ? "fill-primary text-primary" : "text-muted-foreground"}`} />
         </button>
       </div>
       <div className="mx-3 mb-3 flex gap-2">
@@ -166,7 +183,7 @@ function AnalysisPage() {
         <button onClick={() => void load()} className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan</button>
         <button className="rounded-xl bg-primary text-primary-foreground py-2 text-[11px] font-semibold">Save plan</button>
         <button className="rounded-xl border border-border bg-card py-2 text-[11px]">Scan Favs</button>
-        <button className="rounded-xl border border-border bg-card py-2 text-[11px]">+ Add Fav</button>
+        <button onClick={() => toggleFavorite(asset)} className="rounded-xl border border-border bg-card py-2 text-[11px]">{favSymbols.includes(symbol) ? "− Remove Fav" : "+ Add Fav"}</button>
       </div>
 
       {lastUpdate ? (
@@ -301,6 +318,8 @@ function AnalysisPage() {
         <StatCard label="BSL distance" value={`${analysis.bslDistancePct.toFixed(2)}%`} sub={`@ ${fmt(analysis.bsl)}`} />
         <StatCard label="SSL distance" value={`${analysis.sslDistancePct.toFixed(2)}%`} sub={`@ ${fmt(analysis.ssl)}`} />
       </div>
+
+      <ActiveExecution favorites={favorites} mode={mode} volumeMultiplier={volumeMultiplier} />
 
       <div className="mx-3 mb-6 rounded-2xl border border-border bg-card">
         <button onClick={() => setEngineOpen((o) => !o)} className="w-full flex items-center justify-between px-4 py-3 text-sm">
