@@ -159,17 +159,17 @@ function AnalysisPage() {
         <SymbolPicker
           value={asset}
           onChange={setAsset}
-          favorites={favorites}
-          onToggleFavorite={(s) => setFavorites((f) => (f.includes(s.symbol) ? f.filter((x) => x !== s.symbol) : [...f, s.symbol]))}
+          favorites={favSymbols}
+          onToggleFavorite={toggleFavorite}
           className="flex-1"
         />
         <button className="rounded-xl border border-border bg-card px-3 text-[11px] font-medium uppercase">{asset.type}</button>
         <button
-          onClick={() => setFavorites((f) => (f.includes(symbol) ? f.filter((x) => x !== symbol) : [...f, symbol]))}
+          onClick={() => toggleFavorite(asset)}
           aria-label="Toggle favourite"
           className="h-10 w-10 rounded-xl border border-border bg-card flex items-center justify-center"
         >
-          <Star className={`h-4 w-4 ${favorites.includes(symbol) ? "fill-primary text-primary" : "text-muted-foreground"}`} />
+          <Star className={`h-4 w-4 ${favSymbols.includes(symbol) ? "fill-primary text-primary" : "text-muted-foreground"}`} />
         </button>
       </div>
       <div className="mx-3 mb-3 flex gap-2">
