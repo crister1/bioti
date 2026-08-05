@@ -319,6 +319,8 @@ function AnalysisPage() {
         <StatCard label="SSL distance" value={`${analysis.sslDistancePct.toFixed(2)}%`} sub={`@ ${fmt(analysis.ssl)}`} />
       </div>
 
+      <ActiveExecution favorites={favorites} mode={mode} volumeMultiplier={volumeMultiplier} />
+
       <div className="mx-3 mb-6 rounded-2xl border border-border bg-card">
         <button onClick={() => setEngineOpen((o) => !o)} className="w-full flex items-center justify-between px-4 py-3 text-sm">
           <span className="font-semibold">Engine settings</span>
