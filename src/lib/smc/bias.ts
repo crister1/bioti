@@ -43,23 +43,24 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   const { highs, lows } = findSwings(candles);
   if (!highs.length || !lows.length) return { dir: "RANGING", reason: `No confirmed ${tag}swing structure yet` };
 
-  // Latest confirmed bullish BOS: a close above a swing high, printed after that swing.
+  // Latest confirmed bullish BOS: a bullish BODY close above the swing high wick
+  // (nothing left blocking it — a wick through the level is a sweep, not a break).
   let bullBos: { at: number; level: number } | null = null;
   for (const h of highs) {
     const level = candles[h].high;
     for (let i = h + 2; i < candles.length; i++) {
-      if (candles[i].close > level) {
+      if (candles[i].close > candles[i].open && candles[i].close > level) {
         if (!bullBos || i > bullBos.at) bullBos = { at: i, level };
         break;
       }
     }
   }
-  // Latest confirmed bearish BOS: a close below a swing low, printed after that swing.
+  // Latest confirmed bearish BOS: a bearish BODY close below the swing low wick.
   let bearBos: { at: number; level: number } | null = null;
   for (const l of lows) {
     const level = candles[l].low;
     for (let i = l + 2; i < candles.length; i++) {
-      if (candles[i].close < level) {
+      if (candles[i].close < candles[i].open && candles[i].close < level) {
         if (!bearBos || i > bearBos.at) bearBos = { at: i, level };
         break;
       }
