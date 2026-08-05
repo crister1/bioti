@@ -5,6 +5,7 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
+import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
@@ -35,8 +36,24 @@ const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue:
 
 function AnalysisPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
-  const [favorites, setFavorites] = useState<string[]>([]);
+  const [favorites, setFavorites] = useState<MarketSymbol[]>([]);
   const symbol = asset.symbol;
+  const favSymbols = favorites.map((f) => f.symbol);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("bioti:favorites");
+      if (raw) setFavorites(JSON.parse(raw) as MarketSymbol[]);
+    } catch { /* ignore */ }
+  }, []);
+
+  const toggleFavorite = (s: MarketSymbol) => {
+    setFavorites((f) => {
+      const next = f.some((x) => x.symbol === s.symbol) ? f.filter((x) => x.symbol !== s.symbol) : [...f, s];
+      try { localStorage.setItem("bioti:favorites", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
