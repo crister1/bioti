@@ -9,36 +9,16 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as TradeRouteImport } from './routes/trade'
 import { Route as ProfileRouteImport } from './routes/profile'
-import { Route as ChartRouteImport } from './routes/chart'
-import { Route as AnalysisRouteImport } from './routes/analysis'
-import { Route as AiRouteImport } from './routes/ai'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthenticatedTradeRouteImport } from './routes/_authenticated/trade'
+import { Route as AuthenticatedChartRouteImport } from './routes/_authenticated/chart'
+import { Route as AuthenticatedAnalysisRouteImport } from './routes/_authenticated/analysis'
+import { Route as AuthenticatedAiRouteImport } from './routes/_authenticated/ai'
 
-const TradeRoute = TradeRouteImport.update({
-  id: '/trade',
-  path: '/trade',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ChartRoute = ChartRouteImport.update({
-  id: '/chart',
-  path: '/chart',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AnalysisRoute = AnalysisRouteImport.update({
-  id: '/analysis',
-  path: '/analysis',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AiRoute = AiRouteImport.update({
-  id: '/ai',
-  path: '/ai',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexRoute = IndexRouteImport.update({
@@ -46,84 +26,83 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedTradeRoute = AuthenticatedTradeRouteImport.update({
+  id: '/_authenticated/trade',
+  path: '/trade',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedChartRoute = AuthenticatedChartRouteImport.update({
+  id: '/_authenticated/chart',
+  path: '/chart',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedAnalysisRoute = AuthenticatedAnalysisRouteImport.update({
+  id: '/_authenticated/analysis',
+  path: '/analysis',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedAiRoute = AuthenticatedAiRouteImport.update({
+  id: '/_authenticated/ai',
+  path: '/ai',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/ai': typeof AiRoute
-  '/analysis': typeof AnalysisRoute
-  '/chart': typeof ChartRoute
   '/profile': typeof ProfileRoute
-  '/trade': typeof TradeRoute
+  '/ai': typeof AuthenticatedAiRoute
+  '/analysis': typeof AuthenticatedAnalysisRoute
+  '/chart': typeof AuthenticatedChartRoute
+  '/trade': typeof AuthenticatedTradeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/ai': typeof AiRoute
-  '/analysis': typeof AnalysisRoute
-  '/chart': typeof ChartRoute
   '/profile': typeof ProfileRoute
-  '/trade': typeof TradeRoute
+  '/ai': typeof AuthenticatedAiRoute
+  '/analysis': typeof AuthenticatedAnalysisRoute
+  '/chart': typeof AuthenticatedChartRoute
+  '/trade': typeof AuthenticatedTradeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/ai': typeof AiRoute
-  '/analysis': typeof AnalysisRoute
-  '/chart': typeof ChartRoute
   '/profile': typeof ProfileRoute
-  '/trade': typeof TradeRoute
+  '/_authenticated/ai': typeof AuthenticatedAiRoute
+  '/_authenticated/analysis': typeof AuthenticatedAnalysisRoute
+  '/_authenticated/chart': typeof AuthenticatedChartRoute
+  '/_authenticated/trade': typeof AuthenticatedTradeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/ai' | '/analysis' | '/chart' | '/profile' | '/trade'
+  fullPaths: '/' | '/profile' | '/ai' | '/analysis' | '/chart' | '/trade'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/ai' | '/analysis' | '/chart' | '/profile' | '/trade'
-  id: '__root__' | '/' | '/ai' | '/analysis' | '/chart' | '/profile' | '/trade'
+  to: '/' | '/profile' | '/ai' | '/analysis' | '/chart' | '/trade'
+  id:
+    | '__root__'
+    | '/'
+    | '/profile'
+    | '/_authenticated/ai'
+    | '/_authenticated/analysis'
+    | '/_authenticated/chart'
+    | '/_authenticated/trade'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AiRoute: typeof AiRoute
-  AnalysisRoute: typeof AnalysisRoute
-  ChartRoute: typeof ChartRoute
   ProfileRoute: typeof ProfileRoute
-  TradeRoute: typeof TradeRoute
+  AuthenticatedAiRoute: typeof AuthenticatedAiRoute
+  AuthenticatedAnalysisRoute: typeof AuthenticatedAnalysisRoute
+  AuthenticatedChartRoute: typeof AuthenticatedChartRoute
+  AuthenticatedTradeRoute: typeof AuthenticatedTradeRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/trade': {
-      id: '/trade'
-      path: '/trade'
-      fullPath: '/trade'
-      preLoaderRoute: typeof TradeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/profile': {
       id: '/profile'
       path: '/profile'
       fullPath: '/profile'
       preLoaderRoute: typeof ProfileRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/chart': {
-      id: '/chart'
-      path: '/chart'
-      fullPath: '/chart'
-      preLoaderRoute: typeof ChartRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/analysis': {
-      id: '/analysis'
-      path: '/analysis'
-      fullPath: '/analysis'
-      preLoaderRoute: typeof AnalysisRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ai': {
-      id: '/ai'
-      path: '/ai'
-      fullPath: '/ai'
-      preLoaderRoute: typeof AiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -133,16 +112,44 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/trade': {
+      id: '/_authenticated/trade'
+      path: '/trade'
+      fullPath: '/trade'
+      preLoaderRoute: typeof AuthenticatedTradeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/chart': {
+      id: '/_authenticated/chart'
+      path: '/chart'
+      fullPath: '/chart'
+      preLoaderRoute: typeof AuthenticatedChartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/analysis': {
+      id: '/_authenticated/analysis'
+      path: '/analysis'
+      fullPath: '/analysis'
+      preLoaderRoute: typeof AuthenticatedAnalysisRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/ai': {
+      id: '/_authenticated/ai'
+      path: '/ai'
+      fullPath: '/ai'
+      preLoaderRoute: typeof AuthenticatedAiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AiRoute: AiRoute,
-  AnalysisRoute: AnalysisRoute,
-  ChartRoute: ChartRoute,
   ProfileRoute: ProfileRoute,
-  TradeRoute: TradeRoute,
+  AuthenticatedAiRoute: AuthenticatedAiRoute,
+  AuthenticatedAnalysisRoute: AuthenticatedAnalysisRoute,
+  AuthenticatedChartRoute: AuthenticatedChartRoute,
+  AuthenticatedTradeRoute: AuthenticatedTradeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
