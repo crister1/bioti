@@ -19,7 +19,7 @@ import {
   type TimeframeMatrix,
 } from "@/lib/smc";
 
-export const Route = createFileRoute("/analysis")({
+export const Route = createFileRoute("/_authenticated/analysis")({
   head: () => ({
     meta: [
       { title: "Analysis — BIÓTI" },

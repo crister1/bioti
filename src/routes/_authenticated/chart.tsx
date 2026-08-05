@@ -24,7 +24,7 @@ import {
 } from "@/lib/smc";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 
-export const Route = createFileRoute("/chart")({
+export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
     meta: [
       { title: "Chart — BIÓTI" },
