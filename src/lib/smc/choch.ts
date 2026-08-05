@@ -31,6 +31,16 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
 }
 
 /**
+ * "No wick blocking" break test.
+ * The breaking candle must (a) be a real directional body candle, and
+ * (b) close fully beyond the level — never merely wick through it.
+ */
+function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
+  if (dir === "SHORT") return c.close < c.open && c.close < level;
+  return c.close > c.open && c.close > level;
+}
+
+/**
  * STRICT MODE (diagram 1).
  *
  * Bearish path:
@@ -52,7 +62,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
     for (const h of highs) {
       const level = candles[h].high;
       for (let i = h + 1; i < candles.length; i++) {
-        if (candles[i].close > level) {
+        if (bodyBreaks(candles[i], level, "LONG")) {
           if (!bos || i > bos.at) bos = { swing: h, at: i };
           break;
         }
@@ -60,13 +70,14 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
     }
     if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bullish BOS — no valid Higher Low locked yet" };
 
-    // Lock the lowest wick of the pullback phase that led to the BOS.
+    // Lock the lowest WICK of the pullback phase — the break must clear the whole wick,
+    // so nothing is left blocking the body close.
     let validHL = Infinity;
     for (let j = bos.swing + 1; j <= bos.at; j++) validHL = Math.min(validHL, candles[j].low);
     if (!Number.isFinite(validHL)) return { valid: false, validationType: "NONE", message: "No valid Higher Low locked yet" };
 
     for (let i = bos.at + 1; i < candles.length; i++) {
-      if (candles[i].close < validHL) {
+      if (bodyBreaks(candles[i], validHL, "SHORT")) {
         return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low", index: i, ts: candles[i].ts, direction };
       }
     }
@@ -78,7 +89,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   for (const l of lows) {
     const level = candles[l].low;
     for (let i = l + 1; i < candles.length; i++) {
-      if (candles[i].close < level) {
+      if (bodyBreaks(candles[i], level, "SHORT")) {
         if (!bos || i > bos.at) bos = { swing: l, at: i };
         break;
       }
@@ -91,7 +102,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   if (!Number.isFinite(validLH)) return { valid: false, validationType: "NONE", message: "No valid Lower High locked yet" };
 
   for (let i = bos.at + 1; i < candles.length; i++) {
-    if (candles[i].close > validLH) {
+    if (bodyBreaks(candles[i], validLH, "LONG")) {
       return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High", index: i, ts: candles[i].ts, direction };
     }
   }
