@@ -1,6 +1,7 @@
 import type { Candle, CHoCHResult, Direction, Mode } from "./types";
 import { findSwings } from "./liquidity";
 import { detectLiquiditySweep } from "./sweep";
+import { structureLevelDepth, structurePointDepth } from "./structure-depth";
 
 /**
  * FREQUENCY MODE (diagram 2) — Signature A: wick-only liquidity raid of the range extreme.
@@ -15,6 +16,12 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
   const preRaidOpposite = sweep.preRaidMinor;
   if (preRaidOpposite == null) {
     return { valid: false, validationType: "NONE", preRaidLevel: sweep.level, sweepPrice: sweep.price, message: "No pre-raid minor level" };
+  }
+
+  // SHALLOW STRUCTURE FILTER — breaking a micro pullback is a trap, not a CHoCH.
+  const depth = structureLevelDepth(candles, preRaidOpposite, direction === "SHORT" ? "HL" : "LH", sweep.index);
+  if (!depth.isValidForChoch) {
+    return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: `Invalid CHoCH — ${depth.reason}` };
   }
 
   for (let i = sweep.index + 1; i < candles.length; i++) {
