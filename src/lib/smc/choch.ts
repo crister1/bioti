@@ -80,8 +80,18 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
     // Lock the lowest WICK of the pullback phase — the break must clear the whole wick,
     // so nothing is left blocking the body close.
     let validHL = Infinity;
-    for (let j = bos.swing + 1; j <= bos.at; j++) validHL = Math.min(validHL, candles[j].low);
+    let validHLIdx = -1;
+    for (let j = bos.swing + 1; j <= bos.at; j++) {
+      if (candles[j].low < validHL) { validHL = candles[j].low; validHLIdx = j; }
+    }
     if (!Number.isFinite(validHL)) return { valid: false, validationType: "NONE", message: "No valid Higher Low locked yet" };
+
+    // SHALLOW STRUCTURE FILTER — a Higher Low that barely retraced the impulse leg
+    // is engineered liquidity; a body close through it is not a reversal.
+    const hlDepth = structurePointDepth(candles, validHLIdx, "HL");
+    if (!hlDepth.isValidForChoch) {
+      return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: `Invalid CHoCH — ${hlDepth.reason}` };
+    }
 
     for (let i = bos.at + 1; i < candles.length; i++) {
       if (bodyBreaks(candles[i], validHL, "SHORT")) {
@@ -105,8 +115,16 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bearish BOS — no valid Lower High locked yet" };
 
   let validLH = -Infinity;
-  for (let j = bos.swing + 1; j <= bos.at; j++) validLH = Math.max(validLH, candles[j].high);
+  let validLHIdx = -1;
+  for (let j = bos.swing + 1; j <= bos.at; j++) {
+    if (candles[j].high > validLH) { validLH = candles[j].high; validLHIdx = j; }
+  }
   if (!Number.isFinite(validLH)) return { valid: false, validationType: "NONE", message: "No valid Lower High locked yet" };
+
+  const lhDepth = structurePointDepth(candles, validLHIdx, "LH");
+  if (!lhDepth.isValidForChoch) {
+    return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: `Invalid CHoCH — ${lhDepth.reason}` };
+  }
 
   for (let i = bos.at + 1; i < candles.length; i++) {
     if (bodyBreaks(candles[i], validLH, "LONG")) {
