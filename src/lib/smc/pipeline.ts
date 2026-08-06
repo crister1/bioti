@@ -424,11 +424,26 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   if (crossRes.poi.status !== "VALID_PROTECTED") return base;
 
   const note = `M15 hierarchy is ${base.direction} while the ${cross.matrix.ltf} hierarchy is ${crossNative.direction}; a ${base.direction} CHoCH confirmed on ${cross.matrix.ltf} at the M15 POI — ${base.direction} setup sourced from the ${cross.matrix.ltf} hierarchy (its ${crossNative.direction} bias ignored for execution).`;
-  const checklist = crossRes.checklist.map((r) =>
-    r.key === "choch"
-      ? { ...r, passed: true, detail: `${cross.matrix.ltf} LTF ${base.direction} CHoCH confirmed at the M15 POI` }
-      : r,
+  // The checklist must be the OVERRIDING hierarchy's own read — every rule is scored
+  // from the M5 candles in the forced direction, not from the superseded M15 setup.
+  const checklist = crossRes.checklist.map((r) => {
+    const label = `${r.label} · ${cross.matrix.ltf}`;
+    return r.key === "choch"
+      ? { ...r, label, passed: true, detail: `${cross.matrix.ltf} LTF ${base.direction} CHoCH confirmed at the M15 POI` }
+      : { ...r, label };
+  });
+
+  // Re-score the core SMC module off the overriding checklist so the confluence total,
+  // trade status and failure list all describe the M5-sourced setup.
+  const coreValid = checklist.every((r) => r.passed || r.key === "unswept_pools");
+  const modules = crossRes.confluence.modules.map((m) =>
+    m.key === "CORE_SMC"
+      ? { ...m, passed: coreValid, points: coreValid ? m.max : 0, detail: coreValid ? `Core SMC validated on ${cross.matrix.ltf}` : m.detail }
+      : m,
   );
+  const total = modules.reduce((a, m) => a + m.points, 0);
+  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: total >= crossRes.confluence.threshold };
+  const failureReasons = crossRes.failureReasons.filter((f) => !f.startsWith("CHoCH did not break"));
 
   return {
     ...crossRes,
@@ -437,6 +452,11 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
     // Keep the user's selected matrix on the card; the override banner explains the source.
     matrix: input.matrix,
     checklist,
+    confluence,
+    failureReasons,
+    winRateProjection: Math.min(95, 40 + total * 0.55),
+    criticalFilterFailed: failureReasons.length > 0 && total < confluence.threshold,
+    tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
     hierarchyOverride: {
       active: true,
       sourceMatrix: `${cross.matrix.ltf} · ${cross.matrix.mtf} · ${cross.matrix.htf}`,
