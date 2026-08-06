@@ -193,3 +193,51 @@ export const getPythPrice = createServerFn({ method: "GET" })
     const conf = Number(p.conf) * Math.pow(10, p.expo);
     return { symbol: data.symbol, price, confidence: conf, ts: p.publish_time * 1000 };
   });
+
+/**
+ * Batched REST fallback for the WebSocket stream (cold start / socket down).
+ * Feed IDs are chunked so thousands of symbols cost a handful of requests
+ * instead of one request per asset. Output shape matches getPythPrice.
+ */
+export const getPythPrices = createServerFn({ method: "GET" })
+  .inputValidator((raw: unknown) => {
+    const d = raw as { feeds?: Array<{ symbol: string; feedId: string }> } | undefined;
+    return { feeds: Array.isArray(d?.feeds) ? d!.feeds.slice(0, 4000) : [] };
+  })
+  .handler(async ({ data }) => {
+    const CHUNK = 50;
+    const bySymbol = new Map<string, string>();
+    for (const f of data.feeds) {
+      const id = f.feedId.startsWith("0x") ? f.feedId : `0x${f.feedId}`;
+      bySymbol.set(id.toLowerCase(), f.symbol);
+    }
+    const ids = [...bySymbol.keys()];
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
+
+    const results = await Promise.all(
+      chunks.map(async (chunk) => {
+        const qs = chunk.map((id) => `ids[]=${id}`).join("&");
+        try {
+          const res = await fetch(`https://hermes.pyth.network/v2/updates/price/latest?${qs}&parsed=true`);
+          if (!res.ok) return [];
+          const j = (await res.json()) as {
+            parsed?: Array<{ id: string; price: { price: string; expo: number; conf: string; publish_time: number } }>;
+          };
+          return (j.parsed ?? []).map((row) => {
+            const scale = Math.pow(10, row.price.expo);
+            const id = (row.id.startsWith("0x") ? row.id : `0x${row.id}`).toLowerCase();
+            return {
+              symbol: bySymbol.get(id) ?? id,
+              price: Number(row.price.price) * scale,
+              confidence: Number(row.price.conf) * scale,
+              ts: row.price.publish_time * 1000,
+            };
+          });
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return { quotes: results.flat() };
+  });
