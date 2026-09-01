@@ -176,6 +176,45 @@ export type Database = {
         }
         Relationships: []
       }
+      scan_cache: {
+        Row: {
+          cache_key: string
+          created_at: string
+          found: boolean
+          id: string
+          matrix: string
+          mode: string
+          payload: Json | null
+          scanned_at: string
+          symbol: string
+          updated_at: string
+        }
+        Insert: {
+          cache_key: string
+          created_at?: string
+          found?: boolean
+          id?: string
+          matrix: string
+          mode: string
+          payload?: Json | null
+          scanned_at?: string
+          symbol: string
+          updated_at?: string
+        }
+        Update: {
+          cache_key?: string
+          created_at?: string
+          found?: boolean
+          id?: string
+          matrix?: string
+          mode?: string
+          payload?: Json | null
+          scanned_at?: string
+          symbol?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       trade_journal: {
         Row: {
           closed_at: string | null
