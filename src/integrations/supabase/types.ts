@@ -14,6 +14,72 @@ export type Database = {
   }
   public: {
     Tables: {
+      active_setups: {
+        Row: {
+          asset_type: string
+          created_at: string
+          direction: string
+          entry: number
+          id: string
+          ltf: string
+          matrix: string
+          mode: string
+          pyth_symbol: string | null
+          rr: number
+          score: number
+          setup_key: string
+          stop_loss: number
+          symbol: string
+          tp1: number
+          tp2: number
+          updated_at: string
+          user_id: string
+          win_rate: number
+        }
+        Insert: {
+          asset_type?: string
+          created_at?: string
+          direction: string
+          entry: number
+          id?: string
+          ltf: string
+          matrix: string
+          mode: string
+          pyth_symbol?: string | null
+          rr?: number
+          score: number
+          setup_key: string
+          stop_loss: number
+          symbol: string
+          tp1: number
+          tp2: number
+          updated_at?: string
+          user_id: string
+          win_rate?: number
+        }
+        Update: {
+          asset_type?: string
+          created_at?: string
+          direction?: string
+          entry?: number
+          id?: string
+          ltf?: string
+          matrix?: string
+          mode?: string
+          pyth_symbol?: string | null
+          rr?: number
+          score?: number
+          setup_key?: string
+          stop_loss?: number
+          symbol?: string
+          tp1?: number
+          tp2?: number
+          updated_at?: string
+          user_id?: string
+          win_rate?: number
+        }
+        Relationships: []
+      }
       analysis_cache: {
         Row: {
           computed_at: string
