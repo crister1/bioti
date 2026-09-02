@@ -9,10 +9,8 @@ export function formatPrice(n: number): string {
   if (abs >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   if (abs >= 1) return n.toFixed(4);
 
-  // Count zeros between the decimal point and the first significant digit.
-  const zeros = Math.max(0, Math.floor(-Math.log10(abs)) - 0) - 1 + 1;
+  // Zeros between the decimal point and the first significant digit.
   const leadingZeros = Math.max(0, Math.floor(-Math.log10(abs)));
-  void zeros;
   if (leadingZeros >= 3) return n.toFixed(7);
   if (leadingZeros === 2) return n.toFixed(5);
   return n.toFixed(4);

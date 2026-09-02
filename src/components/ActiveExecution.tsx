@@ -1,21 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { RefreshCw, Zap } from "lucide-react";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
-import { closedUpTo, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "@/lib/scanner/orchestrator";
-import {
-  listActiveSetups,
-  persistActiveSetup,
-  removeActiveSetup,
-  updateSetupScore,
-  type ActiveSetupRow,
-} from "@/lib/scanner/active-setups";
+import type { Mode } from "@/lib/smc";
+import { CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "@/lib/scanner/orchestrator";
+import { configureScanRunner, runScan, subscribeScanRunner } from "@/lib/scanner/scan-runner";
+import type { ActiveSetupRow } from "@/lib/scanner/active-setups";
+import { formatPrice } from "@/lib/format-price";
 
 function fmt(n: number) {
-  if (!Number.isFinite(n) || n === 0) return "—";
-  return n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toFixed(4);
+  return formatPrice(n);
 }
 
 export function ActiveExecution({
@@ -31,80 +26,20 @@ export function ActiveExecution({
   const [setups, setSetups] = useState<ActiveSetupRow[]>([]);
   const [scanning, setScanning] = useState(false);
   const [metrics, setMetrics] = useState<ScanMetrics | null>(null);
-  const running = useRef(false);
 
-  // Persisted setups survive refresh / navigation / new scans.
+  // Runner lives outside React: scanning continues while the user navigates away.
+  useEffect(() =>
+    subscribeScanRunner((s) => {
+      setSetups(s.setups);
+      setScanning(s.scanning);
+      setMetrics(s.metrics);
+    }),
+  []);
+
   useEffect(() => {
-    void listActiveSetups().then(setSetups).catch((e) => console.error("[active-execution] load", e));
-  }, []);
+    configureScanRunner({ favorites, mode, volumeMultiplier }, fetchOhlcv);
+  }, [favorites, mode, volumeMultiplier, fetchOhlcv]);
 
-  const scan = useCallback(async () => {
-    if (running.current || favorites.length === 0) return;
-    running.current = true;
-    setScanning(true);
-    try {
-      for await (const ev of scanUniverse({ pairs: favorites, mode, volumeMultiplier, fetchOhlcv })) {
-        setMetrics(ev.metrics);
-        if (ev.type !== "setup") continue;
-        // Emit immediately: persist and render the moment it clears the backtest gate.
-        try {
-          const row = await persistActiveSetup(ev.setup);
-          if (row) setSetups((prev) => [row, ...prev.filter((p) => p.setupKey !== row.setupKey)]);
-        } catch (e) {
-          console.error("[active-execution] persist", e);
-        }
-      }
-    } finally {
-      running.current = false;
-      setScanning(false);
-    }
-  }, [favorites, fetchOhlcv, mode, volumeMultiplier]);
-
-  // Real-time confluence monitoring of persisted setups — removal only below 75.
-  const monitor = useCallback(async () => {
-    const current = await listActiveSetups().catch(() => null);
-    if (!current) return;
-    for (const s of current) {
-      const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
-      if (!matrix) continue;
-      try {
-        const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
-        const [ltf, mtf, htf] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
-          fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 250 } }),
-          fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 250 } }),
-        ]);
-        const now = Date.now();
-        const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        if (l.length < 60) continue;
-        const analysis = processSMCStream({
-          symbol: s.symbol,
-          matrix,
-          mode: s.mode,
-          ltfCandles: l,
-          mtfCandles: (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[],
-          htfCandles: (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[],
-          volumeMultiplier,
-        });
-        const score = analysis.confluence.total;
-        if (score < CONFLUENCE_MIN) {
-          await removeActiveSetup(s.id);
-          setSetups((prev) => prev.filter((p) => p.id !== s.id));
-        } else if (score !== s.score) {
-          await updateSetupScore(s.id, score);
-          setSetups((prev) => prev.map((p) => (p.id === s.id ? { ...p, score } : p)));
-        }
-      } catch (e) {
-        console.error("[active-execution] monitor", s.symbol, e);
-      }
-    }
-  }, [fetchOhlcv, volumeMultiplier]);
-
-  useEffect(() => { void scan(); }, [scan]);
-  useEffect(() => {
-    const id = setInterval(() => { void scan(); void monitor(); }, 60_000);
-    return () => clearInterval(id);
-  }, [scan, monitor]);
 
   return (
     <div className="mx-3 mb-3 rounded-2xl border border-border bg-card p-4">
@@ -113,7 +48,7 @@ export function ActiveExecution({
           <Zap className="h-4 w-4 text-primary" />
           <span className="text-sm font-semibold">Active Execution</span>
         </div>
-        <button onClick={() => void scan()} aria-label="Rescan favourites" className="h-8 w-8 rounded-full border border-border flex items-center justify-center">
+        <button onClick={() => void runScan()} aria-label="Rescan favourites" className="h-8 w-8 rounded-full border border-border flex items-center justify-center">
           <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
         </button>
       </div>

@@ -1,3 +1,4 @@
+import { formatPrice } from "@/lib/format-price";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -344,9 +345,9 @@ function AnalysisPage() {
 }
 
 function fmt(n: number) {
-  if (!Number.isFinite(n) || n === 0) return "—";
-  return n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toFixed(4);
+  return formatPrice(n);
 }
+
 
 function Chip({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <span className={`rounded-full border border-border bg-muted/40 px-2 py-1 text-[10px] font-medium ${className}`}>{children}</span>;
