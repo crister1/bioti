@@ -157,9 +157,14 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 250 } })),
         ]);
 
+        const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
+        const share = (found: boolean, setup?: ValidatedSetup) => {
+          if (opts.shared) void opts.shared.write(cacheKey, parts, { found, setup }).catch(() => {});
+        };
+
         const now = Date.now();
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        if (l.length < 60) continue;
+        if (l.length < 60) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
 
@@ -172,37 +177,36 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           htfCandles: h,
           volumeMultiplier,
         });
-        if (analysis.confluence.total < CONFLUENCE_MIN) continue;
+        if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
         const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (winRate < WIN_RATE_MIN) continue;
+        if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
-        push({
-          type: "setup",
-          metrics: snapshot(),
-          setup: {
-            setupKey: `${asset.symbol}|${matrix.name}`,
-            symbol: asset.symbol,
-            assetType: asset.type,
-            pythSymbol: asset.pythSymbol,
-            matrix: matrix.name,
-            ltf: matrix.ltf,
-            mode,
-            direction: analysis.direction,
-            score: analysis.confluence.total,
-            winRate,
-            entry: analysis.entryConservative,
-            stopLoss: analysis.stopLoss,
-            tp1: analysis.tp1,
-            tp2: analysis.tp2,
-            rr: analysis.rr.rr,
-            at: Date.now(),
-          },
-        });
+        const setup: ValidatedSetup = {
+          setupKey: `${asset.symbol}|${matrix.name}`,
+          symbol: asset.symbol,
+          assetType: asset.type,
+          pythSymbol: asset.pythSymbol,
+          matrix: matrix.name,
+          ltf: matrix.ltf,
+          mode,
+          direction: analysis.direction,
+          score: analysis.confluence.total,
+          winRate,
+          entry: analysis.entryConservative,
+          stopLoss: analysis.stopLoss,
+          tp1: analysis.tp1,
+          tp2: analysis.tp2,
+          rr: analysis.rr.rr,
+          at: Date.now(),
+        };
+        share(true, setup);
+        push({ type: "setup", metrics: snapshot(), setup });
+
       } catch (e) {
         // One failed pair/matrix never aborts the scan.
         metrics.errors++;
