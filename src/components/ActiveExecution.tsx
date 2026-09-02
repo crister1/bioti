@@ -48,7 +48,7 @@ export function ActiveExecution({
           <Zap className="h-4 w-4 text-primary" />
           <span className="text-sm font-semibold">Active Execution</span>
         </div>
-        <button onClick={() => void scan()} aria-label="Rescan favourites" className="h-8 w-8 rounded-full border border-border flex items-center justify-center">
+        <button onClick={() => void runScan()} aria-label="Rescan favourites" className="h-8 w-8 rounded-full border border-border flex items-center justify-center">
           <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
         </button>
       </div>
