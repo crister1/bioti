@@ -135,13 +135,28 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
+      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}`;
       try {
+        // Cross-user distribution: if someone already scanned this pair/matrix recently,
+        // reuse their result (setup or "no setup") instead of hitting the APIs again.
+        if (opts.shared) {
+          const hit = await opts.shared.read(cacheKey).catch(() => null);
+          if (hit) {
+            if (hit.found && hit.setup) {
+              metrics.setupsEmitted++;
+              if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
+              push({ type: "setup", metrics: snapshot(), setup: hit.setup });
+            }
+            continue;
+          }
+        }
         metrics.apiCalls += 3;
         const [ltf, mtf, htf] = await Promise.all([
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 250 } })),
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 250 } })),
         ]);
+
         const now = Date.now();
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (l.length < 60) continue;
