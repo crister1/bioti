@@ -82,6 +82,15 @@ async function pool<T>(items: T[], limit: number, worker: (item: T) => Promise<v
   await Promise.allSettled(runners);
 }
 
+export interface SharedScanCache {
+  read: (cacheKey: string) => Promise<{ found: boolean; setup?: ValidatedSetup } | null>;
+  write: (
+    cacheKey: string,
+    parts: { symbol: string; matrix: string; mode: string },
+    entry: { found: boolean; setup?: ValidatedSetup },
+  ) => Promise<void>;
+}
+
 export interface ScanOptions {
   pairs: MarketSymbol[];
   mode: Mode;
@@ -89,7 +98,10 @@ export interface ScanOptions {
   fetchOhlcv: OhlcvFetcher;
   concurrency?: number;
   signal?: AbortSignal;
+  /** Cross-user result distribution: reuse a fresh scan instead of hitting the APIs again. */
+  shared?: SharedScanCache;
 }
+
 
 /**
  * Async generator: yields each validated setup the instant it clears the backtest gate.
