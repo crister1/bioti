@@ -114,6 +114,55 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
   }));
 }
 
+/* ---------------- TradFi stream providers (REST history) ---------------- */
+
+const BYBIT_TF: Record<TF, string> = {
+  M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
+};
+const BITGET_MIX_TF: Record<TF, string> = {
+  M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
+};
+
+async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<Candle[]> {
+  const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${native}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Bybit ${res.status}`);
+  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
+  const rows = j.result?.list ?? [];
+  return rows
+    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
+    .sort((a, b) => a.ts - b.ts);
+}
+
+async function fetchBitgetMix(native: string, tf: TF, limit: number): Promise<Candle[]> {
+  const url = `https://api.bitget.com/api/v2/mix/market/candles?symbol=${native}&productType=USDT-FUTURES&granularity=${BITGET_MIX_TF[tf]}&limit=${Math.min(limit, 1000)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`BitgetMix ${res.status}`);
+  const j = (await res.json()) as { data?: string[][] };
+  return (j.data ?? [])
+    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
+    .sort((a, b) => a.ts - b.ts);
+}
+
+/** Ordered REST attempts for a catalog display symbol. */
+async function fetchTradfiStreamHistory(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const asset = TRADFI_CATALOG.find((a) => a.display === symbol);
+  if (!asset) return [];
+  const attempts: Array<() => Promise<Candle[]>> = [];
+  if (asset.native.bybit) attempts.push(() => fetchBybitLinear(asset.native.bybit!, tf, limit));
+  if (asset.native.bitget) attempts.push(() => fetchBitgetMix(asset.native.bitget!, tf, limit));
+  if (asset.native.weex) attempts.push(() => fetchBitgetMix(asset.native.weex!, tf, limit));
+  for (const run of attempts) {
+    try {
+      const c = await run();
+      if (c.length > 0) return c;
+    } catch (e) {
+      console.warn("[ohlcv] tradfi provider failed", symbol, (e as Error).message);
+    }
+  }
+  return [];
+}
+
 export const getOhlcv = createServerFn({ method: "GET" })
   .inputValidator((raw: unknown) => {
     const d = raw as { symbol?: string; timeframe?: TF; limit?: number; assetType?: string; pythSymbol?: string };
