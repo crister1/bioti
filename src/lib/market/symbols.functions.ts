@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { MarketSymbol } from "./symbol-types";
 import { TRADFI_CATALOG } from "./tradfi-catalog";
+import { DERIV_CATALOG } from "./deriv-catalog";
 
 /**
  * Symbol universe service.
@@ -124,6 +125,11 @@ function loadStreamTradfi(): MarketSymbol[] {
   }));
 }
 
+/** Deriv synthetic indices (own provider, isolated from Pyth/MEXC). */
+function loadSynthetics(): MarketSymbol[] {
+  return DERIV_CATALOG.map((a) => ({ symbol: a.display, type: "synthetic" as const, venue: "deriv", name: a.name }));
+}
+
 export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async () => {
   if (cache.items.length > 0 && Date.now() - cache.at < TTL_MS) {
     return { items: cache.items, cached: true };
@@ -131,7 +137,7 @@ export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async
   const [crypto, pyth] = await Promise.all([loadCrypto(), loadPyth()]);
   const seen = new Set([...crypto, ...pyth].map((s) => s.symbol));
   const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
-  const items = [...crypto, ...pyth, ...stream];
+  const items = [...crypto, ...pyth, ...stream, ...loadSynthetics()];
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
