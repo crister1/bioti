@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { Candle } from "@/lib/smc/types";
+import { TRADFI_CATALOG } from "./tradfi-catalog";
 
 type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 
