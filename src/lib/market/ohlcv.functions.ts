@@ -177,8 +177,10 @@ export const getOhlcv = createServerFn({ method: "GET" })
     };
   })
   .handler(async ({ data }) => {
-    // Non-crypto assets are served exclusively by Pyth.
+    // Non-crypto: stream-provider REST history first, then Pyth as fallback.
     if (data.assetType !== "crypto") {
+      const streamed = await fetchTradfiStreamHistory(data.symbol, data.timeframe, data.limit);
+      if (streamed.length > 0) return { source: "tradfi", candles: streamed };
       try {
         const candles = await fetchPyth(data.symbol, data.pythSymbol, data.timeframe, data.limit);
         return { source: "pyth", candles };
