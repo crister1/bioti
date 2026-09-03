@@ -106,15 +106,35 @@ async function loadPyth(): Promise<MarketSymbol[]> {
   });
 }
 
+const CATEGORY_TO_TYPE: Record<string, MarketSymbol["type"]> = {
+  FOREX: "forex",
+  COMMODITIES: "commodity",
+  INDICES: "index",
+  STOCKS: "stock",
+};
+
+/** Streaming TradFi pairs (Bybit / Bitget / WEEX / XBTFX) surfaced in the picker. */
+function loadStreamTradfi(): MarketSymbol[] {
+  return TRADFI_CATALOG.map((a) => ({
+    symbol: a.display,
+    type: CATEGORY_TO_TYPE[a.category],
+    venue: (Object.keys(a.native)[0] as string) ?? "xbtfx",
+    name: a.name,
+  }));
+}
+
 export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async () => {
   if (cache.items.length > 0 && Date.now() - cache.at < TTL_MS) {
     return { items: cache.items, cached: true };
   }
   const [crypto, pyth] = await Promise.all([loadCrypto(), loadPyth()]);
-  const items = [...crypto, ...pyth];
+  const seen = new Set([...crypto, ...pyth].map((s) => s.symbol));
+  const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
+  const items = [...crypto, ...pyth, ...stream];
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
   }
   return { items, cached: false };
 });
+
