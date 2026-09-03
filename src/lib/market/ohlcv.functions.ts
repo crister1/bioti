@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { Candle } from "@/lib/smc/types";
 import { TRADFI_CATALOG } from "./tradfi-catalog";
+import { fetchDerivCandles } from "./deriv";
 
 type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 
@@ -177,6 +178,16 @@ export const getOhlcv = createServerFn({ method: "GET" })
     };
   })
   .handler(async ({ data }) => {
+    // Deriv synthetic indices — isolated provider, never touches Pyth/MEXC paths.
+    if (data.assetType === "synthetic") {
+      try {
+        const candles = await fetchDerivCandles(data.symbol, data.timeframe, data.limit);
+        return { source: "deriv", candles: candles as Candle[] };
+      } catch (e) {
+        console.warn("[ohlcv] Deriv failed", (e as Error).message);
+        return { source: "none", candles: [] as Candle[] };
+      }
+    }
     // Non-crypto: stream-provider REST history first, then Pyth as fallback.
     if (data.assetType !== "crypto") {
       const streamed = await fetchTradfiStreamHistory(data.symbol, data.timeframe, data.limit);
