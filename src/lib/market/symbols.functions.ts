@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { MarketSymbol } from "./symbol-types";
+import { TRADFI_CATALOG } from "./tradfi-catalog";
 
 /**
  * Symbol universe service.
