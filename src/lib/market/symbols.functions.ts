@@ -134,14 +134,16 @@ export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async
   if (cache.items.length > 0 && Date.now() - cache.at < TTL_MS) {
     return { items: cache.items, cached: true };
   }
-  const [crypto, pyth] = await Promise.all([loadCrypto(), loadPyth()]);
-  const seen = new Set([...crypto, ...pyth].map((s) => s.symbol));
+  // Pyth is temporarily disabled — TradFi comes from the stream providers only.
+  const crypto = await loadCrypto();
+  const seen = new Set(crypto.map((s) => s.symbol));
   const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
-  const items = [...crypto, ...pyth, ...stream, ...loadSynthetics()];
+  const items = [...crypto, ...stream, ...loadSynthetics()];
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
   }
   return { items, cached: false };
 });
+
 
