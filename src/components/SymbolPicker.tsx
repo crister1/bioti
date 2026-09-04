@@ -8,9 +8,10 @@ const FALLBACK: MarketSymbol[] = [
   { symbol: "BTC/USDT", type: "crypto", venue: "mexc" },
   { symbol: "ETH/USDT", type: "crypto", venue: "mexc" },
   { symbol: "SOL/USDT", type: "crypto", venue: "mexc" },
-  { symbol: "EUR/USD", type: "forex", venue: "pyth", pythSymbol: "FX.EUR/USD" },
-  { symbol: "XAU/USD", type: "commodity", venue: "pyth", pythSymbol: "Metal.XAU/USD" },
 ];
+
+/** Only venues that actually return OHLCV are listed (Pyth is offline). */
+const hasOhlcv = (s: MarketSymbol) => s.venue !== "pyth";
 
 let universeCache: MarketSymbol[] | null = null;
 
