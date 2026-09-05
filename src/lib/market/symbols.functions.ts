@@ -138,7 +138,8 @@ export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async
   const crypto = await loadCrypto();
   const seen = new Set(crypto.map((s) => s.symbol));
   const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
-  const items = [...crypto, ...stream, ...loadSynthetics()];
+  // Only venues that actually serve OHLCV are exposed to the pickers.
+  const items = [...crypto, ...stream, ...loadSynthetics()].filter((s) => s.venue !== "pyth");
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
