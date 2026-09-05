@@ -27,7 +27,7 @@ export function useSymbolUniverse() {
       try {
         const res = await load({});
         if (!alive || !res.items?.length) return;
-        universeCache = res.items as MarketSymbol[];
+        universeCache = (res.items as MarketSymbol[]).filter(hasOhlcv);
         setItems(universeCache);
       } catch (e) {
         console.error("[symbols] universe load failed", e);
@@ -116,7 +116,7 @@ export function SymbolPicker({
 
           <div className="flex-1 overflow-y-auto divide-y divide-border">
             {loading && items.length <= FALLBACK.length ? (
-              <div className="p-6 text-center text-sm text-muted-foreground">Loading pairs from MEXC · Bitget · Pyth…</div>
+              <div className="p-6 text-center text-sm text-muted-foreground">Loading pairs from MEXC · Bitget · Bybit · Deriv…</div>
             ) : null}
             {results.map((s) => (
               <div
