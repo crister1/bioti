@@ -61,50 +61,47 @@ async function loadCrypto(): Promise<MarketSymbol[]> {
   });
 }
 
-/** Map Pyth asset_type -> our tab bucket. Unmapped types are dropped. */
-function bucketPyth(assetType: string, base: string): MarketSymbol["type"] | null {
-  switch (assetType) {
-    case "FX":
-      return "forex";
-    case "Metal":
-    case "Commodities":
-      return "commodity";
-    case "Rates":
-    case "Crypto Index":
-      return "index";
-    case "Equity":
-      // Pyth ships index proxies as equities; treat the classic index tickers as indices.
-      return ["SPY", "QQQ", "DIA", "IWM", "SPX", "NDX"].includes(base) ? "index" : "stock";
-    default:
-      return null;
-  }
-}
+/* ---------------- Perpetual futures universe ---------------- */
 
-interface PythFeed {
-  id: string;
-  attributes: { asset_type?: string; base?: string; quote_currency?: string; display_symbol?: string; symbol?: string; description?: string };
-}
+/** Perp display symbols carry a ".P" suffix, e.g. "BTC/USDT.P". */
+async function loadPerps(): Promise<MarketSymbol[]> {
+  const out = new Map<string, MarketSymbol>();
+  const add = (base: string, quote: string, venue: string) => {
+    const key = `${base}/${quote}.P`;
+    if (!out.has(key)) out.set(key, { symbol: key, type: "crypto", venue, name: `${base} perpetual` });
+  };
 
-async function loadPyth(): Promise<MarketSymbol[]> {
-  const feeds = await safeJson<PythFeed[]>("https://hermes.pyth.network/v2/price_feeds");
-  const out: MarketSymbol[] = [];
-  for (const f of feeds ?? []) {
-    const a = f.attributes ?? {};
-    if (!a.asset_type || !a.symbol || !a.base) continue;
-    const type = bucketPyth(a.asset_type, a.base);
-    if (!type) continue;
-    out.push({
-      symbol: a.display_symbol ?? `${a.base}/${a.quote_currency ?? "USD"}`,
-      type,
-      venue: "pyth",
-      pythSymbol: a.symbol,
-      name: a.description,
-    });
+  const bybit = await safeJson<{ result?: { list?: Array<{ symbol: string; baseCoin: string; quoteCoin: string; status: string; contractType?: string }> } }>(
+    "https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000",
+  );
+  for (const s of bybit?.result?.list ?? []) {
+    if (s.status !== "Trading") continue;
+    add(s.baseCoin, s.quoteCoin, "bybit-perp");
   }
-  const majors = ["EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "XAG/USD", "XTI/USD", "SPY/USD", "QQQ/USD", "AAPL/USD", "NVDA/USD", "TSLA/USD"];
-  return out.sort((x, y) => {
-    const d = (majors.indexOf(x.symbol) === -1 ? 999 : majors.indexOf(x.symbol)) - (majors.indexOf(y.symbol) === -1 ? 999 : majors.indexOf(y.symbol));
-    return d !== 0 ? d : x.symbol.localeCompare(y.symbol);
+
+  const mexc = await safeJson<{ data?: Array<{ symbol: string; baseCoin?: string; quoteCoin?: string; state?: number }> }>(
+    "https://contract.mexc.com/api/v1/contract/detail",
+  );
+  for (const s of mexc?.data ?? []) {
+    if (s.state !== 0) continue;
+    const [base, quote] = s.symbol.split("_");
+    if (!base || !quote) continue;
+    add(base, quote, "mexc-perp");
+  }
+
+  const bitget = await safeJson<{ data?: Array<{ baseCoin: string; quoteCoin: string; symbolStatus: string; symbolType: string }> }>(
+    "https://api.bitget.com/api/v2/mix/market/contracts?productType=USDT-FUTURES",
+  );
+  for (const s of bitget?.data ?? []) {
+    if (s.symbolStatus !== "normal") continue;
+    add(s.baseCoin, s.quoteCoin, "bitget-perp");
+  }
+
+  return [...out.values()].sort((a, b) => {
+    const [ab, aq] = a.symbol.replace(".P", "").split("/");
+    const [bb, bq] = b.symbol.replace(".P", "").split("/");
+    const d = rankCrypto(ab, aq) - rankCrypto(bb, bq);
+    return d !== 0 ? d : a.symbol.localeCompare(b.symbol);
   });
 }
 
@@ -135,11 +132,11 @@ export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async
     return { items: cache.items, cached: true };
   }
   // Pyth is temporarily disabled — TradFi comes from the stream providers only.
-  const crypto = await loadCrypto();
-  const seen = new Set(crypto.map((s) => s.symbol));
+  const [crypto, perps] = await Promise.all([loadCrypto(), loadPerps()]);
+  const seen = new Set([...crypto, ...perps].map((s) => s.symbol));
   const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
   // Only venues that actually serve OHLCV are exposed to the pickers.
-  const items = [...crypto, ...stream, ...loadSynthetics()].filter((s) => s.venue !== "pyth");
+  const items = [...crypto, ...perps, ...stream, ...loadSynthetics()].filter((s) => s.venue !== "pyth");
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
