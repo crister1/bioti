@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { MarketSymbol } from "./symbol-types";
-import { TRADFI_CATALOG } from "./tradfi-catalog";
+import { TRADFI_CATALOG, isCryptoSymbol, type TradfiAsset } from "./tradfi-catalog";
 import { DERIV_CATALOG } from "./deriv-catalog";
 
 /**
