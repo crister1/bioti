@@ -76,8 +76,7 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
 
 /** Confluence monitoring keeps the live score in sync without recreating the row. */
 export async function updateSetupScore(id: string, score: number, winRate?: number): Promise<void> {
-  const patch: Record<string, unknown> = { score, updated_at: new Date().toISOString() };
-  if (winRate != null) patch.win_rate = winRate;
+  const patch = { score, updated_at: new Date().toISOString(), ...(winRate != null ? { win_rate: winRate } : {}) };
   await supabase.from("active_setups").update(patch).eq("id", id);
 }
 
