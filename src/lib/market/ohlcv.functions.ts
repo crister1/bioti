@@ -165,6 +165,51 @@ async function fetchTradfiStreamHistory(symbol: string, tf: TF, limit: number): 
   return [];
 }
 
+/* ---------------- Perpetual futures (REST history) ---------------- */
+
+const MEXC_CONTRACT_TF: Record<TF, string> = {
+  M1: "Min1", M5: "Min5", M15: "Min15", M30: "Min30", "1H": "Min60", "4H": "Hour4", "1D": "Day1",
+};
+
+async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
+  const sym = native.replace(/USDT$/, "_USDT");
+  const end = Math.floor(Date.now() / 1000);
+  const start = end - (TF_MS[tf] / 1000) * Math.min(limit, 2000);
+  const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${MEXC_CONTRACT_TF[tf]}&start=${start}&end=${end}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`MEXC-perp ${res.status}`);
+  const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
+  const d = j.data;
+  if (!d?.time?.length) return [];
+  return d.time.map((t, i) => ({
+    ts: t * 1000,
+    open: Number(d.open?.[i]),
+    high: Number(d.high?.[i]),
+    low: Number(d.low?.[i]),
+    close: Number(d.close?.[i]),
+    volume: Number(d.vol?.[i] ?? 0),
+  }));
+}
+
+/** Perp display symbols end with ".P" — try Bybit linear, MEXC futures, then Bitget mix. */
+async function fetchPerp(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const native = symbol.replace(".P", "").replace("/", "").toUpperCase();
+  const attempts = [
+    () => fetchBybitLinear(native, tf, limit),
+    () => fetchMexcContract(native, tf, limit),
+    () => fetchBitgetMix(native, tf, limit),
+  ];
+  for (const run of attempts) {
+    try {
+      const c = await run();
+      if (c.length > 0) return c;
+    } catch (e) {
+      console.warn("[ohlcv] perp provider failed", symbol, (e as Error).message);
+    }
+  }
+  return [];
+}
+
 export const getOhlcv = createServerFn({ method: "GET" })
   .inputValidator((raw: unknown) => {
     const d = raw as { symbol?: string; timeframe?: TF; limit?: number; assetType?: string; pythSymbol?: string };
@@ -187,6 +232,11 @@ export const getOhlcv = createServerFn({ method: "GET" })
         console.warn("[ohlcv] Deriv failed", (e as Error).message);
         return { source: "none", candles: [] as Candle[] };
       }
+    }
+    // Perpetual futures contracts.
+    if (data.symbol.endsWith(".P")) {
+      const perp = await fetchPerp(data.symbol, data.timeframe, data.limit);
+      return { source: perp.length ? "perp" : "none", candles: perp };
     }
     // Non-crypto: stream-provider REST history first, then Pyth as fallback.
     if (data.assetType !== "crypto") {
