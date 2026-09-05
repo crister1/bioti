@@ -3,8 +3,8 @@
  * navigates between pages. Components just subscribe to its state.
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
-import { closedUpTo, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { closedUpTo, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -46,7 +46,7 @@ async function loadOnce() {
   if (loaded) return;
   loaded = true;
   try {
-    state.setups = await listActiveSetups();
+    state.setups = await listActiveSetups(config?.mode);
     emit();
   } catch (e) {
     console.error("[scan-runner] load", e);
@@ -84,8 +84,9 @@ export async function runScan() {
 /** Real-time confluence monitoring of persisted setups — removal only below 75. */
 async function monitor() {
   if (!fetchOhlcv || !config) return;
-  const { volumeMultiplier } = config;
-  const current = await listActiveSetups().catch(() => null);
+  const { volumeMultiplier, mode } = config;
+  // Only setups produced by the mode the user is currently running are monitored/shown.
+  const current = await listActiveSetups(mode).catch(() => null);
   if (!current) return;
   for (const s of current) {
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
@@ -100,13 +101,15 @@ async function monitor() {
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
       if (l.length < 60) continue;
+      const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
+      const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
       const analysis = processSMCStream({
         symbol: s.symbol,
         matrix,
         mode: s.mode,
         ltfCandles: l,
-        mtfCandles: (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[],
-        htfCandles: (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[],
+        mtfCandles: m,
+        htfCandles: h,
         volumeMultiplier,
       });
       const score = analysis.confluence.total;
@@ -114,9 +117,20 @@ async function monitor() {
         await removeActiveSetup(s.id);
         state.setups = state.setups.filter((p) => p.id !== s.id);
         emit();
-      } else if (score !== s.score) {
-        await updateSetupScore(s.id, score);
-        state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, score } : p));
+        continue;
+      }
+      // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
+      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h });
+      const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+      if (winRate < WIN_RATE_MIN) {
+        await removeActiveSetup(s.id);
+        state.setups = state.setups.filter((p) => p.id !== s.id);
+        emit();
+        continue;
+      }
+      if (score !== s.score || winRate !== s.winRate) {
+        await updateSetupScore(s.id, score, winRate);
+        state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, score, winRate } : p));
         emit();
       }
     } catch (e) {
@@ -131,7 +145,14 @@ export function configureScanRunner(
   fetcher: OhlcvFetcher,
 ) {
   fetchOhlcv = fetcher ?? (getOhlcv as unknown as OhlcvFetcher);
+  const modeChanged = config?.mode !== next.mode;
   config = next;
+  if (modeChanged) {
+    // Mode switch: reload only setups validated under the newly selected mode.
+    loaded = false;
+    state.setups = [];
+    emit();
+  }
   void loadOnce();
   void runScan();
   if (!timer) {
