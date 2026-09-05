@@ -41,19 +41,17 @@ function AnalysisPage() {
   const symbol = asset.symbol;
   const favSymbols = favorites.map((f) => f.symbol);
 
+  // Favourites are account-bound (backend), never device-bound.
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("bioti:favorites");
-      if (raw) setFavorites(JSON.parse(raw) as MarketSymbol[]);
-    } catch { /* ignore */ }
+    void listFavorites().then(setFavorites).catch((e) => console.error("[favorites] load", e));
   }, []);
 
   const toggleFavorite = (s: MarketSymbol) => {
-    setFavorites((f) => {
-      const next = f.some((x) => x.symbol === s.symbol) ? f.filter((x) => x.symbol !== s.symbol) : [...f, s];
-      try { localStorage.setItem("bioti:favorites", JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+    const exists = favorites.some((x) => x.symbol === s.symbol);
+    setFavorites((f) => (exists ? f.filter((x) => x.symbol !== s.symbol) : [...f, s]));
+    void (exists ? removeFavorite(s.symbol) : addFavorite(s))
+      .catch((e) => console.error("[favorites] save", e))
+      .then(() => listFavorites().then(setFavorites).catch(() => {}));
   };
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
