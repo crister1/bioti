@@ -31,8 +31,10 @@ function toRow(r: Record<string, unknown>): ActiveSetupRow {
   };
 }
 
-export async function listActiveSetups(): Promise<ActiveSetupRow[]> {
-  const { data, error } = await supabase.from("active_setups").select("*").order("created_at", { ascending: false });
+export async function listActiveSetups(mode?: string): Promise<ActiveSetupRow[]> {
+  let q = supabase.from("active_setups").select("*").order("created_at", { ascending: false });
+  if (mode) q = q.eq("mode", mode);
+  const { data, error } = await q;
   if (error) throw error;
   return (data ?? []).map((r) => toRow(r as Record<string, unknown>));
 }
@@ -73,8 +75,10 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
 }
 
 /** Confluence monitoring keeps the live score in sync without recreating the row. */
-export async function updateSetupScore(id: string, score: number): Promise<void> {
-  await supabase.from("active_setups").update({ score, updated_at: new Date().toISOString() }).eq("id", id);
+export async function updateSetupScore(id: string, score: number, winRate?: number): Promise<void> {
+  const patch: Record<string, unknown> = { score, updated_at: new Date().toISOString() };
+  if (winRate != null) patch.win_rate = winRate;
+  await supabase.from("active_setups").update(patch).eq("id", id);
 }
 
 /** Only ever called when confluence drops below 75 (existing invalidation rule). */
