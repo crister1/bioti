@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { MarketSymbol } from "./symbol-types";
-import { TRADFI_CATALOG } from "./tradfi-catalog";
+import { TRADFI_CATALOG, isCryptoSymbol, type TradfiAsset } from "./tradfi-catalog";
 import { DERIV_CATALOG } from "./deriv-catalog";
 
 /**
@@ -63,13 +63,63 @@ async function loadCrypto(): Promise<MarketSymbol[]> {
 
 /* ---------------- Perpetual futures universe ---------------- */
 
+/**
+ * Maps a perp base coin to the tradfi catalog asset it represents, so
+ * GBP/USDT.P lands in Forex, USOIL/USDT.P in Commodities, etc.
+ */
+const PERP_TRADFI_ALIASES: Record<string, string> = {
+  // commodities
+  GOLD: "XAU/USD", XAU: "XAU/USD", SILVER: "XAG/USD", XAG: "XAG/USD",
+  WTI: "WTI/USD", USOIL: "WTI/USD", OIL: "WTI/USD", CRUDE: "WTI/USD", CL: "WTI/USD",
+  UKOIL: "BRN/USD", BRENT: "BRN/USD", BRN: "BRN/USD",
+  NGAS: "NGAS/USD", NATGAS: "NGAS/USD", XPT: "XPT/USD", XPD: "XPD/USD", COPPER: "COPPER/USD",
+  // indices
+  SPX: "SPX500", SPX500: "SPX500", SP500: "SPX500", US500: "SPX500",
+  NDX: "NAS100", NAS100: "NAS100", NASDAQ: "NAS100", USTEC: "NAS100",
+  DJI: "US30", DJ30: "US30", US30: "US30", DAX: "GER40", GER40: "GER40",
+  UK100: "UK100", FTSE: "UK100", JP225: "JP225", NIKKEI: "JP225",
+  FRA40: "FRA40", HK50: "HK50", AUS200: "AUS200", DXY: "DXY", USDX: "DXY",
+};
+
+function buildPerpTradfiIndex(): Map<string, TradfiAsset> {
+  const m = new Map<string, TradfiAsset>();
+  for (const a of TRADFI_CATALOG) {
+    // Native perp-style tokens, e.g. "EURUSDT" -> "EUR", "AAPLUSDT" -> "AAPL".
+    for (const n of Object.values(a.native)) {
+      const t = n.toUpperCase().replace(/\.US$/, "").replace(/USDT$/, "");
+      if (t) m.set(t, a);
+    }
+    const base = a.display.split("/")[0].toUpperCase();
+    if (!m.has(base)) m.set(base, a);
+  }
+  for (const [alias, display] of Object.entries(PERP_TRADFI_ALIASES)) {
+    const a = TRADFI_CATALOG.find((x) => x.display === display);
+    if (a) m.set(alias, a);
+  }
+  return m;
+}
+
+const PERP_TRADFI = buildPerpTradfiIndex();
+
 /** Perp display symbols carry a ".P" suffix, e.g. "BTC/USDT.P". */
 async function loadPerps(): Promise<MarketSymbol[]> {
   const out = new Map<string, MarketSymbol>();
   const add = (base: string, quote: string, venue: string) => {
     const key = `${base}/${quote}.P`;
-    if (!out.has(key)) out.set(key, { symbol: key, type: "crypto", venue, name: `${base} perpetual` });
+    if (out.has(key)) return;
+    const asset = isCryptoSymbol(base) ? undefined : PERP_TRADFI.get(base.toUpperCase());
+    if (asset) {
+      out.set(key, {
+        symbol: key,
+        type: CATEGORY_TO_TYPE[asset.category],
+        venue,
+        name: `${asset.name ?? asset.display} perpetual (${asset.display})`,
+      });
+      return;
+    }
+    out.set(key, { symbol: key, type: "crypto", venue, name: `${base} perpetual` });
   };
+
 
   const bybit = await safeJson<{ result?: { list?: Array<{ symbol: string; baseCoin: string; quoteCoin: string; status: string; contractType?: string }> } }>(
     "https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000",
