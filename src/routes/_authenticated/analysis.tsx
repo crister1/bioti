@@ -8,6 +8,7 @@ import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
+import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
