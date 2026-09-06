@@ -37,10 +37,18 @@ export const Route = createFileRoute("/api/public/scan")({
 
         const { data: settings } = await supabaseAdmin
           .from("user_settings")
-          .select("user_id, mode, volume_multiplier, auto_favorites")
-          .limit(MAX_USERS_PER_RUN);
+          .select("user_id, mode, volume_multiplier, auto_favorites");
 
-        const rows = (settings ?? []) as unknown as SettingsRow[];
+        const byUser = new Map<string, SettingsRow>();
+        for (const r of (settings ?? []) as unknown as SettingsRow[]) byUser.set(r.user_id, r);
+
+        // Users who favourited pairs but never saved settings still get scanned, on defaults.
+        const { data: favUsers } = await supabaseAdmin.from("watchlist_assets").select("user_id").eq("favorite", true);
+        for (const f of (favUsers ?? []) as Array<{ user_id: string }>) {
+          if (!byUser.has(f.user_id)) byUser.set(f.user_id, { user_id: f.user_id, mode: "strict", volume_multiplier: 1 });
+        }
+
+        const rows = [...byUser.values()].slice(0, MAX_USERS_PER_RUN);
         if (rows.length === 0) return Response.json({ ok: true, users: 0 });
 
         const fetchOhlcv = getOhlcv as unknown as OhlcvFetcher;
