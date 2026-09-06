@@ -215,6 +215,39 @@ export type Database = {
         }
         Relationships: []
       }
+      scan_cron_key: {
+        Row: {
+          id: number
+          key: string
+        }
+        Insert: {
+          id?: number
+          key: string
+        }
+        Update: {
+          id?: number
+          key?: string
+        }
+        Relationships: []
+      }
+      scan_state: {
+        Row: {
+          cursor: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          cursor?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          cursor?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       trade_journal: {
         Row: {
           closed_at: string | null
@@ -274,6 +307,7 @@ export type Database = {
       }
       user_settings: {
         Row: {
+          auto_favorites: boolean
           fib_max: number
           fib_min: number
           london_kz: string
@@ -286,6 +320,7 @@ export type Database = {
           volume_multiplier: number
         }
         Insert: {
+          auto_favorites?: boolean
           fib_max?: number
           fib_min?: number
           london_kz?: string
@@ -298,6 +333,7 @@ export type Database = {
           volume_multiplier?: number
         }
         Update: {
+          auto_favorites?: boolean
           fib_max?: number
           fib_min?: number
           london_kz?: string
