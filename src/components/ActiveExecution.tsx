@@ -25,9 +25,12 @@ export function ActiveExecution({
   volumeMultiplier: number;
 }) {
   const fetchOhlcv = useServerFn(getOhlcv) as unknown as OhlcvFetcher;
+  const loadUniverse = useServerFn(getSymbolUniverse);
   const [setups, setSetups] = useState<ActiveSetupRow[]>([]);
   const [scanning, setScanning] = useState(false);
   const [metrics, setMetrics] = useState<ScanMetrics | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [universe, setUniverse] = useState<MarketSymbol[]>([]);
 
   // Runner lives outside React: scanning continues while the user navigates away.
   useEffect(() =>
@@ -39,9 +42,27 @@ export function ActiveExecution({
   []);
 
   useEffect(() => {
-    configureScanRunner({ favorites, mode, volumeMultiplier }, fetchOhlcv);
-  }, [favorites, mode, volumeMultiplier, fetchOhlcv]);
+    void getAutoFavorites().then(setAuto).catch(() => {});
+  }, []);
 
+  // Auto mode scans every Bióti pair; manual mode scans only what the user favourited.
+  useEffect(() => {
+    if (!auto || universe.length > 0) return;
+    void (loadUniverse as unknown as () => Promise<{ items: MarketSymbol[] }>)()
+      .then((u) => setUniverse(u.items))
+      .catch((e) => console.error("[active-execution] universe", e));
+  }, [auto, universe.length, loadUniverse]);
+
+  const pairs = useMemo(() => (auto ? universe : favorites), [auto, universe, favorites]);
+
+  useEffect(() => {
+    configureScanRunner({ favorites: pairs, mode, volumeMultiplier }, fetchOhlcv);
+  }, [pairs, mode, volumeMultiplier, fetchOhlcv]);
+
+  const onToggleAuto = (next: boolean) => {
+    setAuto(next);
+    void setAutoFavorites(next).catch((e) => console.error("[active-execution] auto", e));
+  };
 
   return (
     <div className="mx-3 mb-3 rounded-2xl border border-border bg-card p-4">
@@ -54,8 +75,27 @@ export function ActiveExecution({
           <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
         </button>
       </div>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={auto}
+        onClick={() => onToggleAuto(!auto)}
+        className="mt-2 flex w-full items-center justify-between rounded-xl border border-border bg-muted/30 px-3 py-2 text-left"
+      >
+        <span className="text-[11px] font-medium">
+          Auto-add all pairs
+          <span className="block text-[9px] font-normal text-muted-foreground">
+            {auto ? `Scanning all ${universe.length || "…"} pairs` : "Scanning manual favourites only"}
+          </span>
+        </span>
+        <span className={`h-5 w-9 rounded-full p-0.5 transition-colors ${auto ? "bg-primary" : "bg-border"}`}>
+          <span className={`block h-4 w-4 rounded-full bg-background transition-transform ${auto ? "translate-x-4" : ""}`} />
+        </span>
+      </button>
+
       <p className="mt-1 text-[10px] text-muted-foreground">
-        Streams {favorites.length} favourite{favorites.length === 1 ? "" : "s"} across all matrices · confirms at ≥{CONFLUENCE_MIN} pts with ≥{WIN_RATE_MIN}% backtest win rate
+        Streams {pairs.length} pair{pairs.length === 1 ? "" : "s"} across all matrices · confirms at ≥{CONFLUENCE_MIN} pts with ≥{WIN_RATE_MIN}% backtest win rate
       </p>
       {metrics && (
         <p className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">
