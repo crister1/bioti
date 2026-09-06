@@ -215,6 +215,21 @@ export type Database = {
         }
         Relationships: []
       }
+      scan_cron_key: {
+        Row: {
+          id: number
+          key: string
+        }
+        Insert: {
+          id?: number
+          key: string
+        }
+        Update: {
+          id?: number
+          key?: string
+        }
+        Relationships: []
+      }
       scan_state: {
         Row: {
           cursor: number
