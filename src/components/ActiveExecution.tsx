@@ -104,7 +104,7 @@ export function ActiveExecution({
         </p>
       )}
 
-      {favorites.length === 0 && setups.length === 0 ? (
+      {pairs.length === 0 && setups.length === 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
           Add pairs to favourites to auto-scan for triggered executions.
         </div>
