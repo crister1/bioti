@@ -1,0 +1,8 @@
+{
+  // ...
+  "vars": {
+    "VITE_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_qOXgvHc64CkAYsm-XQDTgQ_Jan8Xcsr",
+    "VITE_SUPABASE_URL": "https://jeaqolpaftwaqchuomvu.supabase.co"
+  },
+  // ...
+}
