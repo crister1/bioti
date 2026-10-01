@@ -156,7 +156,7 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
       if (p.kind === "high") lastHigh = p; else lastLow = p;
     }
     const c = candles[i];
-    if (lastHigh && gt(Math.min(c.open, c.close) <= lastHigh.price ? c.close : c.close, lastHigh.price, eps) && c.close > c.open && i > lastHigh.index) {
+    if (lastHigh && gt(c.close, lastHigh.price, eps) && c.close > c.open && i > lastHigh.index) {
       const kind = trend === "bear" ? "MSS" : "BOS";
       trend = "bull";
       event = { kind, direction: "bull", index: i };
