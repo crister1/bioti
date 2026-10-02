@@ -4,6 +4,7 @@ import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } fr
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
+import { runPDArrayEngine } from "./pdArrayEngine";
 import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
@@ -228,8 +229,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
-  const swingHigh = Math.max(...fibWindow.map((c) => c.high));
-  const swingLow = Math.min(...fibWindow.map((c) => c.low));
+  // Dealing range from the PD Array Matrix engine (structure-anchored); fallback to 50-bar window.
+  const pd = runPDArrayEngine(fibSource.slice(-500));
+  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
+    && pd.state.highestHigh > pd.state.lowestLow;
+  const swingHigh = pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
+  const swingLow = pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
@@ -287,7 +292,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}`,
+      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}${pdOk ? ` · PD range · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
