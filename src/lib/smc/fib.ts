@@ -9,7 +9,8 @@ import type { Direction } from "./types";
 export function fibLevel(price: number, swingHigh: number, swingLow: number): number {
   const range = swingHigh - swingLow;
   if (!range || !Number.isFinite(range)) return 0.5;
-  return (price - swingLow) / range;
+  // Clamp floating-point noise (e.g. -1e-16 at the exact range low) into [0, 1]
+  return Math.min(1, Math.max(0, (price - swingLow) / range));
 }
 
 export type FibZone = "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
