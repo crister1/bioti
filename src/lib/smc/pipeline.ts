@@ -10,6 +10,8 @@ import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
+import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
+import type { BTCCandles } from "./btc-context";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -136,6 +138,76 @@ export interface ProcessInput {
    * inside the fill window. Set false from the backtester only.
    */
   requirePoiReach?: boolean;
+  /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
+  btc?: BTCCandles;
+}
+
+const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
+  A: "SCALP_1H_15M_1M",
+  B: "INTRADAY_4H_1H_5M",
+  C: "SWING_1D_1H_15M",
+};
+
+/** 14-day relative volume approximated from the LTF stream: last 24h volume vs. the daily average of the prior window (≤14 days). */
+function relativeVolume14d(candles: Candle[]): number {
+  if (candles.length < 20) return 1;
+  const lastTs = candles[candles.length - 1].ts;
+  const dayMs = 86_400_000;
+  const start = lastTs - 15 * dayMs;
+  let recent = 0;
+  let prior = 0;
+  let firstPriorTs = Infinity;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    const c = candles[i];
+    if (c.ts < start) break;
+    const v = Number.isFinite(c.volume) ? c.volume : 0;
+    if (c.ts > lastTs - dayMs) recent += v;
+    else { prior += v; firstPriorTs = c.ts; }
+  }
+  if (!Number.isFinite(firstPriorTs) || prior <= 0) {
+    // Not enough history for a daily comparison: last 20 bars vs. series average.
+    const n = candles.length;
+    let all = 0; let last = 0;
+    for (let i = 0; i < n; i++) { all += candles[i].volume || 0; if (i >= n - 20) last += candles[i].volume || 0; }
+    const avg = all / n;
+    return avg > 0 ? last / 20 / avg : 1;
+  }
+  const priorDays = Math.max(1 / 24, (lastTs - dayMs - firstPriorTs) / dayMs);
+  const recentDays = Math.min(1, (lastTs - Math.max(firstPriorTs, lastTs - dayMs)) / dayMs) || 1;
+  return recent / recentDays / (prior / priorDays);
+}
+
+function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisResult {
+  const btc = input.btc;
+  if (!btc) return res;
+  const hierarchy = HIERARCHY_BY_MATRIX[input.matrix.name];
+  const state = buildBTCMacroState(hierarchy, {
+    macro: btc.macro.slice(-500),
+    inter: btc.inter.slice(-300),
+    micro: btc.micro.slice(-300),
+  });
+  if (!state) return res;
+  const out = applyTwoTierBtcConfluence(state, {
+    pair: input.symbol,
+    tradeDirection: res.direction === "bullish" ? "LONG" : "SHORT",
+    baseConfluenceScore: res.confluence.total,
+    rvol14d: relativeVolume14d(input.ltfCandles),
+  });
+  const total = out.finalAdjustedScore;
+  const triggered = total >= res.confluence.threshold;
+  return {
+    ...res,
+    confluence: { ...res.confluence, total, triggered },
+    winRateProjection: Math.min(95, 40 + total * 0.55),
+    criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
+    tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
+    btcConfluence: out,
+  };
+}
+
+export function processSMCStream(input: ProcessInput): AnalysisResult {
+  const res = processCore(input);
+  return input.btc ? applyBtcModifier(res, input) : res;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
