@@ -1,3 +1,4 @@
+import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
@@ -94,6 +95,17 @@ function ChartPage() {
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
 
+  const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    setBtcCtx(undefined);
+    if (!needsBtcFilter(symbol, asset.type)) return;
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    void run();
+    const id = setInterval(run, 15000);
+    return () => { alive = false; clearInterval(id); };
+    // eslint-disable-next-line
+  }, [symbol, matrix, asset.type]);
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
     const now = Date.now();
@@ -103,6 +115,7 @@ function ChartPage() {
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
+      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       crossHierarchy: crossLtfClosed.length >= 60
         ? {
@@ -113,7 +126,7 @@ function ChartPage() {
           }
         : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode]);
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, btcCtx]);
 
   // Render lightweight-chart
   useEffect(() => {
@@ -186,6 +199,7 @@ function ChartPage() {
       symbol, matrix, candles: slice,
       mtfCandles, htfCandles,
       crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+      btc: btcCtx,
     };
     // Yield a frame first so the spinner paints before the main thread is blocked.
     setTimeout(() => {
