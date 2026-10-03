@@ -5,6 +5,7 @@ import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
+import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
@@ -301,12 +302,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
-  // Dealing range from the PD Array Matrix engine (structure-anchored); fallback to 50-bar window.
-  const pd = runPDArrayEngine(fibSource.slice(-500));
+  // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
+  const tfMap: Record<string, Candle[]> = {
+    [matrix.mtf]: views.mtf,
+    [matrix.htf]: views.htf,
+  };
+  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap);
+  const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
-  const swingHigh = pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
-  const swingLow = pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
+  const swingHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
+  const swingLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
