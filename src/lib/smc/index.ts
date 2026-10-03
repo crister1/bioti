@@ -14,4 +14,5 @@ export * from "./rr";
 export * from "./pipeline";
 export * from "./fixture";
 export * from "./backtest";
-export * from "./backtest-cache";
+export * from "./backtest-cache";export * from "./twoTierBtcConfluence";
+export * from "./btc-context";
