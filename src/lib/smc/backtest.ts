@@ -70,6 +70,8 @@ export interface BacktestOptions {
   crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
+  /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
+  btc?: import("./btc-context").BTCCandles;
   /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
   fillWindow?: number;
   /** Candles a filled trade is held before it is closed at market. */
@@ -155,6 +157,16 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
       htfCandles: closedUpTo(opts.htfCandles, cutoff),
       crossHierarchy,
+      btc: opts.btc
+        ? (() => {
+            const macro = closedUpTo(opts.btc.macro, cutoff);
+            const inter = closedUpTo(opts.btc.inter, cutoff);
+            const micro = closedUpTo(opts.btc.micro, cutoff);
+            return macro && micro && macro.length >= 30 && micro.length >= 30
+              ? { macro, inter: inter ?? [], micro }
+              : undefined;
+          })()
+        : undefined,
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
       requirePoiReach: false,
     });
