@@ -189,7 +189,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   if (!state) return res;
   const out = applyTwoTierBtcConfluence(state, {
     pair: input.symbol,
-    tradeDirection: res.direction === "bullish" ? "LONG" : "SHORT",
+    tradeDirection: res.direction,
     baseConfluenceScore: res.confluence.total,
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
@@ -466,7 +466,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
  * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
  * bullish and is reported as such.
  */
-export function processSMCStream(input: ProcessInput): AnalysisResult {
+function processCore(input: ProcessInput): AnalysisResult {
   const base = runPipeline({ ...input, crossHierarchy: undefined });
   const cross = input.crossHierarchy;
   if (!cross || input.matrix.ltf !== "M15" || cross.ltfCandles.length < 60) return base;

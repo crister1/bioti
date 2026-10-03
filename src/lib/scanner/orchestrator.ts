@@ -5,7 +5,7 @@
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
  * 75-point confluence) is consumed as-is and never modified here.
  */
-import { ALL_MATRICES, closedUpTo, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 
 export const CONFLUENCE_MIN = 75;
@@ -168,7 +168,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
 
+        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         const analysis = processSMCStream({
+          btc,
           symbol: asset.symbol,
           matrix,
           mode,
@@ -180,7 +182,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
-        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h });
+        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 

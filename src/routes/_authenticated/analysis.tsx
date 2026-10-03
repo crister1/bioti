@@ -1,3 +1,4 @@
+import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { formatPrice } from "@/lib/format-price";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -109,6 +110,17 @@ function AnalysisPage() {
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
 
+  const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    setBtcCtx(undefined);
+    if (!needsBtcFilter(symbol, asset.type)) return;
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, {}).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    void run();
+    const id = setInterval(run, 15000);
+    return () => { alive = false; clearInterval(id); };
+    // eslint-disable-next-line
+  }, [symbol, matrix, asset.type]);
   const analysis = useMemo(() => {
     if (candles.length < 60) return null;
     // Only CLOSED bars may inform structure — the forming bar is look-ahead, LTF included.
@@ -119,12 +131,13 @@ function AnalysisPage() {
     const crossHtfClosed = closedUpTo(crossHtf, now) ?? crossHtf;
     const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
+      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier,
       crossHierarchy: crossLtfClosed.length >= 60
         ? { matrix: MATRIX_B, ltfCandles: crossLtfClosed, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
         : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier]);
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier, btcCtx]);
 
   if (!analysis) {
     return (
