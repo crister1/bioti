@@ -95,8 +95,8 @@ async function monitor() {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
         fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 250 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 250 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
