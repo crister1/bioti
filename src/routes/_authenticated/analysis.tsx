@@ -77,8 +77,8 @@ function AnalysisPage() {
       const needsCross = matrix.ltf === "M15";
       const [res, mtfRes, htfRes] = await Promise.all([
         fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 300 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 300 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -88,7 +88,7 @@ function AnalysisPage() {
       if (needsCross) {
         const [m5, h4] = await Promise.all([
           fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 300 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
         ]);
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);

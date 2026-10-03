@@ -153,8 +153,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         metrics.apiCalls += 3;
         const [ltf, mtf, htf] = await Promise.all([
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 250 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 250 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } })),
         ]);
 
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
