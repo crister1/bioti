@@ -5,7 +5,7 @@ import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
-import { resolveMatrixPD } from "./pdMatrixResolver";
+import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
 import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
@@ -230,16 +230,36 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const direction = input.forcedDirection ?? bias.direction;
   const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
 
-  const pools = buildLiquidityPools(ltfCandles);
+  // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
+  const tfMap: Record<string, Candle[]> = {
+    [matrix.mtf]: views.mtf,
+    [matrix.htf]: views.htf,
+  };
+  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap);
+  const extRange = (c?: Candle[]) => {
+    if (!c || c.length < 30) return undefined;
+    const r = runPDArrayEngine(c.slice(-500));
+    return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
+  };
+  const checklistTf = getChecklistTargetTimeframe(matrix.name, last.close, {
+    htf4hRange: matrix.name === "B" ? extRange(tfMap["4H"]) : undefined,
+    htf1dRange: matrix.name === "C" ? extRange(tfMap["1D"]) : undefined,
+  });
+  const ckRaw = tfMap[checklistTf];
+  // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
+  const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
+  const ckAtr = atr(ck, 14);
+
+  const pools = buildLiquidityPools(ck);
 
   // ---- STEP 2: POI resolved from the HTF/MTF (never a raw LTF guess) -------
-  const { poi, origin: poiOrigin } = resolvePOI(views.htf, views.mtf, ltfCandles, direction, {
+  const { poi, origin: poiOrigin } = resolvePOI(views.htf, views.mtf, ck, direction, {
     price: last.close,
     atr: atr14,
   });
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = detectLiquiditySweep(ltfCandles, direction);
+  const sweep = detectLiquiditySweep(ck, direction);
   const choch = detectCHoCH(ltfCandles, direction, mode);
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
@@ -303,11 +323,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
-  const tfMap: Record<string, Candle[]> = {
-    [matrix.mtf]: views.mtf,
-    [matrix.htf]: views.htf,
-  };
-  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap);
   const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
@@ -317,8 +332,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
 
-  const volMA5 = ltfCandles.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
-  const volumeOK = last.volume >= volMA5 * (input.volumeMultiplier ?? 1);
+  const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
+  const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
   const killzone = detectKillzone(last.ts);
 
@@ -380,14 +395,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const coreSMCValid =
     chochQualified && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
-  const crtActive = detectCRT(ltfCandles, direction);
+  const crtActive = detectCRT(ck, direction);
   const brActive = chochQualified;
   const confluence = scoreConfluence({
     coreSMCValid,
     sdVolumeBacked: volumeOK && poi.status === "VALID_PROTECTED",
     crtVelocity: crtActive,
     breakoutRetest: brActive,
-    horizontalSR: fibValid && atr14 > 0 && Math.abs(entryB - swingLow) / atr14 < 8,
+    horizontalSR: fibValid && ckAtr > 0 && Math.abs(entryB - swingLow) / ckAtr < 8,
   });
 
   const rrProfile = calculateRR({
