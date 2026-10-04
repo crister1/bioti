@@ -60,3 +60,19 @@ export function resolveMatrixPD(
   const pd = resolution ? results[resolution.activeTimeframe] : null;
   return resolution && pd ? { resolution, pd } : null;
 }
+
+export interface Range { high: number; low: number }
+export type ChecklistTimeframe = "1H" | "4H" | "1D";
+
+/** Checklist TF: 1H by default; Matrix B → 4H / Matrix C → 1D when price sits in the 80%/20% extreme of that HTF range. */
+export function getChecklistTargetTimeframe(
+  matrixType: MatrixType,
+  price: number,
+  htfPremiumDiscountData: { htf4hRange?: Range; htf1dRange?: Range },
+): ChecklistTimeframe {
+  const r = matrixType === "B" ? htfPremiumDiscountData.htf4hRange : matrixType === "C" ? htfPremiumDiscountData.htf1dRange : undefined;
+  if (!valid(r) || !Number.isFinite(price)) return "1H";
+  const span = r.high - r.low;
+  const extreme = price >= r.low + 0.8 * span || price <= r.low + 0.2 * span;
+  return extreme ? (matrixType === "B" ? "4H" : "1D") : "1H";
+}
