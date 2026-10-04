@@ -370,7 +370,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}${pdOk ? ` · PD range · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
