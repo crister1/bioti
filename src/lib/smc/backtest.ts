@@ -257,14 +257,31 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
     }
     if (!exitReason) {
-      // Neither level printed inside the holding window — close at market, don't discard.
-      const closeIdx = Math.min(lastIdx, candles.length - 1);
-      const closeCandle = candles[closeIdx];
-      exit = closeCandle.close;
-      exitTs = closeCandle.ts;
-      exitIdx = closeIdx;
-      exitReason = "TIMEOUT";
-      timedOut++;
+      // Neither level printed inside the holding window. The slot is still released at the
+      // window end (busyUntil = lastIdx) so later setups aren't blocked, but the trade is
+      // tracked forward and attributed to whichever of SL / TP1 / TP2 price reaches first.
+      const releaseIdx = Math.min(lastIdx, candles.length - 1);
+      for (let j = releaseIdx + 1; j < candles.length; j++) {
+        const c = candles[j];
+        const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
+        const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
+        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+        if (slPrint) { if (tp1Print) tp1Touched = true; exitReason = "SL"; exit = sl; exitTs = c.ts; break; }
+        if (tp1Print) {
+          tp1Touched = true;
+          if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+        }
+        if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
+      }
+      if (!exitReason) {
+        // Dataset ended before any level printed — close at the last available price.
+        const closeCandle = candles[candles.length - 1];
+        exit = closeCandle.close;
+        exitTs = closeCandle.ts;
+        exitReason = "TIMEOUT";
+        timedOut++;
+      }
+      exitIdx = releaseIdx;
     }
     // R is always derived from the real exit against the OB entry, never hardcoded.
     const signed = dir === "LONG" ? exit - entry : entry - exit;
