@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { MarketSymbol } from "./symbol-types";
 import { TRADFI_CATALOG, isCryptoSymbol, type TradfiAsset } from "./tradfi-catalog";
 import { DERIV_CATALOG } from "./deriv-catalog";
+import { OANDA_CATALOG } from "./oanda-catalog";
 
 /**
  * Symbol universe service.
@@ -184,9 +185,13 @@ export const getSymbolUniverse = createServerFn({ method: "GET" }).handler(async
   // Pyth is temporarily disabled — TradFi comes from the stream providers only.
   const [crypto, perps] = await Promise.all([loadCrypto(), loadPerps()]);
   const seen = new Set([...crypto, ...perps].map((s) => s.symbol));
+  const oanda: MarketSymbol[] = OANDA_CATALOG.filter((a) => !seen.has(a.display)).map((a) => ({
+    symbol: a.display, type: a.type, venue: "oanda", name: a.name,
+  }));
+  for (const o of oanda) seen.add(o.symbol);
   const stream = loadStreamTradfi().filter((s) => !seen.has(s.symbol));
   // Only venues that actually serve OHLCV are exposed to the pickers.
-  const items = [...crypto, ...perps, ...stream, ...loadSynthetics()].filter((s) => s.venue !== "pyth");
+  const items = [...crypto, ...perps, ...oanda, ...stream, ...loadSynthetics()].filter((s) => s.venue !== "pyth");
   if (items.length > 0) {
     cache.items = items;
     cache.at = Date.now();
