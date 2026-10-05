@@ -4,7 +4,7 @@
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, resolvedWinRate, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -122,8 +122,8 @@ async function monitor() {
         continue;
       }
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
-      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc });
-      const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, volumeMultiplier });
+      const winRate = resolvedWinRate(bt) ?? 0;
       if (winRate < WIN_RATE_MIN) {
         await removeActiveSetup(s.id);
         state.setups = state.setups.filter((p) => p.id !== s.id);

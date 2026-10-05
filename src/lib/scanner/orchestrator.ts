@@ -10,6 +10,19 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 
 export const CONFLUENCE_MIN = 75;
 export const WIN_RATE_MIN = 70;
+/** Minimum resolved (TP/SL) trades before a win rate is trusted — 1/1 = 100% is not evidence. */
+export const MIN_RESOLVED_TRADES = 3;
+
+/**
+ * Win rate over trades that actually resolved at TP or SL. Trades still open when the data
+ * ends (TIMEOUT) are excluded. Returns null when the sample is too small to trust.
+ */
+export function resolvedWinRate(bt: { trades: { outcome: "WIN" | "LOSS"; timedOut?: boolean }[] }): number | null {
+  const resolved = bt.trades.filter((t) => !t.timedOut);
+  if (resolved.length < MIN_RESOLVED_TRADES) return null;
+  const wins = resolved.filter((t) => t.outcome === "WIN").length;
+  return Math.round((wins / resolved.length) * 1000) / 10;
+}
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
@@ -135,7 +148,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
-      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}`;
+      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}|v${volumeMultiplier}`;
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.
@@ -181,10 +194,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         });
         if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
-        // Same mode, same matrix, same candles — the existing backtester, untouched.
-        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc });
-        const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (winRate < WIN_RATE_MIN) { share(false); continue; }
+        if (analysis.direction !== "LONG" && analysis.direction !== "SHORT") { share(false); continue; }
+        // Same mode, same matrix, same candles, same volume setting — the existing backtester.
+        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, volumeMultiplier });
+        const winRate = resolvedWinRate(bt);
+        if (winRate == null || winRate < WIN_RATE_MIN) { share(false); continue; }
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;

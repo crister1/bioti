@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { RefreshCw, Zap } from "lucide-react";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { getSymbolUniverse } from "@/lib/market/symbols.functions";
-import { getAutoFavorites, setAutoFavorites } from "@/lib/scanner/auto-favorites";
+import { getAutoFavorites, saveScanSettings, setAutoFavorites } from "@/lib/scanner/auto-favorites";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import type { Mode } from "@/lib/smc";
 import { CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "@/lib/scanner/orchestrator";
@@ -58,6 +58,10 @@ export function ActiveExecution({
   useEffect(() => {
     configureScanRunner({ favorites: pairs, mode, volumeMultiplier }, fetchOhlcv);
   }, [pairs, mode, volumeMultiplier, fetchOhlcv]);
+
+  useEffect(() => {
+    void saveScanSettings(mode, volumeMultiplier).catch(() => {});
+  }, [mode, volumeMultiplier]);
 
   const onToggleAuto = (next: boolean) => {
     setAuto(next);

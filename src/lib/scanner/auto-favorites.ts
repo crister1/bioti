@@ -17,3 +17,16 @@ export async function setAutoFavorites(on: boolean): Promise<void> {
     .from("user_settings")
     .upsert({ user_id: userId, auto_favorites: on, updated_at: new Date().toISOString() } as never, { onConflict: "user_id" });
 }
+
+/** Saves the selected Strict/Frequency mode + volume multiplier so offline server scans use them. */
+export async function saveScanSettings(mode: string, volumeMultiplier: number): Promise<void> {
+  const { data: auth } = await supabase.auth.getUser();
+  const userId = auth.user?.id;
+  if (!userId) return;
+  await supabase
+    .from("user_settings")
+    .upsert(
+      { user_id: userId, mode, volume_multiplier: volumeMultiplier, updated_at: new Date().toISOString() } as never,
+      { onConflict: "user_id" },
+    );
+}
