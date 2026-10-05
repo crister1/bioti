@@ -9,3 +9,5 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 - BTC Two-Tier confluence modifier is applied only as a post-score adjustment in processSMCStream when `btc` candles are passed (crypto altcoins); callers load BTC via btc-context's 15s shared cache — keeps the core engines untouched and avoids per-pair BTC refetches.
+
+- OANDA practice is the first OHLCV source for any non-crypto symbol in `oanda-catalog.ts`; calls run server-side via dynamic import of `oanda.server.ts`, live prices are polled (edge runtime cannot hold streams).

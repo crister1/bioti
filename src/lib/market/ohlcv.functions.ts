@@ -2,6 +2,23 @@ import { createServerFn } from "@tanstack/react-start";
 import type { Candle } from "@/lib/smc/types";
 import { TRADFI_CATALOG } from "./tradfi-catalog";
 import { fetchDerivCandles } from "./deriv";
+import { findOandaAsset, OANDA_CATALOG } from "./oanda-catalog";
+
+/** Live OANDA midpoints for a list of display symbols (polled; edge runtime can't hold streams). */
+export const getOandaPrices = createServerFn({ method: "GET" })
+  .inputValidator((raw: unknown) => ({ symbols: ((raw as { symbols?: string[] })?.symbols ?? []).slice(0, 100) }))
+  .handler(async ({ data }) => {
+    const map = new Map(OANDA_CATALOG.map((a) => [a.instrument, a.display]));
+    const insts = data.symbols.map((s) => findOandaAsset(s)?.instrument).filter((x): x is string => !!x);
+    try {
+      const { fetchOandaMidPrices } = await import("./oanda.server");
+      const rows = await fetchOandaMidPrices(insts);
+      return rows.map((r) => ({ symbol: map.get(r.instrument) ?? r.instrument, price: r.price, ts: r.ts }));
+    } catch (e) {
+      console.warn("[oanda] pricing failed", (e as Error).message);
+      return [];
+    }
+  });
 
 type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 
@@ -238,8 +255,18 @@ export const getOhlcv = createServerFn({ method: "GET" })
       const perp = await fetchPerp(data.symbol, data.timeframe, data.limit);
       return { source: perp.length ? "perp" : "none", candles: perp };
     }
-    // Non-crypto: stream-provider REST history first, then Pyth as fallback.
+    // Non-crypto: OANDA practice first, then stream-provider REST history, then Pyth.
     if (data.assetType !== "crypto") {
+      const oa = findOandaAsset(data.symbol);
+      if (oa) {
+        try {
+          const { fetchOandaCandles } = await import("./oanda.server");
+          const candles = await fetchOandaCandles(oa.instrument, data.timeframe, data.limit);
+          if (candles.length > 0) return { source: "oanda", candles };
+        } catch (e) {
+          console.warn("[ohlcv] OANDA failed", data.symbol, (e as Error).message);
+        }
+      }
       const streamed = await fetchTradfiStreamHistory(data.symbol, data.timeframe, data.limit);
       if (streamed.length > 0) return { source: "tradfi", candles: streamed };
       try {
