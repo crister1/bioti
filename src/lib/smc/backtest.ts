@@ -76,8 +76,6 @@ export interface BacktestOptions {
   fillWindow?: number;
   /** Candles a filled trade is held before it is closed at market. */
   holdWindow?: number;
-  /** Same volume multiplier the live scan used, so backtest scoring matches live scoring. */
-  volumeMultiplier?: number;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -159,7 +157,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
       htfCandles: closedUpTo(opts.htfCandles, cutoff),
       crossHierarchy,
-      ...(opts.volumeMultiplier != null ? { volumeMultiplier: opts.volumeMultiplier } : {}),
       btc: opts.btc
         ? (() => {
             const macro = closedUpTo(opts.btc.macro, cutoff);
