@@ -10,6 +10,16 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 
 export const CONFLUENCE_MIN = 75;
 export const WIN_RATE_MIN = 70;
+/** Deepest LTF history Bióti's providers serve in one request. */
+export const LTF_LOOKBACK = 3000;
+
+/** ≥70% passes; also 1/1 and 2/3 pass. Zero trades never pass. */
+export function isPassingWinRate(totalTrades: number, winRatePct: number): boolean {
+  if (totalTrades <= 0) return false;
+  const wins = Math.round((winRatePct / 100) * totalTrades);
+  if (totalTrades === 3 && wins >= 2) return true;
+  return winRatePct >= WIN_RATE_MIN;
+}
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
@@ -176,7 +186,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           const a = processSMCStream({ btc, symbol: asset.symbol, matrix, mode: md, ltfCandles: l, mtfCandles: m, htfCandles: h, volumeMultiplier });
           if (a.confluence.total < CONFLUENCE_MIN) continue;
           const bt = runBacktest({ symbol: asset.symbol, matrix, mode: md, candles: l, mtfCandles: m, htfCandles: h, btc });
-          if (!isPassingWinRate(bt.totalTrades, bt.wins)) continue;
+          if (!isPassingWinRate(bt.totalTrades, bt.winRate)) continue;
           const wr = bt.winRate;
           if (!best || wr > best.winRate || (wr === best.winRate && a.confluence.total > best.analysis.confluence.total)) {
             best = { mode: md, analysis: a, winRate: wr };

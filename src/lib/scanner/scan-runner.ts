@@ -4,7 +4,7 @@
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, CONFLUENCE_MIN, LTF_LOOKBACK, isPassingWinRate, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -94,9 +94,9 @@ async function monitor() {
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: LTF_LOOKBACK } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
@@ -124,7 +124,7 @@ async function monitor() {
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
       const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-      if (winRate < WIN_RATE_MIN) {
+      if (!isPassingWinRate(bt.totalTrades, winRate)) {
         await removeActiveSetup(s.id);
         state.setups = state.setups.filter((p) => p.id !== s.id);
         emit();
