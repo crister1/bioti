@@ -10,16 +10,6 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 
 export const CONFLUENCE_MIN = 75;
 export const WIN_RATE_MIN = 70;
-/** Deepest LTF history Bióti's providers serve in one request. */
-export const LTF_LOOKBACK = 3000;
-
-/** ≥70% passes; also 1/1 and 2/3 pass. Zero trades never pass. */
-export function isPassingWinRate(totalTrades: number, winRatePct: number): boolean {
-  if (totalTrades <= 0) return false;
-  const wins = Math.round((winRatePct / 100) * totalTrades);
-  if (totalTrades === 3 && wins >= 2) return true;
-  return winRatePct >= WIN_RATE_MIN;
-}
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
@@ -162,9 +152,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         }
         metrics.apiCalls += 3;
         const [ltf, mtf, htf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: LTF_LOOKBACK } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } })),
         ]);
 
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
@@ -179,21 +169,22 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        const analysis = processSMCStream({
+          btc,
+          symbol: asset.symbol,
+          matrix,
+          mode,
+          ltfCandles: l,
+          mtfCandles: m,
+          htfCandles: h,
+          volumeMultiplier,
+        });
+        if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
-        // Dual-mode: evaluate Strict and Frequency on the same candles; keep the best qualifying one.
-        let best: { mode: Mode; analysis: ReturnType<typeof processSMCStream>; winRate: number } | null = null;
-        for (const md of ["strict", "frequency"] as Mode[]) {
-          const a = processSMCStream({ btc, symbol: asset.symbol, matrix, mode: md, ltfCandles: l, mtfCandles: m, htfCandles: h, volumeMultiplier });
-          if (a.confluence.total < CONFLUENCE_MIN) continue;
-          const bt = runBacktest({ symbol: asset.symbol, matrix, mode: md, candles: l, mtfCandles: m, htfCandles: h, btc });
-          if (!isPassingWinRate(bt.totalTrades, bt.winRate)) continue;
-          const wr = bt.winRate;
-          if (!best || wr > best.winRate || (wr === best.winRate && a.confluence.total > best.analysis.confluence.total)) {
-            best = { mode: md, analysis: a, winRate: wr };
-          }
-        }
-        if (!best) { share(false); continue; }
-        const { analysis, winRate } = best;
+        // Same mode, same matrix, same candles — the existing backtester, untouched.
+        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc });
+        const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+        if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
@@ -204,7 +195,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           pythSymbol: asset.pythSymbol,
           matrix: matrix.name,
           ltf: matrix.ltf,
-          mode: best.mode,
+          mode,
           direction: analysis.direction,
           score: analysis.confluence.total,
           winRate,
