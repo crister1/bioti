@@ -46,7 +46,7 @@ async function loadOnce() {
   if (loaded) return;
   loaded = true;
   try {
-    state.setups = await listActiveSetups(config?.mode);
+    state.setups = await listActiveSetups();
     emit();
   } catch (e) {
     console.error("[scan-runner] load", e);
@@ -86,7 +86,7 @@ async function monitor() {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
   // Only setups produced by the mode the user is currently running are monitored/shown.
-  const current = await listActiveSetups(mode).catch(() => null);
+  const current = await listActiveSetups().catch(() => null);
   if (!current) return;
   for (const s of current) {
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
