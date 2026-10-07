@@ -396,7 +396,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     chochQualified && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = detectCRT(ck, direction);
-  const brActive = chochQualified;
+  // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
+  // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
+  const brActive = (() => {
+    const lvl = choch.preRaidLevel;
+    if (!choch.valid || choch.index == null || lvl == null || !(atr14 > 0)) return false;
+    const tol = atr14 * 0.25;
+    for (let i = choch.index + 1; i < ltfCandles.length; i++) {
+      const c = ltfCandles[i];
+      if (direction === "LONG" ? c.low <= lvl + tol && c.close > lvl : c.high >= lvl - tol && c.close < lvl) return true;
+    }
+    return false;
+  })();
   const confluence = scoreConfluence({
     coreSMCValid,
     sdVolumeBacked: volumeOK && poi.status === "VALID_PROTECTED",
