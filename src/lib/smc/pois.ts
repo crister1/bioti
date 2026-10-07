@@ -1,29 +1,34 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
-import { bestZone, type SMCZone } from "./zones";
 
 /**
- * Institutional Order Block — sourced from the zones engine: displacement with a body-close
- * BOS/CHoCH, a 3-candle FVG from the expansion leg, and forward wick freshness.
+ * Order Block = last opposing candle before an impulse that closes past it.
  *
- * Rule 6 (Invalidation / Mean Threshold) still applies: the zone is discarded the moment a
- * later candle CLOSES past the 50% body midpoint (below for bullish, above for bearish).
+ * Rule 6 (Invalidation / Mean Threshold): the zone is discarded the moment any later
+ * candle CLOSES past the 50% midpoint of candle i's BODY — below it for bullish
+ * zones, above it for bearish zones.
  */
-function zoneFor(candles: Candle[], direction: Direction): SMCZone | null {
-  return bestZone(candles, direction);
-}
-
-function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
-  for (let j = zone.endIndex + 1; j < candles.length; j++) {
-    const c = candles[j];
-    if (direction === "LONG" ? c.close < zone.mid : c.close > zone.mid) return false;
-  }
-  return true;
-}
-
 export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
-  const z = zoneFor(candles, direction);
-  if (!z || !passesRule6(candles, z, direction)) return null;
-  return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
+  for (let i = candles.length - 3; i > 3; i--) {
+    const impulse = candles[i + 1];
+    const prev = candles[i];
+    const isOB =
+      direction === "LONG"
+        ? prev.close < prev.open && impulse.close > impulse.open && impulse.close > prev.high
+        : prev.close > prev.open && impulse.close < impulse.open && impulse.close < prev.low;
+    if (!isOB) continue;
+
+    // 50% midpoint of candle i's BODY = the mean threshold.
+    const meanThreshold = (prev.open + prev.close) / 2;
+    let invalidated = false;
+    for (let j = i + 1; j < candles.length; j++) {
+      const c = candles[j];
+      if (direction === "LONG" ? c.close < meanThreshold : c.close > meanThreshold) { invalidated = true; break; }
+    }
+    if (invalidated) continue;
+
+    return { high: prev.high, low: prev.low, mid: meanThreshold, direction, ts: prev.ts };
+  }
+  return null;
 }
 
 export function detectFVG(candles: Candle[], direction: Direction): FairValueGap | null {
@@ -36,29 +41,10 @@ export function detectFVG(candles: Candle[], direction: Direction): FairValueGap
   return null;
 }
 
-/**
- * Inducement = the FIRST internal structural pullback pivot (3-bar fractal) printed inside the
- * expansion leg after the displacement candle. LONG → first internal swing low above the OB;
- * SHORT → first internal swing high below the OB.
- */
-function internalInducement(candles: Candle[], zone: SMCZone, direction: Direction): number | undefined {
-  for (let i = zone.displacementIndex + 1; i < candles.length - 1; i++) {
-    const p = candles[i - 1], c = candles[i], n = candles[i + 1];
-    if (direction === "LONG") {
-      if (c.low < p.low && c.low < n.low && c.low > zone.high) return c.low;
-    } else if (c.high > p.high && c.high > n.high && c.high < zone.low) return c.high;
-  }
-  return undefined;
-}
-
 export function buildPOI(candles: Candle[], direction: Direction): POI {
-  const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const z = zoneFor(candles, direction);
-  if (!z || !passesRule6(candles, z, direction)) {
-    return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
-  }
-  const ob: OrderBlock = { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
-  const fvg: FairValueGap = { high: z.fvg.high, low: z.fvg.low, mid: (z.fvg.high + z.fvg.low) / 2, direction, ts: candles[z.fvg.index]?.ts ?? z.ts };
-  const inducementPrice = internalInducement(candles, z, direction);
-  return { ob, fvg, status: "VALID_PROTECTED", label, inducementPrice };
+  const ob = detectOrderBlock(candles, direction);
+  const fvg = detectFVG(candles, direction) ?? undefined;
+  if (!ob) return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label: direction === "LONG" ? "Protected Low" : "Protected High" };
+  const inducementPrice = direction === "LONG" ? ob.high * 1.001 : ob.low * 0.999;
+  return { ob, fvg, status: "VALID_PROTECTED", label: direction === "LONG" ? "Protected Low" : "Protected High", inducementPrice };
 }
