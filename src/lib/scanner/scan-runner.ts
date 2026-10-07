@@ -4,7 +4,7 @@
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, LTF_LOOKBACK, isPassingWinRate, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -46,7 +46,7 @@ async function loadOnce() {
   if (loaded) return;
   loaded = true;
   try {
-    state.setups = await listActiveSetups();
+    state.setups = await listActiveSetups(config?.mode);
     emit();
   } catch (e) {
     console.error("[scan-runner] load", e);
@@ -86,7 +86,7 @@ async function monitor() {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
   // Only setups produced by the mode the user is currently running are monitored/shown.
-  const current = await listActiveSetups().catch(() => null);
+  const current = await listActiveSetups(mode).catch(() => null);
   if (!current) return;
   for (const s of current) {
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
@@ -94,9 +94,9 @@ async function monitor() {
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: LTF_LOOKBACK } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
@@ -124,7 +124,7 @@ async function monitor() {
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
       const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-      if (!isPassingWinRate(bt.totalTrades, winRate)) {
+      if (winRate < WIN_RATE_MIN) {
         await removeActiveSetup(s.id);
         state.setups = state.setups.filter((p) => p.id !== s.id);
         emit();
