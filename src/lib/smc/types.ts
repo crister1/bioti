@@ -16,7 +16,7 @@ export interface Candle {
 }
 
 export interface TimeframeMatrix {
-  name: "A" | "B" | "C";
+  name: "A" | "B" | "C" | "D";
   label: string;
   ltf: Timeframe;
   mtf: Timeframe;

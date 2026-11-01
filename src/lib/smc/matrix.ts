@@ -1,15 +1,25 @@
 import type { Candle, Timeframe, TimeframeMatrix } from "./types";
 
-export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Scalping", ltf: "M1", mtf: "M15", htf: "1H" };
-export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "1H", htf: "4H" };
-export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Blend", ltf: "M15", mtf: "1H", htf: "1D" };
+// Model 1 — Balanced Harmonic Framework + Matrix D (Institutional Macro).
+export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M1", mtf: "M5", htf: "M15" };
+export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "M15", htf: "1H" };
+export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" };
+export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macro", ltf: "M15", mtf: "4H", htf: "1D" };
 
-export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C];
+export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
 export function matrixFromLTF(ltf: Timeframe): TimeframeMatrix {
   if (ltf === "M1") return MATRIX_A;
   if (ltf === "M5") return MATRIX_B;
   return MATRIX_C;
+}
+
+/**
+ * IDM tracking timeframes per POI track.
+ * Decisional → LTF only. Extreme → MTF first, LTF as the secondary scan.
+ */
+export function idmTrackingTimeframes(m: TimeframeMatrix, track: "DECISIONAL" | "EXTREME"): Timeframe[] {
+  return track === "DECISIONAL" ? [m.ltf] : [m.mtf, m.ltf];
 }
 
 export function formatMatrix(m: TimeframeMatrix): string {
