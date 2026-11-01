@@ -1,9 +1,10 @@
-// Headless MTF dealing-range resolver: 1H external range by default,
-// 80%/20% extreme override to 4H (Matrix B) or 1D (Matrix C).
+// Headless dealing-range resolver for the Model 1 + Matrix D hierarchy.
+// Default anchor = the matrix MTF external range; 80%/20% extreme of the matrix HTF range
+// switches the anchor to the HTF (A → 15m, B → 1H, C → 4H, D → 1D).
 import type { Candle } from "./types";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 
-export type MatrixType = "A" | "B" | "C";
+export type MatrixType = "A" | "B" | "C" | "D";
 export interface SwingPoints { high: number; low: number }
 export interface MatrixResolution {
   matrix: MatrixType;
@@ -14,26 +15,38 @@ export interface MatrixResolution {
   isOverridden: boolean;
 }
 
+/** Native MTF (default anchor) and HTF (80/20 override anchor) per matrix. */
+export const MATRIX_PD_TFS: Record<MatrixType, { base: string; override: string }> = {
+  A: { base: "M5", override: "M15" },
+  B: { base: "M15", override: "1H" },
+  C: { base: "1H", override: "4H" },
+  D: { base: "4H", override: "1D" },
+};
+
 const valid = (s?: SwingPoints): s is SwingPoints =>
   !!s && Number.isFinite(s.high) && Number.isFinite(s.low) && s.high > s.low;
+
+const inExtreme = (price: number, r: SwingPoints) => {
+  const span = r.high - r.low;
+  return price >= r.low + 0.8 * span || price <= r.low + 0.2 * span;
+};
 
 export function resolveActiveMatrixPDArray(
   matrix: MatrixType,
   currentPrice: number,
   swings: Record<string, SwingPoints | undefined>,
 ): MatrixResolution | null {
-  let activeTimeframe = "1H";
+  const { base, override } = MATRIX_PD_TFS[matrix];
+  let activeTimeframe = base;
   let isOverridden = false;
-  const overrideTf = matrix === "B" ? "4H" : matrix === "C" ? "1D" : null;
-  const o = overrideTf ? swings[overrideTf] : undefined;
-  if (overrideTf && valid(o) && Number.isFinite(currentPrice)) {
-    const r = o.high - o.low;
-    if (currentPrice >= o.low + 0.8 * r || currentPrice <= o.low + 0.2 * r) {
-      activeTimeframe = overrideTf;
-      isOverridden = true;
-    }
+  const o = swings[override];
+  if (valid(o) && Number.isFinite(currentPrice) && inExtreme(currentPrice, o)) {
+    activeTimeframe = override;
+    isOverridden = true;
   }
-  const a = swings[activeTimeframe];
+  let a = swings[activeTimeframe];
+  // Thin MTF history: fall back to the HTF range rather than dropping the dealing range.
+  if (!valid(a) && valid(o)) { a = o; activeTimeframe = override; isOverridden = true; }
   if (!valid(a)) return null;
   return {
     matrix, activeTimeframe, externalHigh: a.high, externalLow: a.low,
@@ -41,7 +54,7 @@ export function resolveActiveMatrixPDArray(
   };
 }
 
-/** Runs the PD engine on native 1H (+4H/1D) candles and resolves the active anchor. */
+/** Runs the PD engine on the matrix-native MTF/HTF candles and resolves the active anchor. */
 export function resolveMatrixPD(
   matrix: MatrixType,
   currentPrice: number,
@@ -49,8 +62,9 @@ export function resolveMatrixPD(
 ): { resolution: MatrixResolution; pd: PDEngineResult } | null {
   const results: Record<string, PDEngineResult | null> = {};
   const swings: Record<string, SwingPoints | undefined> = {};
-  for (const tf of ["1H", matrix === "B" ? "4H" : matrix === "C" ? "1D" : ""]) {
-    const c = tf ? tfCandles[tf] : undefined;
+  const { base, override } = MATRIX_PD_TFS[matrix];
+  for (const tf of [base, override]) {
+    const c = tfCandles[tf];
     if (!c || c.length < 30) continue;
     const r = runPDArrayEngine(c.slice(-500));
     results[tf] = r;
@@ -62,17 +76,19 @@ export function resolveMatrixPD(
 }
 
 export interface Range { high: number; low: number }
-export type ChecklistTimeframe = "1H" | "4H" | "1D";
+export type ChecklistTimeframe = string;
 
-/** Checklist TF: 1H by default; Matrix B → 4H / Matrix C → 1D when price sits in the 80%/20% extreme of that HTF range. */
+/**
+ * Checklist TF: matrix-native MTF by default; the matrix HTF when price sits in the 80%/20%
+ * extreme of the HTF range. `htfRange` is the matrix HTF external range.
+ */
 export function getChecklistTargetTimeframe(
   matrixType: MatrixType,
   price: number,
-  htfPremiumDiscountData: { htf4hRange?: Range; htf1dRange?: Range },
+  htfPremiumDiscountData: { htfRange?: Range },
 ): ChecklistTimeframe {
-  const r = matrixType === "B" ? htfPremiumDiscountData.htf4hRange : matrixType === "C" ? htfPremiumDiscountData.htf1dRange : undefined;
-  if (!valid(r) || !Number.isFinite(price)) return "1H";
-  const span = r.high - r.low;
-  const extreme = price >= r.low + 0.8 * span || price <= r.low + 0.2 * span;
-  return extreme ? (matrixType === "B" ? "4H" : "1D") : "1H";
+  const { base, override } = MATRIX_PD_TFS[matrixType];
+  const r = htfPremiumDiscountData.htfRange;
+  if (!valid(r) || !Number.isFinite(price)) return base;
+  return inExtreme(price, r) ? override : base;
 }
