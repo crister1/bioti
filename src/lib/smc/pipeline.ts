@@ -30,50 +30,6 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
-/**
- * Pick the best available OB/FVG POI, preferring HTF, then MTF, then LTF.
- *
- * A zone is only useful if price can realistically work it: an HTF order block sitting days
- * away from the current LTF range is not the POI we are executing against. We therefore take
- * the highest tier that price is actually engaging (tapped in the recent LTF window, or within
- * a few ATR of the current price) and only fall back to "highest valid" when none qualify.
- */
-function resolvePOI(
-  htf: Candle[],
-  mtf: Candle[],
-  ltf: Candle[],
-  direction: Direction,
-  reach: { price: number; atr: number },
-): { poi: POI; origin: string } {
-  const tiers: { name: string; candles: Candle[] }[] = [
-    { name: "HTF", candles: htf },
-    { name: "MTF", candles: mtf },
-    { name: "LTF", candles: ltf },
-  ];
-  const recent = ltf.slice(-60);
-  const hi = Math.max(...recent.map((c) => c.high));
-  const lo = Math.min(...recent.map((c) => c.low));
-  const valid: { poi: POI; origin: string; distance: number }[] = [];
-
-  for (const t of tiers) {
-    if (t.candles.length < 12) continue;
-    const poi = buildPOI(t.candles, direction);
-    if (poi.status !== "VALID_PROTECTED") continue;
-    const distance =
-      reach.price > poi.ob.high ? reach.price - poi.ob.high : poi.ob.low > reach.price ? poi.ob.low - reach.price : 0;
-    // Highest tier that price is already working wins outright — but an LTF zone never
-    // outranks an existing HTF/MTF zone, otherwise the CHoCH anchor loses its higher-timeframe
-    // reference.
-    if (t.name !== "LTF" && poi.ob.high >= lo && poi.ob.low <= hi) return { poi, origin: t.name };
-    valid.push({ poi, origin: t.name, distance });
-  }
-  // Nothing tapped yet: keep the anchor on the highest timeframe available and pick the
-  // nearest higher-timeframe zone, so the CHoCH rule still judges an HTF/MTF POI.
-  const higher = valid.filter((v) => v.origin !== "LTF").sort((a, b) => a.distance - b.distance)[0];
-  if (higher) return { poi: higher.poi, origin: higher.origin };
-  return valid[0] ?? { poi: buildPOI(ltf, direction), origin: "LTF" };
-}
-
 /** Major recent swing high/low used as the TP2 magnet. */
 function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 80));
