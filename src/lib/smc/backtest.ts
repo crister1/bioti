@@ -2,6 +2,7 @@ import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
+import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -76,6 +77,8 @@ export interface BacktestOptions {
   fillWindow?: number;
   /** Candles a filled trade is held before it is closed at market. */
   holdWindow?: number;
+  /** Asset class for the spread estimate. */
+  assetType?: string;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -129,8 +132,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
-  // M1 and M15 execution timeframes: TP1 closes the trade as a win.
-  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M15";
+  // M1, M5 and M15 execution timeframes: TP1 closes the trade as a win.
+  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
+  /**
+   * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
+   * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
+   */
+  const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
   for (let i = window; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
@@ -169,6 +177,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         : undefined,
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
       requirePoiReach: false,
+      assetType: opts.assetType,
     });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
@@ -180,7 +189,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const tp1 = res.tp1;
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
-    const setupKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
+    const setupKey = res.ltfTrigger === "SCOB"
+      ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
+      : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
     seenSetups.add(setupKey);
     qualified++;
@@ -194,7 +206,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let fillIdx = -1;
     let runnerIdx = -1;
     let runnerTarget: "TP1" | "TP2" | null = null;
-    for (let j = i; j < Math.min(i + fillWindow, candles.length); j++) {
+    const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
+    const fric = frictionR(entry, risk, spread);
+    // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
+    const fillLimit = scobPre ? 1 : fillWindow;
+    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
       const c = candles[j];
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
@@ -206,7 +222,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
       const target = runnerTarget === "TP1" ? tp1 : tp;
-      const r = Math.abs(target - entry) / risk;
+      const r = Math.abs(target - entry) / risk - fric;
       equity += r;
       unfilledRunners++;
       trades.push({
@@ -217,7 +233,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         tp1,
         tp,
         exit: target,
-        outcome: "WIN",
+        outcome: r > 0 ? "WIN" : "LOSS",
         exitReason: runnerTarget,
         tp1Touched: true,
         hitTP1: runnerTarget === "TP1",
@@ -285,7 +301,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     // R is always derived from the real exit against the OB entry, never hardcoded.
     const signed = dir === "LONG" ? exit - entry : entry - exit;
-    const r = signed / risk;
+    const r = signed / risk - fric;
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
