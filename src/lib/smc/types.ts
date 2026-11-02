@@ -147,4 +147,16 @@ export interface AnalysisResult {
   hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
+  /** Dual-POI track the setup was built on. */
+  poiTrack?: "DECISIONAL" | "EXTREME";
+  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
+  setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
+  /** Which LTF confirmation won the race. */
+  ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
+  scob?: { phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED"; reason: string; entry?: number; anchor?: number; candle1Ts?: number };
+  protectedLow?: number;
+  protectedHigh?: number;
+  /** Estimated bid/ask spread used for SL padding and backtest friction. */
+  spread?: number;
+  slRoute?: 1 | 2;
 }

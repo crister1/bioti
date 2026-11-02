@@ -30,6 +30,9 @@ export interface ValidatedSetup {
   tp2: number;
   rr: number;
   at: number;
+  /** 3-Bar SCOB lifecycle: Pre-Entry → Confirmed, or ❌ ⚠️ CANCELLED TRADE (held 120 s). */
+  phase?: "PRE_ENTRY" | "CONFIRMED" | "CANCELLED";
+  cancelledAt?: number;
 }
 
 export interface ScanMetrics {
@@ -167,6 +170,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (l.length < 60) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+        // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
+        const rawLast = ltf.candles.at(-1);
+        const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         const analysis = processSMCStream({
@@ -178,11 +184,13 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           mtfCandles: m,
           htfCandles: h,
           volumeMultiplier,
+          formingCandle,
+          assetType: asset.type,
         });
         if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
-        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc });
+        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
@@ -205,6 +213,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           tp2: analysis.tp2,
           rr: analysis.rr.rr,
           at: Date.now(),
+          phase: analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY" ? "PRE_ENTRY" : "CONFIRMED",
         };
         share(true, setup);
         push({ type: "setup", metrics: snapshot(), setup });
