@@ -30,6 +30,38 @@ let running = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 let loaded = false;
 let fetchOhlcv: OhlcvFetcher | null = null;
+let fastTimer: ReturnType<typeof setInterval> | null = null;
+
+// ---- SCOB lifecycle (Pre-Entry → Confirmed | ❌ ⚠️ CANCELLED TRADE, held 120 s) ----
+export const CANCEL_HOLD_MS = 120_000;
+type PhaseEntry = { phase: "PRE_ENTRY" | "CONFIRMED" | "CANCELLED"; cancelledAt?: number };
+const PHASE_KEY = "bioti.setupPhase.v1";
+const phases: Record<string, PhaseEntry> = (() => {
+  try { return typeof localStorage !== "undefined" ? JSON.parse(localStorage.getItem(PHASE_KEY) ?? "{}") : {}; } catch { return {}; }
+})();
+function savePhases() {
+  try { if (typeof localStorage !== "undefined") localStorage.setItem(PHASE_KEY, JSON.stringify(phases)); } catch { /* storage full */ }
+}
+function setPhase(key: string, p: PhaseEntry) { phases[key] = p; savePhases(); }
+function withPhase(r: ActiveSetupRow): ActiveSetupRow {
+  const p = phases[r.setupKey];
+  return p ? { ...r, phase: p.phase, cancelledAt: p.cancelledAt } : { ...r, phase: r.phase ?? "CONFIRMED" };
+}
+async function dropSetup(s: ActiveSetupRow) {
+  await removeActiveSetup(s.id).catch((e) => console.error("[scan-runner] remove", e));
+  delete phases[s.setupKey];
+  savePhases();
+  state.setups = state.setups.filter((p) => p.id !== s.id);
+  emit();
+}
+/** Purge engine: cancelled cards are removed exactly 120 s after the cancellation. */
+async function purgeCancelled() {
+  const now = Date.now();
+  for (const s of [...state.setups]) {
+    const p = phases[s.setupKey];
+    if (p?.phase === "CANCELLED" && p.cancelledAt != null && now - p.cancelledAt >= CANCEL_HOLD_MS) await dropSetup(s);
+  }
+}
 
 function emit() {
   const snap: RunnerState = { ...state, setups: [...state.setups] };
@@ -46,7 +78,7 @@ async function loadOnce() {
   if (loaded) return;
   loaded = true;
   try {
-    state.setups = await listActiveSetups(config?.mode);
+    state.setups = (await listActiveSetups(config?.mode)).map(withPhase);
     emit();
   } catch (e) {
     console.error("[scan-runner] load", e);
@@ -67,8 +99,13 @@ export async function runScan() {
         continue;
       }
       try {
+        // A cancelled card keeps its label until the purge window ends.
+        if (phases[ev.setup.setupKey]?.phase === "CANCELLED") { emit(); continue; }
         const row = await persistActiveSetup(ev.setup);
-        if (row) state.setups = [row, ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+        if (row) {
+          setPhase(row.setupKey, { phase: ev.setup.phase ?? "CONFIRMED" });
+          state.setups = [withPhase(row), ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+        }
       } catch (e) {
         console.error("[scan-runner] persist", e);
       }
@@ -82,13 +119,16 @@ export async function runScan() {
 }
 
 /** Real-time confluence monitoring of persisted setups — removal only below 75. */
-async function monitor() {
+async function monitor(onlyPreEntry = false) {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
   // Only setups produced by the mode the user is currently running are monitored/shown.
-  const current = await listActiveSetups(mode).catch(() => null);
+  const current = onlyPreEntry
+    ? state.setups.filter((s) => s.phase === "PRE_ENTRY")
+    : (await listActiveSetups(mode).catch(() => null))?.map(withPhase);
   if (!current) return;
   for (const s of current) {
+    if (s.phase === "CANCELLED") continue;
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
     if (!matrix) continue;
     try {
@@ -103,6 +143,8 @@ async function monitor() {
       if (l.length < 60) continue;
       const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
       const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+      const rawLast = ltf.candles.at(-1);
+      const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
       const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
       const analysis = processSMCStream({
         btc,
@@ -113,21 +155,36 @@ async function monitor() {
         mtfCandles: m,
         htfCandles: h,
         volumeMultiplier,
+        formingCandle,
+        assetType: s.assetType,
       });
+      // SCOB lifecycle: Condition C → Confirmed; Condition D (or the sequence vanishing) → cancelled.
+      if (s.phase === "PRE_ENTRY") {
+        const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
+        const stillPre = analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY";
+        if (triggered) {
+          setPhase(s.setupKey, { phase: "CONFIRMED" });
+          state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED" } : p));
+          emit();
+        } else if (!stillPre) {
+          const cancelledAt = Date.now();
+          setPhase(s.setupKey, { phase: "CANCELLED", cancelledAt });
+          state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CANCELLED", cancelledAt } : p));
+          emit();
+          continue;
+        }
+        if (onlyPreEntry) continue;
+      }
       const score = analysis.confluence.total;
       if (score < CONFLUENCE_MIN) {
-        await removeActiveSetup(s.id);
-        state.setups = state.setups.filter((p) => p.id !== s.id);
-        emit();
+        await dropSetup(s);
         continue;
       }
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
-      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc });
+      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
-        await removeActiveSetup(s.id);
-        state.setups = state.setups.filter((p) => p.id !== s.id);
-        emit();
+        await dropSetup(s);
         continue;
       }
       if (score !== s.score || winRate !== s.winRate) {
@@ -162,5 +219,13 @@ export function configureScanRunner(
       void runScan();
       void monitor();
     }, 60_000);
+  }
+  // Pre-Entry cards are re-checked every 10 s (Candle 3 live ticks) and the purge engine
+  // removes cancelled cards once their 120 s hold expires.
+  if (!fastTimer) {
+    fastTimer = setInterval(() => {
+      void purgeCancelled();
+      if (state.setups.some((s) => s.phase === "PRE_ENTRY")) void monitor(true);
+    }, 10_000);
   }
 }
