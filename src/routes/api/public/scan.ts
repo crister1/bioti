@@ -1,3 +1,4 @@
+import { createFileRoute } from '@tanstack/react-router'
 /**
  * DECOMMISSIONED — Zero-Cost Client Scanning.
  *
