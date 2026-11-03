@@ -200,6 +200,7 @@ function ChartPage() {
       symbol, matrix, candles: slice,
       mtfCandles, htfCandles,
       crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+      assetType: asset.type,
       btc: btcCtx,
     };
     // Yield a frame first so the spinner paints before the main thread is blocked.
