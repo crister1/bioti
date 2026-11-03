@@ -132,7 +132,7 @@ function AnalysisPage() {
     const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
-      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier,
+      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
       crossHierarchy: crossLtfClosed.length >= 60
         ? { matrix: MATRIX_B, ltfCandles: crossLtfClosed, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
         : undefined,
