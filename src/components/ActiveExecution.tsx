@@ -115,14 +115,16 @@ export function ActiveExecution({
       ) : (
         <ul className="mt-3 space-y-2">
           {setups.map((s) => (
-            <li key={s.id} className="rounded-xl border border-bull/40 bg-bull/5 px-3 py-2.5">
+            <li key={s.id} className={`rounded-xl border px-3 py-2.5 ${s.phase === "CANCELLED" ? "border-bear/50 bg-bear/5 opacity-80" : s.phase === "PRE_ENTRY" ? "border-warn/50 bg-warn/5" : "border-bull/40 bg-bull/5"}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-semibold">{s.symbol.replace("/", "")}</span>
                   <span className={`text-[10px] font-semibold ${s.direction === "SHORT" ? "text-bear" : "text-bull"}`}>{s.direction}</span>
                   <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[9px]">{s.ltf}</span>
                 </div>
-                <span className="rounded-full bg-bull/20 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-bull">Confirmed</span>
+                <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${s.phase === "CANCELLED" ? "bg-bear/20 text-bear" : s.phase === "PRE_ENTRY" ? "bg-warn/20 text-warn" : "bg-bull/20 text-bull"}`}>
+                  {s.phase === "CANCELLED" ? "❌ ⚠️ CANCELLED TRADE" : s.phase === "PRE_ENTRY" ? "Pre-Entry" : "Confirmed"}
+                </span>
               </div>
               <div className="mt-1.5 grid grid-cols-4 gap-1 text-[10px] tabular-nums text-muted-foreground">
                 <div>Entry<div className="text-foreground">{fmt(s.entry)}</div></div>
