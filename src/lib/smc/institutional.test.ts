@@ -38,15 +38,15 @@ describe("Protected High/Low validation", () => {
     // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
     // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
     const c: Candle[] = [
-      mk(0, 102, 105, 101, 104),
-      mk(1, 104, 104.5, 102, 103),
-      mk(2, 105, 105.5, 99.5, 100), // high pivot 105.5 · low pivot 99.5
-      mk(3, 100, 100.5, 99.9, 100),
-      mk(4, 100, 100.2, 98.5, 99),  // sweeps the 99.5 low (swing low pivot)
-      mk(5, 99, 99.8, 99, 99.5),
-      mk(6, 99.5, 100, 99.2, 99.8),
-      mk(7, 99.8, 111, 99.5, 110),  // body close above 105.5 → valid BOS
-      mk(8, 110, 112, 108, 111),
+      mk(0, 102, 104, 101, 103),
+      mk(1, 103, 104.5, 102, 104),
+      mk(2, 104, 105, 99.5, 100.5),  // high pivot 105 · low pivot 99.5
+      mk(3, 100.5, 100.7, 99.8, 100.2),
+      mk(4, 100.2, 101, 99.7, 100),
+      mk(5, 100, 100.3, 99.6, 100.1),
+      mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
+      mk(7, 99, 99.5, 98.8, 99.2),
+      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
