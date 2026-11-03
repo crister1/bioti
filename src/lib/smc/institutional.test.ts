@@ -25,20 +25,25 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
   it("rejects equal-level touches and accepts wick-through", () => {
     const pip = pipSize(2400); // XAUUSD → 0.1
     expect(pip).toBe(0.1);
+    // SHORT sweeps an IDM high: the wick must reach ABOVE the pivot.
     expect(idmSwept(2400, 2400, "SHORT", pip)).toBe(false);
-    expect(idmSwept(2400, 2399.95, "SHORT", pip)).toBe(false); // 0.05 < 0.1 pip
-    expect(idmSwept(2400, 2399.9, "SHORT", pip)).toBe(true);
+    expect(idmSwept(2400, 2400.05, "SHORT", pip)).toBe(false); // 0.05 < 0.1 pip
+    expect(idmSwept(2400, 2400.1, "SHORT", pip)).toBe(true);
+    expect(idmSwept(2400, 2399.9, "LONG", pip)).toBe(true);
   });
 });
 
 describe("Protected High/Low validation", () => {
   it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
-    // Prior low swept, then a body close above the prior high.
+    // Prior low swept, then a body close above the prior high (pivots need 2 bars each side).
     const c: Candle[] = [
       mk(0, 100, 105, 99, 104),
-      mk(1, 104, 106, 98.5, 103), // sweep of the 99 low
-      mk(2, 103, 111, 102, 110),  // body close above 105 high → BOS
-      mk(3, 110, 112, 108, 111),
+      mk(1, 104, 106, 101, 103),
+      mk(2, 103, 104, 98.5, 99),  // sweep of the 99 low (swing low pivot)
+      mk(3, 99, 100, 99, 100),
+      mk(4, 100, 101, 100, 100.5),
+      mk(5, 100.5, 111, 100, 110), // body close above the 106 high → BOS
+      mk(6, 110, 112, 108, 111),
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
@@ -47,7 +52,7 @@ describe("Protected High/Low validation", () => {
 });
 
 describe("3-Bar SCOB sequence", () => {
-  const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 105.5, 105.4, 100, 100.2)];
+  const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
   it("prints Pre-Entry at candle 2 close with entry at candle1.low", () => {
     const r = evaluateScob(bearClosed, "SHORT");
     expect(r.phase).toBe("PRE_ENTRY");
@@ -55,13 +60,15 @@ describe("3-Bar SCOB sequence", () => {
     expect(r.anchor).toBe(106);
   });
   it("triggers on a candle-3 live tap and cancels when it closes without mitigation", () => {
-    const forming = mk(2, 100.5, 104.5, 100.4, 102); // high ≥ candle1.low
+    const forming = mk(2, 100.5, 104.5, 100.4, 102); // high ≥ candle1.low (104)
     expect(evaluateScob(bearClosed, "SHORT", forming).phase).toBe("TRIGGERED");
+    const breach = mk(2, 100.5, 103, 99.5, 100.5); // no tap, low below candle2.low (100)
+    expect(evaluateScob(bearClosed, "SHORT", breach).phase).toBe("CANCELLED");
     const expired = [mk(2, 100.2, 100.6, 99.5, 100)]; // closed, no tap
     expect(evaluateScob([...bearClosed, ...expired], "SHORT").phase).toBe("CANCELLED");
   });
   it("bullish mirror uses candle1.high as the limit entry", () => {
-    const bull = [mk(0, 100, 101, 99.5, 100.2), mk(1, 100.3, 106, 100.1, 105.8)];
+    const bull = [mk(0, 100, 101, 99.5, 100.2), mk(1, 102.5, 106, 102, 105.8)];
     const r = evaluateScob(bull, "LONG");
     expect(r.phase).toBe("PRE_ENTRY");
     expect(r.entry).toBe(101);
@@ -73,7 +80,7 @@ describe("Timeframe-adaptive risk routing", () => {
     const ltf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 101, 99, 100));
     const mtf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 104, 96, 100));
     const spread = estimatedSpread(100, "XAU/USD", "commodity");
-    expect(spread).toBe(0.0025);
+    expect(spread).toBe(0.025); // 2.5 bps of 100
     const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF 4-unit range → TR=4, 14×4/14=4 → 2×4=8
     expect(r1.route).toBe(1);
     expect(r1.total).toBeCloseTo(8 + spread * 1.5, 6);
@@ -89,7 +96,7 @@ describe("Timeframe-adaptive risk routing", () => {
 describe("Backtester", () => {
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
     // Deterministic synthetic run is not required here: friction must reduce any positive R.
-    const candles = Array.from({ length: 120 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
+    const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
     const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, assetType: "commodity" });
     expect(res.signalsScored).toBeGreaterThan(0);
     expect(res.totalTrades).toBe(res.trades.length);
