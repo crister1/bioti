@@ -1,5 +1,5 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
-import { atr, slBufferCrypto } from "./atr";
+import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
@@ -318,7 +318,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // SCOB payload: SL anchored on Candle 1's opposite extreme.
   const safeAnchor = ltfTrigger === "SCOB" ? scob.anchor! : slAnchor;
   const slBuffer = rb.total;
-  void slBufferCrypto;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).

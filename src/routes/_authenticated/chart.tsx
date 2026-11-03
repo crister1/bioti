@@ -117,6 +117,7 @@ function ChartPage() {
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
+      assetType: asset.type,
       crossHierarchy: crossLtfClosed.length >= 60
         ? {
             matrix: MATRIX_B,
@@ -199,6 +200,7 @@ function ChartPage() {
       symbol, matrix, candles: slice,
       mtfCandles, htfCandles,
       crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+      assetType: asset.type,
       btc: btcCtx,
     };
     // Yield a frame first so the spinner paints before the main thread is blocked.
