@@ -27,23 +27,26 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
     expect(pip).toBe(0.1);
     // SHORT sweeps an IDM high: the wick must reach ABOVE the pivot.
     expect(idmSwept(2400, 2400, "SHORT", pip)).toBe(false);
-    expect(idmSwept(2400, 2400.05, "SHORT", pip)).toBe(false); // 0.05 < 0.1 pip
-    expect(idmSwept(2400, 2400.1, "SHORT", pip)).toBe(true);
-    expect(idmSwept(2400, 2399.9, "LONG", pip)).toBe(true);
+    expect(idmSwept(2400, 2400.005, "SHORT", pip)).toBe(false); // 0.005 = 0.05 pip < 0.1 pip
+    expect(idmSwept(2400, 2400.01, "SHORT", pip)).toBe(true); // exactly 0.1 pip
+    expect(idmSwept(2400, 2399.99, "LONG", pip)).toBe(true);
   });
 });
 
 describe("Protected High/Low validation", () => {
   it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
-    // Prior low swept, then a body close above the prior high (pivots need 2 bars each side).
+    // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
+    // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
     const c: Candle[] = [
-      mk(0, 100, 105, 99, 104),
-      mk(1, 104, 106, 101, 103),
-      mk(2, 103, 104, 98.5, 99),  // sweep of the 99 low (swing low pivot)
-      mk(3, 99, 100, 99, 100),
-      mk(4, 100, 101, 100, 100.5),
-      mk(5, 100.5, 111, 100, 110), // body close above the 106 high → BOS
-      mk(6, 110, 112, 108, 111),
+      mk(0, 102, 105, 101, 104),
+      mk(1, 104, 104.5, 102, 103),
+      mk(2, 105, 105.5, 99.5, 100), // high pivot 105.5 · low pivot 99.5
+      mk(3, 100, 100.5, 99.9, 100),
+      mk(4, 100, 100.2, 98.5, 99),  // sweeps the 99.5 low (swing low pivot)
+      mk(5, 99, 99.8, 99, 99.5),
+      mk(6, 99.5, 100, 99.2, 99.8),
+      mk(7, 99.8, 111, 99.5, 110),  // body close above 105.5 → valid BOS
+      mk(8, 110, 112, 108, 111),
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
@@ -81,12 +84,12 @@ describe("Timeframe-adaptive risk routing", () => {
     const mtf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 104, 96, 100));
     const spread = estimatedSpread(100, "XAU/USD", "commodity");
     expect(spread).toBe(0.025); // 2.5 bps of 100
-    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF 4-unit range → TR=4, 14×4/14=4 → 2×4=8
+    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF TR=8 → 2.0×8
     expect(r1.route).toBe(1);
-    expect(r1.total).toBeCloseTo(8 + spread * 1.5, 6);
+    expect(r1.total).toBeCloseTo(16 + spread * 1.5, 6);
     const r2 = riskBuffer(MATRIX_D, ltf, mtf, spread);
     expect(r2.route).toBe(2);
-    expect(r2.total).toBeCloseTo(2 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
+    expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
