@@ -227,26 +227,37 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const decisionalBroken =
     decisionalPoi.status === "VALID_PROTECTED" &&
     pushedThrough(ltfCandles, decisionalPoi.ob.high, decisionalPoi.ob.low, direction, decisionalPoi.ob.ts);
-  const poiTrack: POITrack =
-    decisionalPoi.status === "VALID_PROTECTED" && !decisionalBroken && !decisionalBlocked ? "DECISIONAL" : "EXTREME";
+  const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" && !decisionalBroken && !decisionalBlocked;
+  const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
+  const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
+
+  // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
+  // working (a ready setup) wins. Decisional has priority only when both are ready.
+  const decLevels = validateProtectedLevels(views.mtf);
+  const extLevels = validateProtectedLevels(extremeSrc);
+  const decS1 = decisionalEligible ? evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction) : null;
+  const extS1 = evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction);
+  const extZone = latestZone(extremeSrc, direction);
+  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
+  const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
+  const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
+  const poiTrack: POITrack = decReady ? "DECISIONAL" : extReady ? "EXTREME" : decisionalEligible ? "DECISIONAL" : "EXTREME";
   let poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
   let poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
 
   // Protected High / Low of the dealing range the track works on.
-  const levels = validateProtectedLevels(poiTrack === "DECISIONAL" ? views.mtf : extremeSrc);
-  const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
-  const idmFeeds = idmTrackingTimeframes(matrix, poiTrack).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
+  const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
 
   // Setup 1 — Induced OB mitigation (respected POI).
-  const setup1 = evaluateSetup1(idmFeeds, poi, direction);
+  const setup1 = poiTrack === "DECISIONAL" ? decS1! : extS1;
   let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   let raidExtreme: number | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
-  if (setupModel === "NONE" && poiTrack === "EXTREME") {
-    const zone = latestZone(extremeSrc, direction);
-    const s2 = evaluateSetup2(ltfCandles, views.htf, zone, levels, direction);
+  if (setupModel === "NONE" && poiTrack === "EXTREME" && extS2) {
+    const s2 = extS2;
+    const zone = extZone;
     if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       raidExtreme = s2.raidExtreme;
