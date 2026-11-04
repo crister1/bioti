@@ -47,6 +47,7 @@ describe("Protected High/Low validation", () => {
       mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
       mk(7, 99, 99.5, 98.8, 99.2),
       mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
+      mk(9, 105.5, 107, 104, 106.5),
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
