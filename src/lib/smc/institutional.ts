@@ -49,60 +49,92 @@ export interface ProtectedLevels {
 
 /**
  * Track A (LOW) / Track B (HIGH):
- *  1. Liquidity hunt: the swing's wick sweeps beyond the prior structural swing on the same side.
+ *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered
+ *     pool on the same side by ≥0.1 pip, and a body closes back inside the swept level within
+ *     REJECT_BARS (wick-only breach / immediate rejection).
  *  2. Entry origin: the swing's wick tip.
- *  3. Displacement: a later candle BODY CLOSE beyond the previous opposite structural swing (BOS).
- *  4. Both → PROTECTED_*; anything failing → ENGINEERED_LIQUIDITY / IDM_TARGET.
+ *  3. Displacement: a later candle BODY CLOSE beyond the nearest prior opposite swing (BOS),
+ *     before the origin is violated.
+ *  4. Swept+BOS → PROTECTED_*. Ordered candidate retention: if the latest protected level is
+ *     closed through, fall back to the previous intact one, then to the external dealing-range
+ *     anchor (the most extreme BOS-origin swing still intact). Everything else is ENGINEERED_LIQUIDITY.
  */
+const REJECT_BARS = 3;
 export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const out: ProtectedLevels = { engineered: [] };
   if (candles.length < 10) return out;
   const { highs, lows } = findSwings(candles);
+  const pip = pipSize(candles[candles.length - 1].close);
+  const tol = 0.1 * pip;
   const prevBefore = (arr: number[], idx: number) => {
     let r = -1;
     for (const i of arr) { if (i < idx) r = i; else break; }
     return r;
   };
 
-  for (const li of lows) {
-    const priorLow = prevBefore(lows, li);
-    const priorHigh = prevBefore(highs, li);
-    const swept = priorLow >= 0 && candles[li].low < candles[priorLow].low;
-    let bos = false;
-    if (swept && priorHigh >= 0) {
-      const lvl = candles[priorHigh].high;
-      for (let j = li + 1; j < candles.length; j++) {
-        if (candles[j].low < candles[li].low) break; // origin violated before the BOS
-        if (candles[j].close > lvl) { bos = true; break; }
+  const evalSide = (side: "LOW" | "HIGH") => {
+    const pivots = side === "LOW" ? lows : highs;
+    const opp = side === "LOW" ? highs : lows;
+    const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
+    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
+    const closedThrough = (from: number, price: number) => {
+      for (let j = from; j < candles.length; j++) {
+        if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
       }
-    }
-    const lvl: StructuralLevel = {
-      price: candles[li].low, index: li, ts: candles[li].ts, side: "LOW",
-      tag: swept && bos ? "PROTECTED_LOW" : "ENGINEERED_LIQUIDITY", idmTarget: !(swept && bos),
+      return false;
     };
-    if (lvl.tag === "PROTECTED_LOW") out.protectedLow = lvl; else out.engineered.push(lvl);
-  }
-  for (const hi of highs) {
-    const priorHigh = prevBefore(highs, hi);
-    const priorLow = prevBefore(lows, hi);
-    const swept = priorHigh >= 0 && candles[hi].high > candles[priorHigh].high;
-    let bos = false;
-    if (swept && priorLow >= 0) {
-      const lvl = candles[priorLow].low;
-      for (let j = hi + 1; j < candles.length; j++) {
-        if (candles[j].high > candles[hi].high) break;
-        if (candles[j].close < lvl) { bos = true; break; }
+    const protectedC: StructuralLevel[] = [];
+    const bosOrigins: StructuralLevel[] = [];
+    for (const pi of pivots) {
+      const tip = ext(candles[pi]);
+      // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
+      let swept = false;
+      for (const qi of pivots) {
+        if (qi >= pi) break;
+        const pool = ext(candles[qi]);
+        if (!beyond(tip, pool)) continue;
+        let alreadyTaken = false;
+        for (let k = qi + 1; k < pi; k++) if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
+        if (alreadyTaken) continue;
+        // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
+        for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
+          const cl = candles[k].close;
+          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+        }
+        if (swept) break;
       }
+      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
+      const oi = prevBefore(opp, pi);
+      let bos = false;
+      if (oi >= 0) {
+        const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
+        for (let j = pi + 1; j < candles.length; j++) {
+          if (beyond(ext(candles[j]), tip)) break;
+          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
+        }
+      }
+      const prot = swept && bos;
+      const lvl: StructuralLevel = {
+        price: tip, index: pi, ts: candles[pi].ts, side,
+        tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
+        idmTarget: !prot,
+      };
+      if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
+      if (bos) bosOrigins.push(lvl);
     }
-    const lvl: StructuralLevel = {
-      price: candles[hi].high, index: hi, ts: candles[hi].ts, side: "HIGH",
-      tag: swept && bos ? "PROTECTED_HIGH" : "ENGINEERED_LIQUIDITY", idmTarget: !(swept && bos),
-    };
-    if (lvl.tag === "PROTECTED_HIGH") out.protectedHigh = lvl; else out.engineered.push(lvl);
-  }
-  // A protected level that a later candle has CLOSED through is no longer protecting anything.
-  if (out.protectedLow && candles.slice(out.protectedLow.index + 1).some((c) => c.close < out.protectedLow!.price)) out.protectedLow = undefined;
-  if (out.protectedHigh && candles.slice(out.protectedHigh.index + 1).some((c) => c.close > out.protectedHigh!.price)) out.protectedHigh = undefined;
+    // 4. Retention: latest intact protected level, else external BOS-origin anchor.
+    for (let i = protectedC.length - 1; i >= 0; i--) {
+      if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
+    }
+    const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
+    if (!intact.length) return undefined;
+    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
+    out.engineered = out.engineered.filter((e) => e !== anchor);
+    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
+  };
+
+  out.protectedLow = evalSide("LOW");
+  out.protectedHigh = evalSide("HIGH");
   return out;
 }
 
