@@ -221,8 +221,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
   const extremePoi = buildPOI(extremeSrc, direction);
   const decisionalPoi = buildPOI(views.mtf, direction);
-  // Matrix A: Decisional setups are trend-continuation only (must match the 15m HTF bias).
-  const decisionalBlocked = matrix.name === "A" && bias.htfBias !== direction;
+  // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
+  // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
+  const mtfAligned = bias.mtfBias === direction;
+  const decisionalBlocked = !bias.counterTrendAllowed && (
+    bias.htfBias === "RANGING" ? !mtfAligned : bias.htfBias !== direction || bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
+  );
   // Price pushing completely through the Decisional zone re-routes tracking to the Extreme POI.
   const decisionalBroken =
     decisionalPoi.status === "VALID_PROTECTED" &&
@@ -363,8 +367,28 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
-  const swingHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
-  const swingLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
+  const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
+  const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
+  // Decisional → local MTF impulse leg (POI origin → leg extreme since the POI).
+  // Extreme → macro dealing range anchored to the protected level when one is intact.
+  let swingHigh = macroHigh;
+  let swingLow = macroLow;
+  let pdSource = "macro";
+  if (poiTrack === "DECISIONAL") {
+    const since = views.mtf.filter((c) => c.ts >= poi.ob.ts);
+    if (since.length >= 2) {
+      const legHi = direction === "LONG" ? Math.max(...since.map((c) => c.high)) : poi.ob.high;
+      const legLo = direction === "LONG" ? poi.ob.low : Math.min(...since.map((c) => c.low));
+      if (legHi > legLo) { swingHigh = legHi; swingLow = legLo; pdSource = "local MTF leg"; }
+    }
+  } else {
+    const p = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+    if (p != null && Number.isFinite(p)) {
+      if (direction === "LONG" && p < macroHigh) swingLow = Math.min(macroLow, p);
+      if (direction === "SHORT" && p > macroLow) swingHigh = Math.max(macroHigh, p);
+      pdSource = "protected range";
+    }
+  }
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
@@ -379,13 +403,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: directionForced || bias.htfBias !== "RANGING" || bias.counterTrendAllowed,
+      passed: directionForced || bias.counterTrendAllowed ||
+        (bias.htfBias !== "RANGING" ? bias.mtfBias !== (direction === "LONG" ? "SHORT" : "LONG") : bias.mtfBias === direction),
       detail: directionForced
         ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
         : bias.counterTrendAllowed
         ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
         : bias.htfBias === "RANGING"
-        ? `${bias.htfReason} — no directional mandate`
+        ? bias.mtfBias === direction
+          ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
+          : `${bias.htfReason} — no directional mandate`
+        : bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
+        ? `${bias.htfReason} — ${matrix.mtf} structure opposes, awaiting alignment`
         : `${bias.htfReason} → ${direction} only`,
     },
     {
@@ -424,7 +453,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
