@@ -58,6 +58,39 @@ export type OhlcvFetcher = (args: {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Shared timeframe cache for one scan: 1H is fetched once for matrices B/C/D, 15m for A/C,
+ * BTC once for the whole universe — instead of once per (pair, matrix). In-flight requests
+ * are deduplicated, and results stay fresh for a short TTL so the recurring minute-scan
+ * re-reads the same provider candles instead of hammering the APIs.
+ */
+function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvFetcher {
+  const TTL_MS = 30_000;
+  const fresh = new Map<string, { at: number; candles: Candle[] }>();
+  const inflight = new Map<string, Promise<{ candles: Candle[] }>>();
+  return (args) => {
+    const key = `${args.data.symbol}|${args.data.timeframe}|${args.data.limit}`;
+    const hit = fresh.get(key);
+    if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve({ candles: hit.candles });
+    let p = inflight.get(key);
+    if (!p) {
+      calls.n++;
+      p = fetchOhlcv(args)
+        .then((r) => {
+          fresh.set(key, { at: Date.now(), candles: r.candles });
+          inflight.delete(key);
+          return r;
+        })
+        .catch((e) => {
+          inflight.delete(key);
+          throw e;
+        });
+      inflight.set(key, p);
+    }
+    return p;
+  };
+}
+
 /** Exponential backoff + jitter, so provider rate limits never abort a scan. */
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let lastErr: unknown;
