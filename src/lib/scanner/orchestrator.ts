@@ -166,6 +166,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
   };
   const snapshot = (): ScanMetrics => ({
     ...metrics,
+    apiCalls: apiCalls.n,
     pairsPerSecond: metrics.pairsScanned / Math.max(0.001, (Date.now() - metrics.startedAt) / 1000),
   });
 
