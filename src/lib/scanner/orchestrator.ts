@@ -143,8 +143,10 @@ export interface ScanOptions {
  * Async generator: yields each validated setup the instant it clears the backtest gate.
  */
 export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent> {
-  const { pairs, mode, volumeMultiplier, fetchOhlcv } = opts;
+  const { pairs, mode, volumeMultiplier } = opts;
   const concurrency = Math.min(20, Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY));
+  const apiCalls = { n: 0 };
+  const fetchOhlcv = sharedTfFetcher(opts.fetchOhlcv, apiCalls);
   const metrics: ScanMetrics = {
     startedAt: Date.now(),
     pairsScanned: 0,
