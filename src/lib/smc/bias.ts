@@ -14,6 +14,8 @@ export interface BiasResult {
   counterTrendReason: string;
   /** Timestamp of the BOS candle that established the current directional bias. */
   biasBosTs?: number;
+  /** Raw MTF structural read (used for MTF↔HTF alignment and ranging-HTF fallback). */
+  mtfBias?: BiasDirection;
 }
 
 export interface TrendRead {
@@ -146,8 +148,8 @@ export function resolveBias(
   } else if (htfBias !== "RANGING") {
     direction = htfBias;
   } else {
-    // HTF ranging — no directional mandate. Fall back to the MTF read purely so the
-    // downstream POI/level maths has an orientation; the checklist marks bias as failed.
+    // HTF ranging — MTF internal structure governs direction (trade the MTF range).
+    // Only when the MTF is ALSO ranging is there no mandate (checklist fails bias).
     direction = mtfRead.dir === "RANGING" ? "LONG" : (mtfRead.dir as Direction);
     biasTimeframe = mtfTf ?? "1H";
     biasBosTs = mtfRead.ts;
@@ -161,5 +163,6 @@ export function resolveBias(
     counterTrendAllowed,
     counterTrendReason,
     biasBosTs,
+    mtfBias: mtfRead.dir,
   };
 }
