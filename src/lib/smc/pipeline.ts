@@ -6,7 +6,7 @@ import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
-import { scoreConfluence, detectCRT, CONFLUENCE_THRESHOLD } from "./confluence";
+import { scoreConfluence, CONFLUENCE_THRESHOLD } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
@@ -463,7 +463,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const coreSMCValid =
     ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
-  const crtActive = detectCRT(ck, direction);
+  const crtActive = (() => {
+    // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
+    // the LTF AFTER the POI has actually been tapped — a 3-candle recovery in open space is noise.
+    if (!htfPoiValid || !tapped || ltfCandles.length < 23) return false;
+    const recent = ltfCandles.slice(-3);
+    const volMA = ltfCandles.slice(-23, -3).reduce((a, c) => a + c.volume, 0) / 20;
+    const recovery = recent[2];
+    const bodyRecover = direction === "LONG"
+      ? recovery.close > recovery.open && recovery.close > recent[1].open
+      : recovery.close < recovery.open && recovery.close < recent[1].open;
+    return bodyRecover && recovery.volume >= volMA * 1.5;
+  })();
   // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
   // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
   const brActive = (() => {
@@ -476,12 +487,58 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     }
     return false;
   })();
+  // Volume-backed S&D: the POI's own displacement candle (nearest the OB origin timestamp on
+  // the checklist feed) must carry ≥1.2× the preceding 20-bar volume — the zone was built by
+  // institutional flow, not by drift. Falls back to the last closed candle when the origin
+  // candle isn't on the checklist feed.
+  const sdVolumeBacked = (() => {
+    if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
+    const win = ck.slice(-21, -1);
+    const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
+    if (!(volMA > 0)) return false;
+    const mult = input.volumeMultiplier ?? 1;
+    let origin: Candle | undefined;
+    if (Number.isFinite(poi.ob.ts)) {
+      // ck is time-sorted: binary-search the OB origin timestamp.
+      let lo = 0;
+      let hi = ck.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
+        else hi = mid;
+      }
+      const a = ck[Math.max(0, lo - 1)];
+      const b = ck[Math.min(ck.length - 1, lo)];
+      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
+      const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
+      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
+    }
+    const candle = origin ?? ck[ck.length - 1];
+    return candle.volume >= volMA * 1.2 * mult;
+  })();
+  // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
+  // resistance ABOVE a short entry — the POI leg extreme or the nearest un-swept pool) that
+  // price has actually respected ≥2 times within ±0.25·ATR.
+  const horizontalSR = (() => {
+    if (!(ckAtr > 0)) return false;
+    const tol = ckAtr * 0.25;
+    const level = direction === "LONG"
+      ? [swingLow, ssl].filter((p) => Number.isFinite(p) && p < entryB).sort((a, b) => b - a)[0]
+      : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB).sort((a, b) => a - b)[0];
+    if (!Number.isFinite(level)) return false;
+    let touches = 0;
+    for (const c of ck.slice(-100)) {
+      if (c.high >= level - tol && c.low <= level + tol) touches++;
+      if (touches >= 2) return true;
+    }
+    return false;
+  })();
   const confluence = scoreConfluence({
     coreSMCValid,
-    sdVolumeBacked: volumeOK && poi.status === "VALID_PROTECTED",
+    sdVolumeBacked,
     crtVelocity: crtActive,
     breakoutRetest: brActive,
-    horizontalSR: fibValid && ckAtr > 0 && Math.abs(entryB - swingLow) / ckAtr < 8,
+    horizontalSR,
   });
 
   const rrProfile = calculateRR({

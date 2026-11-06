@@ -189,7 +189,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             continue;
           }
         }
-        metrics.apiCalls += 3;
+        metrics.apiCalls = apiCalls.n;
         const [ltf, mtf, htf] = await Promise.all([
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } })),
@@ -233,7 +233,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
-          setupKey: `${asset.symbol}|${matrix.name}`,
+          // Mode-scoped: a Strict and a Frequency setup of the same pair/matrix are
+          // separate cards — without this the two modes overwrote each other's row,
+          // which is why Active Execution ignored the selected mode.
+          setupKey: `${asset.symbol}|${matrix.name}|${mode}`,
           symbol: asset.symbol,
           assetType: asset.type,
           pythSymbol: asset.pythSymbol,
