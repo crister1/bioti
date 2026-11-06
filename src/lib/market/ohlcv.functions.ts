@@ -138,6 +138,17 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
 const BYBIT_TF: Record<TF, string> = {
   M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
+
+async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`BybitSpot ${res.status}`);
+  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
+  const rows = j.result?.list ?? [];
+  return rows
+    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
+    .sort((a, b) => a.ts - b.ts);
+}
 const BITGET_MIX_TF: Record<TF, string> = {
   M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
 };
@@ -287,7 +298,20 @@ export const getOhlcv = createServerFn({ method: "GET" })
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "bitget", candles };
     } catch (e) {
-      console.error("[ohlcv] Bitget failed", (e as Error).message);
+      console.warn("[ohlcv] Bitget failed", (e as Error).message);
+    }
+    // Some listed tokens have no MEXC/Bitget market — try Bybit spot, then its perp book.
+    const native = normalizeCryptoSymbol(data.symbol);
+    for (const run of [
+      () => fetchBybitSpot(native, data.timeframe, data.limit),
+      () => fetchBybitLinear(native, data.timeframe, data.limit),
+    ]) {
+      try {
+        const candles = await run();
+        if (candles.length > 0) return { source: "bybit", candles };
+      } catch (e) {
+        console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
+      }
     }
     return { source: "none", candles: [] as Candle[] };
   });
