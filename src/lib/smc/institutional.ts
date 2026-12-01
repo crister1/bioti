@@ -1,8 +1,8 @@
 /**
- * Institutional structural validation + Dual-POI routing + 3-Bar SCOB + adaptive risk.
+ * Institutional structural validation + Dual-POI routing + 4-Candle SCOB + adaptive risk.
  *
  * Pure, headless helpers consumed by pipeline.ts. Every function only reads CLOSED candles,
- * except the SCOB evaluator, which may additionally receive the forming LTF bar (Candle 3).
+ * except the SCOB evaluator, which may additionally receive the forming LTF bar (Candle 4).
  */
 import type { Candle, Direction, POI, TimeframeMatrix } from "./types";
 import { atr } from "./atr";
@@ -22,8 +22,11 @@ export function pipSize(price: number): number {
 /** IDM sweep = wick strictly beyond the pivot by at least 0.1 pip. Equal-level touches fail. */
 export function idmSwept(pivot: number, wickExtreme: number, direction: Direction, pip: number): boolean {
   const tol = 0.1 * pip;
+  const epsilon = Number.EPSILON * Math.max(1, Math.abs(pivot), Math.abs(wickExtreme), tol) * 4;
   // LONG setups sweep an IDM low (wick below); SHORT setups sweep an IDM high (wick above).
-  return direction === "LONG" ? pivot - wickExtreme >= tol : wickExtreme - pivot >= tol;
+  return direction === "LONG"
+    ? pivot - wickExtreme >= tol - epsilon
+    : wickExtreme - pivot >= tol - epsilon;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -167,109 +170,84 @@ export interface Setup1Result {
   detail: string;
 }
 
-/**
- * Setup 1 — Induced OB Mitigation.
- *  1. Reaction: price touches the FVG boundary OR the parent block's outer boundary and prints a
- *     local reaction low (LONG) / high (SHORT) on the IDM tracking TF → that pivot is the IDM.
- *  2. Displacement: price moves cleanly away (≥ 1·ATR of the tracking TF) from the IDM.
- *  3. Liquidity raid: price returns, wicks beyond the IDM by ≥ 0.1 pip and taps the block body.
- *  → AWAITING_LTF_CONFIRMATION.
- */
+/** Setup 1 qualifies once the strict IDM sweep and a wick interaction with the POI coincide. */
 export function evaluateSetup1(
   idmFeeds: { tf: string; candles: Candle[] }[],
   poi: POI,
   direction: Direction,
 ): Setup1Result {
   if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
-  const touchLevel = direction === "LONG"
-    ? Math.max(poi.fvg?.high ?? -Infinity, poi.ob.high)
-    : Math.min(poi.fvg?.low ?? Infinity, poi.ob.low);
-  let best: Setup1Result = { state: "TRACKING", detail: "waiting for POI reaction" };
+  const poiLow = Math.min(poi.ob.low, poi.fvg?.low ?? Infinity);
+  const poiHigh = Math.max(poi.ob.high, poi.fvg?.high ?? -Infinity);
+  if (!(poiLow <= poiHigh) || !Number.isFinite(poiLow) || !Number.isFinite(poiHigh)) {
+    return { state: "TRACKING", detail: "invalid POI bounds" };
+  }
   for (const feed of idmFeeds) {
     const c = feed.candles;
-    if (c.length < 10) continue;
-    const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
+    if (c.length < 3) continue;
     const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
-    // 1. First touch of the zone boundary after the zone formed.
-    let touch = -1;
+    let idm = poi.inducementPrice;
+    if (idm == null || !Number.isFinite(idm)) {
+      // Fallback: first internal pullback pivot on this feed after the POI formed.
+      for (let i = Math.max(startIdx + 1, 1); i < c.length - 1; i++) {
+        const prev = c[i - 1];
+        const cur = c[i];
+        const next = c[i + 1];
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low > poi.ob.high) { idm = cur.low; break; }
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high < poi.ob.low) { idm = cur.high; break; }
+      }
+    }
+    if (idm == null || !Number.isFinite(idm)) continue;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
-      if (direction === "LONG" ? c[i].low <= touchLevel : c[i].high >= touchLevel) { touch = i; break; }
-    }
-    if (touch < 0) continue;
-    // Reaction pivot: lowest low (LONG) / highest high (SHORT) of the reaction, confirmed by two
-    // following bars that do not exceed it.
-    let pivotIdx = -1;
-    for (let i = touch; i < c.length - 2; i++) {
-      const ok = direction === "LONG"
-        ? c[i].low <= c[i + 1].low && c[i].low <= c[i + 2].low && (i === touch || c[i].low <= c[i - 1].low)
-        : c[i].high >= c[i + 1].high && c[i].high >= c[i + 2].high && (i === touch || c[i].high >= c[i - 1].high);
-      if (ok) { pivotIdx = i; break; }
-    }
-    if (pivotIdx < 0) { best = { state: "TRACKING", detail: `${feed.tf} reaction forming at POI` }; continue; }
-    const idm = direction === "LONG" ? c[pivotIdx].low : c[pivotIdx].high;
-    // 2. Clean displacement away from the IDM.
-    let disp = -1;
-    for (let i = pivotIdx + 1; i < c.length; i++) {
-      if (direction === "LONG" ? c[i].high - idm >= a : idm - c[i].low >= a) { disp = i; break; }
-    }
-    if (disp < 0) { best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · awaiting displacement` }; continue; }
-    // 3. Return, strict ≥0.1-pip sweep of the IDM, and a tap into the parent block body.
-    for (let i = disp + 1; i < c.length; i++) {
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
       if (!idmSwept(idm, wick, direction, pip)) continue;
-      const tapsBody = direction === "LONG" ? k.low <= poi.ob.high : k.high >= poi.ob.low;
-      if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+      const tapsPoi = k.high >= poiLow && k.low <= poiHigh;
+      if (tapsPoi) {
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped` };
       }
     }
-    best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
+    return { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept with a POI tap` };
   }
-  return best;
+  return { state: "TRACKING", detail: "waiting for IDM sweep and POI tap" };
 }
 
 export interface Setup2Result {
   state: SetupState;
   protectedLevel?: number;
   raidExtreme?: number;
+  raidTs?: number;
   detail: string;
 }
 
 /**
- * Setup 2 — Liquidity Raid / Failed OB.
- *  1. Price closes completely through the Extreme OB.
- *  2. Price extends to test the PROTECTED_LOW / PROTECTED_HIGH.
- *  3. HTF candle lock: only the matrix HTF CLOSE matters. Wick-only breach with the HTF close
- *     strictly inside → VALID_LIQUIDITY_RAID → AWAITING_LTF_CHOCH. HTF body close outside →
- *     INVALIDATED (dealing range reset).
+ * Setup 2 is a protected-level raid; it does not depend on an Extreme OB being present or broken.
  */
 export function evaluateSetup2(
   ltf: Candle[],
   htf: Candle[],
-  zone: SMCZone | null,
+  _zone: SMCZone | null,
   levels: ProtectedLevels,
   direction: Direction,
 ): Setup2Result {
-  if (!zone) return { state: "TRACKING", detail: "no extreme OB" };
   const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
-  const breachTs = ltf.find((c) => c.ts > zone.ts && (direction === "LONG" ? c.close < zone.low : c.close > zone.high))?.ts;
-  if (breachTs == null) return { state: "TRACKING", protectedLevel: prot, detail: "extreme OB holding" };
-  let raidExtreme: number | undefined;
+  const pip = pipSize(ltf.at(-1)?.close ?? prot);
+  const tolerance = 0.1 * pip;
+  let raid: Candle | undefined;
   for (const c of ltf) {
-    if (c.ts < breachTs) continue;
-    if (direction === "LONG" ? c.low <= prot : c.high >= prot) {
-      raidExtreme = raidExtreme == null ? (direction === "LONG" ? c.low : c.high)
-        : direction === "LONG" ? Math.min(raidExtreme, c.low) : Math.max(raidExtreme, c.high);
-    }
+    const swept = direction === "LONG"
+      ? idmSwept(prot, c.low, "LONG", pip) && c.close > prot
+      : idmSwept(prot, c.high, "SHORT", pip) && c.close < prot;
+    if (swept) raid = c;
   }
-  if (raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: "OB breached · extending toward protected level" };
-  // HTF candle lock — LTF/MTF body closes during the HTF bar never invalidate.
-  const htfBreak = htf.some((c) => c.ts >= breachTs - 1 && (direction === "LONG" ? c.close < prot : c.close > prot));
-  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, detail: "HTF body closed beyond protected level · dealing range reset" };
-  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, detail: "VALID_LIQUIDITY_RAID · HTF close held inside protected level" };
+  if (!raid) return { state: "TRACKING", protectedLevel: prot, detail: `waiting for ≥0.1-pip wick sweep and close back inside` };
+  const raidExtreme = direction === "LONG" ? raid.low : raid.high;
+  const htfBreak = htf.some((c) => c.ts > raid.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
+  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: raid.ts, detail: "HTF body closed beyond protected level · dealing range reset" };
+  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: raid.ts, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
@@ -280,62 +258,68 @@ export function latestZone(candles: Candle[], direction: Direction): SMCZone | n
 }
 
 // ---------------------------------------------------------------------------------------
-// 3-Bar SCOB sequence (Dual-Confirmation LTF engine)
+// 4-Candle SCOB sequence (Dual-Confirmation LTF engine)
 // ---------------------------------------------------------------------------------------
 
 export type ScobPhase = "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED";
 export interface ScobResult {
   phase: ScobPhase;
   direction?: Direction;
+  /** C1 reference candle. */
   candle1?: Candle;
+  /** C2 sweep candle and SCOB zone. */
   candle2?: Candle;
-  /** Limit entry = candle1.low (bearish) / candle1.high (bullish). */
+  /** Limit entry = C2.low (bearish) / C2.high (bullish). */
   entry?: number;
-  /** SCOB anchor for the stop: candle1.high (bearish) / candle1.low (bullish). */
+  /** Stop anchor = C2.high (bearish) / C2.low (bullish). */
   anchor?: number;
   reason: string;
 }
 
-const condAB = (c1: Candle, c2: Candle, d: Direction) =>
-  d === "SHORT"
-    ? c2.close < c1.low && c2.high < c1.low // A: displacement close · B: FVG between c1.low and c2.high
-    : c2.close > c1.high && c2.low > c1.high; // A · B: FVG between c1.high and c2.low
+function scobC2Valid(c1: Candle, c2: Candle, direction: Direction): boolean {
+  const pip = pipSize(c2.close);
+  return direction === "SHORT"
+    ? idmSwept(c1.high, c2.high, "SHORT", pip) && c2.close < c1.high
+    : idmSwept(c1.low, c2.low, "LONG", pip) && c2.close > c1.low;
+}
 
-const condC = (c1: Candle, c2: Candle, c3: Candle, d: Direction) =>
-  d === "SHORT" ? c3.high >= c1.low || c3.high >= c2.high : c3.low <= c1.high || c3.low <= c2.low;
+function scobC3Confirms(c2: Candle, c3: Candle, direction: Direction): boolean {
+  const bodyHigh = Math.max(c2.open, c2.close);
+  const bodyLow = Math.min(c2.open, c2.close);
+  return direction === "SHORT" ? c3.close < bodyLow : c3.close > bodyHigh;
+}
 
-const condDBreach = (c2: Candle, c3: Candle, d: Direction) =>
-  d === "SHORT" ? c3.low < c2.low : c3.high > c2.high;
+function scobBase(c1: Candle, c2: Candle, direction: Direction) {
+  return {
+    direction,
+    candle1: c1,
+    candle2: c2,
+    entry: direction === "SHORT" ? c2.low : c2.high,
+    anchor: direction === "SHORT" ? c2.high : c2.low,
+  };
+}
 
-/**
- * Evaluates the most recent 3-bar memory buffer.
- *  - Closed …c1,c2 (+ optional forming c3): PRE_ENTRY at c2 close; c3 live tap → TRIGGERED;
- *    c3 live breach beyond c2 before mitigation → CANCELLED.
- *  - Closed …c1,c2,c3: c3 satisfied C → TRIGGERED; otherwise 1-bar expiry → CANCELLED.
- */
+/** C1 reference, C2 strict sweep, C3 body-close confirmation, C4 mitigation or cancellation. */
 export function evaluateScob(closed: Candle[], direction: Direction, forming?: Candle): ScobResult {
   const n = closed.length;
-  if (n >= 2) {
-    const c1 = closed[n - 2], c2 = closed[n - 1];
-    if (condAB(c1, c2, direction)) {
-      const base = { direction, candle1: c1, candle2: c2, entry: direction === "SHORT" ? c1.low : c1.high, anchor: direction === "SHORT" ? c1.high : c1.low };
-      if (forming && forming.ts > c2.ts) {
-        if (condC(c1, c2, forming, direction)) return { ...base, phase: "TRIGGERED", reason: "Candle 3 tapped the SCOB level" };
-        if (condDBreach(c2, forming, direction)) return { ...base, phase: "CANCELLED", reason: "Candle 3 ran beyond Candle 2 before mitigation" };
-      }
-      return { ...base, phase: "PRE_ENTRY", reason: "Candle 2 closed with displacement + FVG" };
-    }
+  if (n < 3) return { phase: "NONE", reason: "waiting for C1, C2 sweep, and C3 confirmation" };
+  const hasC4 = n >= 4;
+  const c1 = closed[n - (hasC4 ? 4 : 3)];
+  const c2 = closed[n - (hasC4 ? 3 : 2)];
+  const c3 = closed[n - (hasC4 ? 2 : 1)];
+  const c4 = hasC4 ? closed[n - 1] : forming;
+  if (!scobC2Valid(c1, c2, direction) || !scobC3Confirms(c2, c3, direction)) {
+    return { phase: "NONE", reason: "no valid C1/C2 sweep and C3 close sequence" };
   }
-  if (n >= 3) {
-    const c1 = closed[n - 3], c2 = closed[n - 2], c3 = closed[n - 1];
-    if (condAB(c1, c2, direction)) {
-      const base = { direction, candle1: c1, candle2: c2, entry: direction === "SHORT" ? c1.low : c1.high, anchor: direction === "SHORT" ? c1.high : c1.low };
-      // OHLC cannot order the tap vs. the breach inside c3: a breach without a tap cancels.
-      if (condC(c1, c2, c3, direction)) return { ...base, phase: "TRIGGERED", reason: "Candle 3 mitigated the SCOB level" };
-      return { ...base, phase: "CANCELLED", reason: "Candle 3 closed without mitigation (1-bar expiry)" };
-    }
-  }
-  return { phase: "NONE", reason: "no 3-bar SCOB sequence" };
+  const base = scobBase(c1, c2, direction);
+  if (!c4 || c4.ts <= c3.ts) return { ...base, phase: "PRE_ENTRY", reason: "C3 closed beyond the C2 body; awaiting C4 mitigation" };
+  const c4Mitigates = c4.high >= c2.low && c4.low <= c2.high;
+  const c4BreachesC3 = direction === "LONG" ? c4.high > c3.high : c4.low < c3.low;
+  // OHLC does not reveal the order of intrabar events; conservatively cancel if C4 also breaches.
+  if (c4BreachesC3) return { ...base, phase: "CANCELLED", reason: "C4 breached the C3 extreme before confirmed mitigation" };
+  if (c4Mitigates) return { ...base, phase: "TRIGGERED", reason: "C4 wick mitigated the C2 SCOB zone" };
+  if (hasC4) return { ...base, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
+  return { ...base, phase: "PRE_ENTRY", reason: "C4 is live; awaiting mitigation or invalidation" };
 }
 
 // ---------------------------------------------------------------------------------------

@@ -1,0 +1,8 @@
+- [ ] Correct POI tap chronology and zone tap/Rule 6 lifecycle.
+- [ ] Simplify Setup 1 and allow Setup 2 raids directly from validated protected levels.
+- [ ] Separate live-market Premium/Discount from limit-entry validation and detail.
+- [ ] Exclude unfilled runners from backtest trades and P&L.
+- [ ] Mark liquidity pools swept by strict wick-through tolerance.
+- [ ] Improve CRT recovery and protected-level horizontal S&R confluence.
+- [ ] Implement the four-candle SCOB lifecycle, SCOB-first tie-break, and fallback.
+- [ ] Add focused institutional behavior tests and run the requested test file.

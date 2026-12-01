@@ -215,33 +215,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
-      // Price ran the intended direction WITHOUT ever returning to the OB (CHoCH printed
-      // right at / just off the block). It reached target without risking the stop — a win.
+      // Price reached target without trading through the limit entry: this is a missed order,
+      // not a filled trade or a win. Release the slot through the runner candle.
       if (dir === "LONG" ? c.high >= tp : c.low <= tp) { runnerIdx = j; runnerTarget = "TP2"; break; }
       if (fastTF && (dir === "LONG" ? c.high >= tp1 : c.low <= tp1)) { runnerIdx = j; runnerTarget = "TP1"; break; }
     }
     if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
-      const target = runnerTarget === "TP1" ? tp1 : tp;
-      const r = Math.abs(target - entry) / risk - fric;
-      equity += r;
+      noFill++;
       unfilledRunners++;
-      trades.push({
-        ts: candles[i].ts,
-        direction: dir,
-        entry,
-        sl,
-        tp1,
-        tp,
-        exit: target,
-        outcome: r > 0 ? "WIN" : "LOSS",
-        exitReason: runnerTarget,
-        tp1Touched: true,
-        hitTP1: runnerTarget === "TP1",
-        timedOut: false,
-        unfilledRunner: true,
-        r,
-      });
-      equityCurve.push({ ts: candles[runnerIdx].ts, equity });
       busyUntil = runnerIdx;
       continue;
     }

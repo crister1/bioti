@@ -24,3 +24,47 @@ export function detectCRT(candles: Candle[], direction: Direction): boolean {
     : recovery.close < recovery.open && recovery.close < recent[1].open;
   return bodyRecover && recovery.volume >= volMA * 1.5;
 }
+
+/** Find a volume-backed reversal close within five bars after the latest POI tap. */
+export function hasPostTapCRTRecovery(
+  candles: Candle[],
+  direction: Direction,
+  tapIndex: number,
+  windowSize = 5,
+): boolean {
+  if (candles.length < 23 || tapIndex < 0 || tapIndex >= candles.length) return false;
+  const start = Math.max(candles.length - windowSize, tapIndex + 1, 20);
+  for (let i = start; i < candles.length; i++) {
+    if (i < 2) continue;
+    const previous = candles[i - 1];
+    const recovery = candles[i];
+    const bodyRecover = direction === "LONG"
+      ? recovery.close > recovery.open && recovery.close > previous.open
+      : recovery.close < recovery.open && recovery.close < previous.open;
+    if (!bodyRecover) continue;
+    const volMA = candles.slice(i - 20, i).reduce((sum, candle) => sum + candle.volume, 0) / 20;
+    if (volMA > 0 && recovery.volume >= volMA * 1.5) return true;
+  }
+  return false;
+}
+
+/** S&R qualifies from two historical touches or a nearby validated protected boundary. */
+export function hasHorizontalSR(
+  candles: Candle[],
+  levels: number[],
+  protectedLevel: number | undefined,
+  tolerance: number,
+): boolean {
+  if (!(tolerance >= 0) || !Number.isFinite(tolerance)) return false;
+  const validLevels = levels.filter((level) => Number.isFinite(level));
+  if (protectedLevel != null && Number.isFinite(protectedLevel) &&
+      validLevels.some((level) => Math.abs(level - protectedLevel) <= tolerance)) return true;
+  return validLevels.some((level) => {
+    let touches = 0;
+    for (const candle of candles) {
+      if (candle.high >= level - tolerance && candle.low <= level + tolerance) touches++;
+      if (touches >= 2) return true;
+    }
+    return false;
+  });
+}

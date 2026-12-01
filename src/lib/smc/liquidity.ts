@@ -11,12 +11,32 @@ export function findSwings(candles: Candle[]): { highs: number[]; lows: number[]
   return { highs, lows };
 }
 
+function pipSize(price: number): number {
+  if (!(price > 0) || !Number.isFinite(price)) return 0.0001;
+  return Math.pow(10, Math.floor(Math.log10(price)) - 4);
+}
+
+function wickSweeps(price: number, wick: number, direction: "ABOVE" | "BELOW"): boolean {
+  const tolerance = pipSize(price) * 0.1;
+  const epsilon = Number.EPSILON * Math.max(1, Math.abs(price), Math.abs(wick), tolerance) * 4;
+  return direction === "ABOVE"
+    ? wick - price >= tolerance - epsilon
+    : price - wick >= tolerance - epsilon;
+}
+
 export function buildLiquidityPools(candles: Candle[]): LiquidityPool[] {
   const { highs, lows } = findSwings(candles);
-  const currentClose = candles.at(-1)?.close ?? 0;
   const pools: LiquidityPool[] = [];
-  for (const idx of highs) pools.push({ price: candles[idx].high, side: "BSL", ts: candles[idx].ts, swept: currentClose > candles[idx].high });
-  for (const idx of lows) pools.push({ price: candles[idx].low, side: "SSL", ts: candles[idx].ts, swept: currentClose < candles[idx].low });
+  for (const idx of highs) {
+    const price = candles[idx].high;
+    const swept = candles.slice(idx + 1).some((c) => wickSweeps(price, c.high, "ABOVE"));
+    pools.push({ price, side: "BSL", ts: candles[idx].ts, swept });
+  }
+  for (const idx of lows) {
+    const price = candles[idx].low;
+    const swept = candles.slice(idx + 1).some((c) => wickSweeps(price, c.low, "BELOW"));
+    pools.push({ price, side: "SSL", ts: candles[idx].ts, swept });
+  }
   return pools;
 }
 

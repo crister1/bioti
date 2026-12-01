@@ -6,7 +6,8 @@ import type { Candle, Direction } from "./types";
  * A zone is only VALID when all four criteria hold:
  *  1. Displacement causing a BOS/CHoCH — a body close past the previous swing high/low.
  *  2. Imbalance — a 3-candle FVG created by the expansion leg within 3 candles of the OB.
- *  3. Freshness — no later wick has traded back into the zone boundaries (else "Mitigated").
+ *  3. Freshness — wick interaction marks a zone tapped; only a body close beyond the Rule 6
+ *     midpoint invalidates it.
  *  4. Liquidity sweep (quality booster) — the OB candle wiped the high/low of the
  *     immediately preceding 1-3 candles before reversing.
  *
@@ -30,6 +31,11 @@ export interface SMCZone {
   brokenLevel: number;
   structure: "BOS" | "CHOCH";
   fvg: { high: number; low: number; index: number };
+  /** A later wick has traded into the zone; the zone may still be valid. */
+  tapped: boolean;
+  /** A later body close crossed the Rule 6 midpoint in the invalidating direction. */
+  invalidated: boolean;
+  /** Backward-compatible alias for `tapped`. */
   mitigated: boolean;
   mitigatedIndex?: number;
   sweptLiquidity: boolean;
@@ -149,12 +155,17 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
     }
     if (!fvg) continue;
 
-    // 3. Freshness: any later wick trading back into the zone mitigates it.
-    let mitigated = false;
+    // 3. Separate wick interaction from Rule 6 invalidation.
+    let tapped = false;
     let mitigatedIndex: number | undefined;
     for (let i = d + 1; i < n; i++) {
       const c = candles[i];
-      if (c.low <= zHigh && c.high >= zLow) { mitigated = true; mitigatedIndex = i; break; }
+      if (c.low <= zHigh && c.high >= zLow) { tapped = true; mitigatedIndex = i; break; }
+    }
+    let invalidated = false;
+    for (let i = end + 1; i < n; i++) {
+      const c = candles[i];
+      if (dir === "LONG" ? c.close < mid : c.close > mid) { invalidated = true; break; }
     }
 
     // 4. Liquidity sweep by the origin block over the previous 1-3 candles.
@@ -169,7 +180,7 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
 
     let score = 60;
     if (structure === "CHOCH") score += 10;
-    if (!mitigated) score += 15;
+    if (!tapped) score += 15;
     if (sweptLiquidity) score += 5 + sweptCount * 5;
     if (score > 100) score = 100;
 
@@ -186,7 +197,9 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
       brokenLevel: brokeUp ? prevHigh : prevLow,
       structure,
       fvg,
-      mitigated,
+      tapped,
+      invalidated,
+      mitigated: tapped,
       mitigatedIndex,
       sweptLiquidity,
       sweptCount,
@@ -194,7 +207,7 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
     });
   }
 
-  const unmitigated = zones.filter((z) => !z.mitigated);
+  const unmitigated = zones.filter((z) => !z.tapped && !z.invalidated);
   return {
     zones,
     unmitigated,
@@ -203,10 +216,14 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
   };
 }
 
-/** Freshest valid unmitigated zone in a direction, highest quality first. */
+/** Fresh untouched zone first; otherwise the freshest tapped zone still valid under Rule 6. */
 export function bestZone(candles: Candle[], direction: Direction, options?: ZoneScanOptions): SMCZone | null {
-  const { unmitigated } = detectSMCZones(candles, options);
-  const matching = unmitigated.filter((z) => z.direction === direction);
+  const { zones } = detectSMCZones(candles, options);
+  const matching = zones.filter((z) => z.direction === direction && !z.invalidated);
   if (matching.length === 0) return null;
-  return matching.sort((a, b) => b.score - a.score || b.displacementIndex - a.displacementIndex)[0];
+  return matching.sort((a, b) =>
+    Number(a.tapped) - Number(b.tapped) ||
+    b.displacementIndex - a.displacementIndex ||
+    b.score - a.score,
+  )[0];
 }
