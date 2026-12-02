@@ -235,7 +235,6 @@ export function evaluateSetup2(
   const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
   const pip = pipSize(ltf.at(-1)?.close ?? prot);
-  const tolerance = 0.1 * pip;
   let raid: Candle | undefined;
   for (const c of ltf) {
     const swept = direction === "LONG"
@@ -303,11 +302,12 @@ function scobBase(c1: Candle, c2: Candle, direction: Direction) {
 export function evaluateScob(closed: Candle[], direction: Direction, forming?: Candle): ScobResult {
   const n = closed.length;
   if (n < 3) return { phase: "NONE", reason: "waiting for C1, C2 sweep, and C3 confirmation" };
-  const hasC4 = n >= 4;
-  const c1 = closed[n - (hasC4 ? 4 : 3)];
-  const c2 = closed[n - (hasC4 ? 3 : 2)];
-  const c3 = closed[n - (hasC4 ? 2 : 1)];
-  const c4 = hasC4 ? closed[n - 1] : forming;
+  const formingIsC4 = forming != null && forming.ts > closed[n - 1].ts;
+  const hasClosedC4 = !formingIsC4 && n >= 4;
+  const c1 = closed[n - (hasClosedC4 ? 4 : 3)];
+  const c2 = closed[n - (hasClosedC4 ? 3 : 2)];
+  const c3 = closed[n - (hasClosedC4 ? 2 : 1)];
+  const c4 = formingIsC4 ? forming : hasClosedC4 ? closed[n - 1] : undefined;
   if (!scobC2Valid(c1, c2, direction) || !scobC3Confirms(c2, c3, direction)) {
     return { phase: "NONE", reason: "no valid C1/C2 sweep and C3 close sequence" };
   }
@@ -318,7 +318,7 @@ export function evaluateScob(closed: Candle[], direction: Direction, forming?: C
   // OHLC does not reveal the order of intrabar events; conservatively cancel if C4 also breaches.
   if (c4BreachesC3) return { ...base, phase: "CANCELLED", reason: "C4 breached the C3 extreme before confirmed mitigation" };
   if (c4Mitigates) return { ...base, phase: "TRIGGERED", reason: "C4 wick mitigated the C2 SCOB zone" };
-  if (hasC4) return { ...base, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
+  if (hasClosedC4) return { ...base, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
   return { ...base, phase: "PRE_ENTRY", reason: "C4 is live; awaiting mitigation or invalidation" };
 }
 

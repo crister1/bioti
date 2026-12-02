@@ -1,13 +1,80 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
-import { describe, expect, it } from "vitest";
-import type { Candle, Direction } from "./types";
+import { describe, expect, it, vi } from "vitest";
+import type { AnalysisResult, Candle, Direction, POI } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
-  evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, pipSize,
+  riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { runBacktest } from "./backtest";
+import { buildLiquidityPools } from "./liquidity";
+import { bestZone, detectSMCZones } from "./zones";
+import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
+import { fibLevel, validFibEntry } from "./fib";
+import { processSMCStream } from "./pipeline";
+
+vi.mock("./pipeline", () => ({ processSMCStream: vi.fn() }));
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
+
+function makeBacktestAnalysis(): AnalysisResult {
+  return {
+    symbol: "TEST/USD",
+    matrix: MATRIX_B,
+    mode: "strict",
+    direction: "LONG",
+    currentPrice: 100,
+    atr14: 1,
+    entryAggressive: 100,
+    entryConservative: 100,
+    stopLoss: 90,
+    inducement: { price: 99, state: "pending" },
+    tp1: 105,
+    tp2: 110,
+    bsl: 120,
+    ssl: 80,
+    bslDistancePct: 20,
+    sslDistancePct: 20,
+    unsweptPools: 0,
+    killzone: { name: "OFF", active: false },
+    htfBias: "LONG",
+    biasReason: "test",
+    biasTimeframe: "1H",
+    counterTrendAllowed: false,
+    counterTrendReason: "",
+    fibLevel: 0.4,
+    fibZone: "DISCOUNT",
+    checklist: [],
+    confluence: { modules: [], total: 75, threshold: 75, triggered: true },
+    rr: { profile: "B_STRUCTURAL", entry: 100, stopLoss: 90, tp1: 105, tp2: 110, rr: 1 },
+    winRateProjection: 80,
+    criticalFilterFailed: false,
+    failureReasons: [],
+    tradeStatus: "Execution Triggered",
+    choch: { valid: false, validationType: "NONE", message: "" },
+    poi: { ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 1 }, status: "VALID_PROTECTED", label: "Protected Low" },
+    poiTrack: "DECISIONAL",
+    setupModel: "NONE",
+    setupState: "TRACKING",
+    ltfTrigger: "CHOCH",
+    scob: { phase: "NONE", reason: "" },
+  };
+}
+
+function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.0): Candle[] {
+  return [
+    mk(0, 9.0, 9.5, 8.5, 9.0),
+    mk(1, 9.2, 9.8, 8.7, 9.5),
+    mk(2, 9.5, 10.0, 8.1, 9.4),
+    mk(3, 9.3, 9.7, 8.6, 9.1),
+    mk(4, 9.1, 9.8, 8.2, 8.5),
+    mk(5, 10.0, 10.8, 9.9, 10.5),
+    mk(6, 10.5, 10.9, 9.9, 10.8),
+    mk(7, tapped ? 9.0 : 10.0, 10.2, tapped ? 8.7 : 9.9, lastClose),
+    mk(8, 10.0, 10.1, 9.9, 10.0),
+    mk(9, 10.0, 10.0, 9.8, 9.9),
+  ];
+}
 
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
@@ -33,6 +100,116 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
   });
 });
 
+describe("POI zone tap and Rule 6 lifecycle", () => {
+  it("keeps a tapped zone valid until a body closes strictly beyond its midpoint", () => {
+    const tapped = detectSMCZones(zoneFixture(true, 8.8)).zones.find((zone) => zone.direction === "LONG");
+    expect(tapped?.tapped).toBe(true);
+    expect(tapped?.invalidated).toBe(false); // close exactly at midpoint is not beyond it
+    expect(bestZone(zoneFixture(true, 8.8), "LONG")?.displacementIndex).toBe(tapped?.displacementIndex);
+
+    const invalidated = detectSMCZones(zoneFixture(true, 8.79)).zones.find((zone) => zone.direction === "LONG");
+    expect(invalidated?.invalidated).toBe(true);
+    expect(bestZone(zoneFixture(true, 8.79), "LONG")).toBeNull();
+  });
+
+  it("ranks an untouched zone ahead of a tapped zone", () => {
+    const freshZones = detectSMCZones(zoneFixture(false)).zones;
+    expect(freshZones.some((zone) => !zone.tapped && !zone.invalidated)).toBe(true);
+    expect(bestZone(zoneFixture(false), "LONG")?.tapped).toBe(false);
+  });
+});
+
+describe("Setup 1 and protected-level Setup 2", () => {
+  const poi: POI = {
+    ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
+    fvg: { high: 102.5, low: 102, mid: 102.25, direction: "LONG", ts: 0 },
+    status: "VALID_PROTECTED",
+    label: "Protected Low",
+    inducementPrice: 100,
+  };
+
+  it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
+    const validFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.9999, 102.2)];
+    expect(evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG").state).toBe("AWAITING_LTF_CONFIRMATION");
+
+    const shallowFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.99995, 102.2)];
+    expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
+  });
+
+  it("accepts a protected-low raid without any Extreme OB zone", () => {
+    const levels = {
+      protectedLow: { price: 100, index: 1, ts: 1, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+      engineered: [],
+    };
+    const raid = mk(10, 100.2, 101, 99.9999, 100.5);
+    const result = evaluateSetup2([raid], [], null, levels, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CHOCH");
+    expect(result.raidExtreme).toBe(raid.low);
+    expect(result.raidTs).toBe(raid.ts);
+  });
+
+  it("requires a strict 0.1-pip wick sweep and a close back inside for Setup 2", () => {
+    const levels = {
+      protectedHigh: { price: 100, index: 1, ts: 1, side: "HIGH" as const, tag: "PROTECTED_HIGH" as const, idmTarget: false },
+      engineered: [],
+    };
+    const shallowRaid = mk(10, 99.8, 100.00005, 99, 99.5);
+    expect(evaluateSetup2([shallowRaid], [], null, levels, "SHORT").state).toBe("TRACKING");
+    const validRaid = mk(11, 99.8, 100.0001, 99, 99.5);
+    expect(evaluateSetup2([validRaid], [], null, levels, "SHORT").state).toBe("AWAITING_LTF_CHOCH");
+  });
+});
+
+describe("Live market versus limit-entry Premium/Discount", () => {
+  it("keeps market Fib separate from the entry-side gate", () => {
+    const marketFib = fibLevel(108, 110, 100);
+    const entryFib = fibLevel(103, 110, 100);
+    expect(marketFib).toBeCloseTo(0.8, 10);
+    expect(entryFib).toBeCloseTo(0.3, 10);
+    expect(validFibEntry(103, 110, 100, "LONG")).toBe(true);
+    expect(validFibEntry(108, 110, 100, "LONG")).toBe(false);
+  });
+});
+
+describe("Liquidity pool wick sweeps", () => {
+  const poolCandles = (sweepHigh: number) => [
+    mk(0, 9.0, 9.2, 8.8, 9.0),
+    mk(1, 9.2, 9.5, 8.9, 9.3),
+    mk(2, 9.5, 10, 8.5, 9.6),
+    mk(3, 9.6, 9.7, 8.7, 9.1),
+    mk(4, 9.1, 9.6, 8.9, 9.2),
+    mk(5, 9.2, sweepHigh, 9.0, 9.3),
+    mk(6, 9.3, 9.8, 9.1, 9.4),
+    mk(7, 9.4, 9.7, 9.2, 9.5),
+  ];
+
+  it("does not mark equal touches or sub-tolerance wicks swept, but accepts 0.1 pip", () => {
+    const findPool = (high: number) => buildLiquidityPools(poolCandles(high)).find((pool) => pool.side === "BSL" && pool.price === 10);
+    expect(findPool(10)?.swept).toBe(false);
+    expect(findPool(10.00005)?.swept).toBe(false);
+    expect(findPool(10.0001)?.swept).toBe(true);
+  });
+});
+
+describe("Post-tap secondary confluence", () => {
+  it("finds any recent 3-candle reversal with at least 1.5x prior 20-bar volume", () => {
+    const candles = Array.from({ length: 23 }, (_, i) => mk(i, 100, 101, 99, 100, 100));
+    candles[19] = mk(19, 100.5, 100.6, 99.5, 100);
+    candles[20] = mk(20, 100, 100.1, 99, 99.5);
+    candles[21] = mk(21, 99.5, 101, 99.4, 100.5, 150);
+    expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(true);
+    candles[21] = mk(21, 99.5, 101, 99.4, 100.5, 149);
+    expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(false);
+  });
+
+  it("accepts two touches or a level aligned with validated protected structure", () => {
+    const candles = [mk(0, 100, 100.1, 99.9, 100), mk(1, 99.8, 100.2, 99.7, 100)];
+    expect(hasHorizontalSR(candles, [100], undefined, 0.25)).toBe(true);
+    expect(hasHorizontalSR(candles.slice(0, 1), [100], undefined, 0.25)).toBe(false);
+    expect(hasHorizontalSR(candles.slice(0, 1), [100], 100.2, 0.25)).toBe(true);
+  });
+});
+
 describe("Protected High/Low validation", () => {
   it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
     // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
@@ -55,27 +232,36 @@ describe("Protected High/Low validation", () => {
   });
 });
 
-describe("3-Bar SCOB sequence", () => {
-  const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
-  it("prints Pre-Entry at candle 2 close with entry at candle1.low", () => {
+describe("4-Candle SCOB sequence", () => {
+  const bearClosed = [
+    mk(0, 100, 100.5, 99.5, 100.1),
+    mk(1, 100.3, 100.5001, 100, 100.2),
+    mk(2, 100.2, 100.3, 99.8, 99.9),
+  ];
+  it("prints Pre-Entry after C3 with the exact C2 limit and sweep-extreme stop anchor", () => {
     const r = evaluateScob(bearClosed, "SHORT");
     expect(r.phase).toBe("PRE_ENTRY");
-    expect(r.entry).toBe(104);
-    expect(r.anchor).toBe(106);
+    expect(r.entry).toBe(100);
+    expect(r.anchor).toBe(100.5001);
   });
-  it("triggers on a candle-3 live tap and cancels when it closes without mitigation", () => {
-    const forming = mk(2, 100.5, 104.5, 100.4, 102); // high ≥ candle1.low (104)
+  it("triggers on C4 mitigation and cancels when C4 breaches C3 or expires without a tap", () => {
+    const forming = mk(3, 99.9, 100.1, 99.85, 100);
     expect(evaluateScob(bearClosed, "SHORT", forming).phase).toBe("TRIGGERED");
-    const breach = mk(2, 100.5, 103, 99.5, 100.5); // no tap, low below candle2.low (100)
+    expect(evaluateScob([...bearClosed, forming], "SHORT").phase).toBe("TRIGGERED");
+    const breach = mk(3, 99.9, 100.1, 99.79, 100);
     expect(evaluateScob(bearClosed, "SHORT", breach).phase).toBe("CANCELLED");
-    const expired = [mk(2, 100.2, 100.6, 99.5, 100)]; // closed, no tap
-    expect(evaluateScob([...bearClosed, ...expired], "SHORT").phase).toBe("CANCELLED");
+    const expired = mk(3, 99.7, 99.9, 99.85, 99.8);
+    expect(evaluateScob([...bearClosed, expired], "SHORT").phase).toBe("CANCELLED");
   });
-  it("bullish mirror uses candle1.high as the limit entry", () => {
-    const bull = [mk(0, 100, 101, 99.5, 100.2), mk(1, 102.5, 106, 102, 105.8)];
+  it("uses the C2 high for bullish entry and C2 low for the stop anchor", () => {
+    const bull = [mk(0, 100, 100.5, 99.5, 99.9), mk(1, 99.7, 100, 99.4999, 99.8), mk(2, 99.8, 100.2, 99.7, 100)];
     const r = evaluateScob(bull, "LONG");
     expect(r.phase).toBe("PRE_ENTRY");
-    expect(r.entry).toBe(101);
+    expect(r.entry).toBe(100);
+    expect(r.anchor).toBe(99.4999);
+    expect(evaluateScob(bull, "LONG", mk(3, 100, 100.05, 99.8, 99.9)).phase).toBe("TRIGGERED");
+    const shallowSweep = [bull[0], mk(1, 99.7, 100, 99.49995, 99.8), bull[2]];
+    expect(evaluateScob(shallowSweep, "LONG").phase).toBe("NONE");
   });
 });
 
@@ -99,10 +285,22 @@ describe("Timeframe-adaptive risk routing", () => {
 
 describe("Backtester", () => {
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
-    // Deterministic synthetic run is not required here: friction must reduce any positive R.
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
     const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
     const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, assetType: "commodity" });
     expect(res.signalsScored).toBeGreaterThan(0);
     expect(res.totalTrades).toBe(res.trades.length);
+  });
+
+  it("does not book a target reached before the limit order fills", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[30] = mk(30, 101, 111, 101, 110);
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30, fillWindow: 1 });
+    expect(res.noFillSetups).toBe(1);
+    expect(res.trades).toEqual([]);
+    expect(res.totalTrades).toBe(0);
+    expect(res.winRate).toBe(0);
+    expect(res.equityCurve).toEqual([]);
   });
 });

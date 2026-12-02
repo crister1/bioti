@@ -6,7 +6,7 @@ import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
-import { scoreConfluence, CONFLUENCE_THRESHOLD } from "./confluence";
+import { scoreConfluence, CONFLUENCE_THRESHOLD, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
@@ -54,16 +54,21 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
  * handful of LTF candles), which silently killed every CHoCH confirmation. We therefore
  * test whether ANY candle in the confirmation window traded through the zone.
  */
-function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
-  if (poi.ob.high <= 0 && poi.ob.low <= 0) return false;
+function tappedPOIIndex(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): number {
+  if (poi.ob.high <= 0 && poi.ob.low <= 0) return -1;
   const lo = poi.ob.low - tolerance;
   const hi = poi.ob.high + tolerance;
   const start = Math.max(0, Math.min(fromIndex, candles.length - 1));
+  let latestTap = -1;
   for (let i = start; i < candles.length; i++) {
     const c = candles[i];
-    if (c.high >= lo && c.low <= hi) return true;
+    if (c.high >= lo && c.low <= hi) latestTap = i;
   }
-  return false;
+  return latestTap;
+}
+
+function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
+  return tappedPOIIndex(candles, poi, tolerance, fromIndex) >= 0;
 }
 
 export interface ProcessInput {
@@ -102,7 +107,7 @@ export interface ProcessInput {
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
-  /** Still-forming LTF bar (Candle 3 live ticks for the 3-Bar SCOB). Never used for structure. */
+  /** Still-forming LTF bar (Candle 4 live ticks for the 4-Candle SCOB). Never used for structure. */
   formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
@@ -258,6 +263,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   let raidExtreme: number | undefined;
+  let raidTs: number | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
   if (setupModel === "NONE" && poiTrack === "EXTREME" && extS2) {
     const s2 = extS2;
@@ -265,6 +271,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       raidExtreme = s2.raidExtreme;
+      raidTs = s2.raidTs;
       const hi = Math.max(s2.protectedLevel, s2.raidExtreme);
       const lo = Math.min(s2.protectedLevel, s2.raidExtreme);
       poi = {
@@ -295,11 +302,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   const poiTolerance = atr14 * 0.5;
-  // The tap must be RECENT and at/after the CHoCH candle. Using the earlier of the two windows
-  // let a tap from 150 candles ago keep validating a setup price had long abandoned: the card
-  // said "triggered" while the limit entry sat several ATR away and was never traded again.
-  const tapFrom = Math.max(choch.index ?? 0, Math.max(0, ltfCandles.length - 20));
-  const tapped = tappedPOI(ltfCandles, poi, poiTolerance, tapFrom);
+  // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
+  const tapFrom = Math.max(0, ltfCandles.length - 30);
+  const poiTapIndex = tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom);
+  const tapped = poiTapIndex >= 0;
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
@@ -308,17 +314,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-  // ---- Dual-confirmation LTF race: classic CHoCH || 3-Bar SCOB --------------
+  // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB ----------
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 3));
+    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
+  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = scobFired ? "SCOB" : chochQualified ? "CHOCH" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
 
-  const scobEntry = ltfTrigger === "SCOB" ? scob.entry! : undefined;
-  const entryA = scobEntry ?? poi.fvg?.mid ?? poi.ob.mid;
-  const entryB = scobEntry ?? poi.ob.mid;
+  const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
+  const raidCandles = raidTs == null ? ltfCandles : ltfCandles.filter((c) => c.ts >= raidTs);
+  const ltfDisplacementZone = setupModel === "SETUP_2_LIQUIDITY_RAID" ? latestZone(raidCandles, direction) : null;
+  const setup2Entry = setupModel === "SETUP_2_LIQUIDITY_RAID"
+    ? scobEntry ?? (choch.valid && Number.isFinite(choch.preRaidLevel) ? choch.preRaidLevel : undefined) ?? ltfDisplacementZone?.mid
+    : undefined;
+  const entryA = scobEntry ?? setup2Entry ?? poi.fvg?.mid ?? poi.ob.mid;
+  const entryB = scobEntry ?? setup2Entry ?? poi.ob.mid;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -336,7 +347,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     .filter((v): v is number => v != null && Number.isFinite(v));
   const slAnchor = anchors.length ? (direction === "LONG" ? Math.min(...anchors) : Math.max(...anchors)) : obExtreme;
   // SCOB payload: SL anchored on Candle 1's opposite extreme.
-  const safeAnchor = ltfTrigger === "SCOB" ? scob.anchor! : slAnchor;
+  const safeAnchor = ltfTrigger === "SCOB" && scob.anchor != null ? scob.anchor : slAnchor;
   const slBuffer = rb.total;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
@@ -389,9 +400,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       pdSource = "protected range";
     }
   }
-  const fibVal = fibLevel(entryB, swingHigh, swingLow);
-  const zone = fibZone(fibVal);
-  const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
+  const marketFib = fibLevel(last.close, swingHigh, swingLow);
+  const marketZone = fibZone(marketFib);
+  const entryFib = fibLevel(entryB, swingHigh, swingLow);
+  const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
@@ -453,7 +465,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
@@ -463,18 +475,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const coreSMCValid =
     ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
-  const crtActive = (() => {
-    // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
-    // the LTF AFTER the POI has actually been tapped — a 3-candle recovery in open space is noise.
-    if (!htfPoiValid || !tapped || ltfCandles.length < 23) return false;
-    const recent = ltfCandles.slice(-3);
-    const volMA = ltfCandles.slice(-23, -3).reduce((a, c) => a + c.volume, 0) / 20;
-    const recovery = recent[2];
-    const bodyRecover = direction === "LONG"
-      ? recovery.close > recovery.open && recovery.close > recent[1].open
-      : recovery.close < recovery.open && recovery.close < recent[1].open;
-    return bodyRecover && recovery.volume >= volMA * 1.5;
-  })();
+  const crtActive = htfPoiValid && poiTapIndex >= 0 &&
+    hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5);
   // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
   // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
   const brActive = (() => {
@@ -522,16 +524,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const horizontalSR = (() => {
     if (!(ckAtr > 0)) return false;
     const tol = ckAtr * 0.25;
-    const level = direction === "LONG"
-      ? [swingLow, ssl].filter((p) => Number.isFinite(p) && p < entryB).sort((a, b) => b - a)[0]
-      : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB).sort((a, b) => a - b)[0];
-    if (!Number.isFinite(level)) return false;
-    let touches = 0;
-    for (const c of ck.slice(-100)) {
-      if (c.high >= level - tol && c.low <= level + tol) touches++;
-      if (touches >= 2) return true;
-    }
-    return false;
+    const candidates = direction === "LONG"
+      ? [swingLow, ssl].filter((p) => Number.isFinite(p) && p < entryB)
+      : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB);
+    const protectedLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+    return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tol);
   })();
   const confluence = scoreConfluence({
     coreSMCValid,
@@ -594,8 +591,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     biasTimeframe: bias.biasTimeframe,
     counterTrendAllowed: bias.counterTrendAllowed,
     counterTrendReason: bias.counterTrendReason,
-    fibLevel: fibVal,
-    fibZone: zone,
+    fibLevel: marketFib,
+    fibZone: marketZone,
     checklist,
     confluence,
     rr,

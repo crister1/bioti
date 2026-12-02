@@ -8,7 +8,7 @@ export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked:
     { key: "SUPPLY_DEMAND", label: "Volume-Backed S&D Wick Zone", max: 20, passed: params.sdVolumeBacked, points: params.sdVolumeBacked ? 20 : 0, detail: params.sdVolumeBacked ? "Zone aligns with HVN / positive delta" : "Not aligned with HVN" },
     { key: "CRT", label: "CRT Volatility Recovery", max: 15, passed: params.crtVelocity, points: params.crtVelocity ? 15 : 0, detail: params.crtVelocity ? "Recovery candle ≥1.5× 20MA volume" : "No velocity recovery" },
     { key: "BREAKOUT_RETEST", label: "Structural Breakout & Retest", max: 15, passed: params.breakoutRetest, points: params.breakoutRetest ? 15 : 0, detail: params.breakoutRetest ? "CHoCH flip line retested" : "No confirmed retest" },
-    { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 15, passed: params.horizontalSR, points: params.horizontalSR ? 15 : 0, detail: params.horizontalSR ? "≥2 touches within ±0.20·ATR" : "No macro boundary confluence" },
+    { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 15, passed: params.horizontalSR, points: params.horizontalSR ? 15 : 0, detail: params.horizontalSR ? "≥2 touches within ±0.25·ATR or validated protected level" : "No macro boundary confluence" },
   ];
   const total = modules.reduce((a, m) => a + m.points, 0);
   return { modules, total, triggered: total >= CONFLUENCE_THRESHOLD, threshold: CONFLUENCE_THRESHOLD };
@@ -37,10 +37,11 @@ export function hasPostTapCRTRecovery(
   for (let i = start; i < candles.length; i++) {
     if (i < 2) continue;
     const previous = candles[i - 1];
+    const previousPrevious = candles[i - 2];
     const recovery = candles[i];
     const bodyRecover = direction === "LONG"
-      ? recovery.close > recovery.open && recovery.close > previous.open
-      : recovery.close < recovery.open && recovery.close < previous.open;
+      ? recovery.close > recovery.open && recovery.close > previous.open && previous.close <= previousPrevious.close
+      : recovery.close < recovery.open && recovery.close < previous.open && previous.close >= previousPrevious.close;
     if (!bodyRecover) continue;
     const volMA = candles.slice(i - 20, i).reduce((sum, candle) => sum + candle.volume, 0) / 20;
     if (volMA > 0 && recovery.volume >= volMA * 1.5) return true;
