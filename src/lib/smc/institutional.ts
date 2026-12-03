@@ -182,6 +182,7 @@ export function evaluateSetup1(
   if (!(poiLow <= poiHigh) || !Number.isFinite(poiLow) || !Number.isFinite(poiHigh)) {
     return { state: "TRACKING", detail: "invalid POI bounds" };
   }
+  let best: Setup1Result = { state: "TRACKING", detail: "waiting for IDM pullback sweep and POI tap" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
     if (c.length < 3) continue;
@@ -209,9 +210,9 @@ export function evaluateSetup1(
         return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped` };
       }
     }
-    return { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept with a POI tap` };
+    best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept with a POI tap` };
   }
-  return { state: "TRACKING", detail: "waiting for IDM sweep and POI tap" };
+  return best;
 }
 
 export interface Setup2Result {
@@ -235,18 +236,24 @@ export function evaluateSetup2(
   const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
   const pip = pipSize(ltf.at(-1)?.close ?? prot);
-  let raid: Candle | undefined;
+  let firstRaid: Candle | undefined;
+  let raidExtreme: number | undefined;
   for (const c of ltf) {
     const swept = direction === "LONG"
       ? idmSwept(prot, c.low, "LONG", pip) && c.close > prot
       : idmSwept(prot, c.high, "SHORT", pip) && c.close < prot;
-    if (swept) raid = c;
+    if (swept) {
+      firstRaid ??= c;
+      const extreme = direction === "LONG" ? c.low : c.high;
+      raidExtreme = raidExtreme == null
+        ? extreme
+        : direction === "LONG" ? Math.min(raidExtreme, extreme) : Math.max(raidExtreme, extreme);
+    }
   }
-  if (!raid) return { state: "TRACKING", protectedLevel: prot, detail: `waiting for ≥0.1-pip wick sweep and close back inside` };
-  const raidExtreme = direction === "LONG" ? raid.low : raid.high;
-  const htfBreak = htf.some((c) => c.ts > raid.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
-  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: raid.ts, detail: "HTF body closed beyond protected level · dealing range reset" };
-  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: raid.ts, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
+  if (!firstRaid || raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: `waiting for ≥0.1-pip wick sweep and close back inside` };
+  const htfBreak = htf.some((c) => c.ts > firstRaid.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
+  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "HTF body closed beyond protected level · dealing range reset" };
+  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */

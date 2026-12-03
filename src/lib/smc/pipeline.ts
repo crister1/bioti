@@ -346,8 +346,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const anchors = [obExtreme || undefined, localRaidOk ? localRaid : undefined, raidExtreme]
     .filter((v): v is number => v != null && Number.isFinite(v));
   const slAnchor = anchors.length ? (direction === "LONG" ? Math.min(...anchors) : Math.max(...anchors)) : obExtreme;
-  // SCOB payload: SL anchored on Candle 1's opposite extreme.
-  const safeAnchor = ltfTrigger === "SCOB" && scob.anchor != null ? scob.anchor : slAnchor;
+  // Setup 2 retains its protected-level raid extreme as the outer invalidation point;
+  // other SCOB entries use the C2 sweep extreme.
+  const safeAnchor = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
+    ? raidExtreme
+    : ltfTrigger === "SCOB" && scob.anchor != null ? scob.anchor : slAnchor;
   const slBuffer = rb.total;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).

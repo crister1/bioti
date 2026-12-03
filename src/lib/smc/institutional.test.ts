@@ -61,7 +61,7 @@ function makeBacktestAnalysis(): AnalysisResult {
   };
 }
 
-function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.0): Candle[] {
+function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.1): Candle[] {
   return [
     mk(0, 9.0, 9.5, 8.5, 9.0),
     mk(1, 9.2, 9.8, 8.7, 9.5),
@@ -69,10 +69,10 @@ function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.0): Candle[]
     mk(3, 9.3, 9.7, 8.6, 9.1),
     mk(4, 9.1, 9.8, 8.2, 8.5),
     mk(5, 10.0, 10.8, 9.9, 10.5),
-    mk(6, 10.5, 10.9, 9.9, 10.8),
-    mk(7, tapped ? 9.0 : 10.0, 10.2, tapped ? 8.7 : 9.9, lastClose),
-    mk(8, 10.0, 10.1, 9.9, 10.0),
-    mk(9, 10.0, 10.0, 9.8, 9.9),
+    mk(6, 10.5, 10.9, 10.1, 10.8),
+    mk(7, tapped ? 9.0 : 10.1, 10.2, tapped ? 8.7 : 10.05, lastClose),
+    mk(8, 10.1, 10.15, 10.05, 10.1),
+    mk(9, 10.1, 10.15, 10.05, 10.1),
   ];
 }
 
@@ -102,14 +102,15 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
 
 describe("POI zone tap and Rule 6 lifecycle", () => {
   it("keeps a tapped zone valid until a body closes strictly beyond its midpoint", () => {
-    const tapped = detectSMCZones(zoneFixture(true, 8.8)).zones.find((zone) => zone.direction === "LONG");
+    const tapped = detectSMCZones(zoneFixture(true, 9)).zones.find((zone) => zone.direction === "LONG");
     expect(tapped?.tapped).toBe(true);
+    expect(tapped?.mid).toBe(9);
     expect(tapped?.invalidated).toBe(false); // close exactly at midpoint is not beyond it
-    expect(bestZone(zoneFixture(true, 8.8), "LONG")?.displacementIndex).toBe(tapped?.displacementIndex);
+    expect(bestZone(zoneFixture(true, 9), "LONG")?.tapped).toBe(true);
 
-    const invalidated = detectSMCZones(zoneFixture(true, 8.79)).zones.find((zone) => zone.direction === "LONG");
+    const invalidated = detectSMCZones(zoneFixture(true, 8.99)).zones.find((zone) => zone.direction === "LONG");
     expect(invalidated?.invalidated).toBe(true);
-    expect(bestZone(zoneFixture(true, 8.79), "LONG")).toBeNull();
+    expect(bestZone(zoneFixture(true, 8.99), "LONG")).toBeNull();
   });
 
   it("ranks an untouched zone ahead of a tapped zone", () => {
@@ -129,10 +130,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
   };
 
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
-    const validFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.9999, 102.2)];
+    const validFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.999, 102.2)];
     expect(evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG").state).toBe("AWAITING_LTF_CONFIRMATION");
 
-    const shallowFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.99995, 102.2)];
+    const shallowFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.9995, 102.2)];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
   });
 
@@ -141,7 +142,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
       protectedLow: { price: 100, index: 1, ts: 1, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
       engineered: [],
     };
-    const raid = mk(10, 100.2, 101, 99.9999, 100.5);
+    const raid = mk(10, 100.2, 101, 99.999, 100.5);
     const result = evaluateSetup2([raid], [], null, levels, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CHOCH");
     expect(result.raidExtreme).toBe(raid.low);
@@ -235,14 +236,14 @@ describe("Protected High/Low validation", () => {
 describe("4-Candle SCOB sequence", () => {
   const bearClosed = [
     mk(0, 100, 100.5, 99.5, 100.1),
-    mk(1, 100.3, 100.5001, 100, 100.2),
+    mk(1, 100.3, 100.501, 100, 100.2),
     mk(2, 100.2, 100.3, 99.8, 99.9),
   ];
   it("prints Pre-Entry after C3 with the exact C2 limit and sweep-extreme stop anchor", () => {
     const r = evaluateScob(bearClosed, "SHORT");
     expect(r.phase).toBe("PRE_ENTRY");
     expect(r.entry).toBe(100);
-    expect(r.anchor).toBe(100.5001);
+    expect(r.anchor).toBe(100.501);
   });
   it("triggers on C4 mitigation and cancels when C4 breaches C3 or expires without a tap", () => {
     const forming = mk(3, 99.9, 100.1, 99.85, 100);
@@ -254,11 +255,11 @@ describe("4-Candle SCOB sequence", () => {
     expect(evaluateScob([...bearClosed, expired], "SHORT").phase).toBe("CANCELLED");
   });
   it("uses the C2 high for bullish entry and C2 low for the stop anchor", () => {
-    const bull = [mk(0, 100, 100.5, 99.5, 99.9), mk(1, 99.7, 100, 99.4999, 99.8), mk(2, 99.8, 100.2, 99.7, 100)];
+    const bull = [mk(0, 100, 100.5, 99.5, 99.9), mk(1, 99.7, 100, 99.499, 99.8), mk(2, 99.8, 100.2, 99.7, 100)];
     const r = evaluateScob(bull, "LONG");
     expect(r.phase).toBe("PRE_ENTRY");
     expect(r.entry).toBe(100);
-    expect(r.anchor).toBe(99.4999);
+    expect(r.anchor).toBe(99.499);
     expect(evaluateScob(bull, "LONG", mk(3, 100, 100.05, 99.8, 99.9)).phase).toBe("TRIGGERED");
     const shallowSweep = [bull[0], mk(1, 99.7, 100, 99.49995, 99.8), bull[2]];
     expect(evaluateScob(shallowSweep, "LONG").phase).toBe("NONE");
