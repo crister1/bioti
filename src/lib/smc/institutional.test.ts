@@ -304,4 +304,31 @@ describe("Backtester", () => {
     expect(res.winRate).toBe(0);
     expect(res.equityCurve).toEqual([]);
   });
+
+  it("filters a signal candle that has already reached TP2 without counting a no-fill runner", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[29] = mk(29, 101, 111, 101, 110);
+
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30, fillWindow: 1 });
+
+    expect(res.qualifiedSignals).toBe(1);
+    expect(res.filteredSetups).toBe(1);
+    expect(res.noFillSetups).toBe(0);
+    expect(res.unfilledRunners).toBe(0);
+    expect(res.trades).toEqual([]);
+  });
+
+  it("only fills from the candle after the signal candle", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[30] = mk(30, 101, 102, 99, 100);
+    candles[31] = mk(31, 109, 111, 108, 110);
+
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30, fillWindow: 1, holdWindow: 2 });
+
+    expect(res.trades).toHaveLength(1);
+    expect(res.trades[0]?.ts).toBe(30);
+    expect(res.trades[0]?.exitReason).toBe("TP1");
+  });
 });

@@ -9,7 +9,7 @@ export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 export interface BacktestTrade {
   ts: number;
   direction: "LONG" | "SHORT";
-  /** Always the order-block mean threshold — the engine never fills anywhere else. */
+  /** Resolved executable entry: SCOB boundary, CHoCH level, or POI fallback. */
   entry: number;
   sl: number;
   tp1: number;
@@ -140,10 +140,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  for (let i = window; i < candles.length - 5; i += step) {
+  for (let i = window - 1; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
-    const slice = candles.slice(i - window, i);
-    const cutoff = slice[slice.length - 1].ts;
+    const signalCandle = candles[i];
+    if (!signalCandle) continue;
+    const slice = candles.slice(i - window + 1, i + 1);
+    const cutoff = signalCandle.ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.
     const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff) : undefined;
@@ -181,7 +183,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
-    // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
+    // Entry uses the executable LTF confirmation level, with the POI as a fallback.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
     const entry = res.entryConservative;
     const sl = res.stopLoss;
@@ -201,8 +203,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const dir = res.direction;
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
+    // Signals formed after TP2 has already traded are expired, not unfilled runner wins.
+    if (dir === "LONG" ? signalCandle.high >= tp : signalCandle.low <= tp) { filtered++; continue; }
 
-    // ---- Limit fill: the OB mean must actually be traded through ----------
+    // ---- Limit fill: only candles after the signal candle can fill ----------
     let fillIdx = -1;
     let runnerIdx = -1;
     let runnerTarget: "TP1" | "TP2" | null = null;
@@ -210,7 +214,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const fric = frictionR(entry, risk, spread);
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
-    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
+    for (let j = i + 1; j < Math.min(i + 1 + fillLimit, candles.length); j++) {
       const c = candles[j];
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.

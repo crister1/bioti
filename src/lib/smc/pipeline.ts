@@ -166,12 +166,13 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = total >= res.confluence.threshold;
+  const tp2AlreadyReached = res.failureReasons.includes("TP2 already reached");
+  const triggered = !tp2AlreadyReached && total >= res.confluence.threshold;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
+    criticalFilterFailed: tp2AlreadyReached || (res.failureReasons.length > 0 && total < res.confluence.threshold),
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
@@ -306,30 +307,45 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tapFrom = Math.max(0, ltfCandles.length - 30);
   const poiTapIndex = tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom);
   const tapped = poiTapIndex >= 0;
+  const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
+  const scobAtPoi =
+    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
+  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
+  const raidCandles = raidTs == null ? ltfCandles : ltfCandles.filter((c) => c.ts >= raidTs);
+  const ltfDisplacementZone = setupModel === "SETUP_2_LIQUIDITY_RAID"
+    ? latestZone(raidCandles, direction)
+    : latestZone(ltfCandles, direction);
+  const poiFallbackEntry = poi.fvg?.mid ?? poi.ob.mid;
+  const chochEntry = Number.isFinite(choch.preRaidLevel)
+    ? choch.preRaidLevel
+    : ltfDisplacementZone?.mid;
+  const reachEntry = scobFired
+    ? scob.entry ?? poiFallbackEntry
+    : choch.valid
+      ? chochEntry ?? poiFallbackEntry
+      : poiFallbackEntry;
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
-  const entryReach = Math.abs(poi.ob.mid - last.close);
+  const entryReach = Math.abs(reachEntry - last.close);
   const poiInReach =
     input.requirePoiReach === false ? true : atr14 > 0 ? entryReach <= atr14 * 3 : true;
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB ----------
-  const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
-  const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = scobFired ? "SCOB" : chochQualified ? "CHOCH" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
 
-  const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
-  const raidCandles = raidTs == null ? ltfCandles : ltfCandles.filter((c) => c.ts >= raidTs);
-  const ltfDisplacementZone = setupModel === "SETUP_2_LIQUIDITY_RAID" ? latestZone(raidCandles, direction) : null;
-  const setup2Entry = setupModel === "SETUP_2_LIQUIDITY_RAID"
-    ? scobEntry ?? (choch.valid && Number.isFinite(choch.preRaidLevel) ? choch.preRaidLevel : undefined) ?? ltfDisplacementZone?.mid
-    : undefined;
-  const entryA = scobEntry ?? setup2Entry ?? poi.fvg?.mid ?? poi.ob.mid;
-  const entryB = scobEntry ?? setup2Entry ?? poi.ob.mid;
+  const triggerEntry = ltfTrigger === "SCOB"
+    ? scob.entry
+    : ltfTrigger === "CHOCH"
+      ? chochEntry
+      : undefined;
+  const executionEntry = triggerEntry != null && Number.isFinite(triggerEntry)
+    ? triggerEntry
+    : poiFallbackEntry;
+  const entryA = executionEntry;
+  const entryB = executionEntry;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -368,6 +384,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
   const tp2 = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
     ?? (direction === "LONG" ? bsl : ssl);
+  const tp2Reached = direction === "LONG" ? last.close >= tp2 : last.close <= tp2;
   const tp1 = entryB + (tp2 - entryB) * 0.6;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
@@ -476,7 +493,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
   const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+    !tp2Reached && ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
     hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5);
@@ -567,8 +584,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
+  if (tp2Reached) failureReasons.push("TP2 already reached");
 
-  const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
+  const criticalFilterFailed = tp2Reached || (failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD);
 
   return {
     symbol,
