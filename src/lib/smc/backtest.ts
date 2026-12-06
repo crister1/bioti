@@ -1,5 +1,5 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
-import { processSMCStream } from "./pipeline";
+import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
@@ -119,6 +119,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const fillWindow = opts.fillWindow ?? 30;
   const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
+  const structureCache = createPipelineStructureCache();
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
@@ -178,10 +179,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
       requirePoiReach: false,
       assetType: opts.assetType,
+      structureCache,
     });
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
-    // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
+    // A confirmed CHoCH/SCOB uses its LTF level; pending setups use the POI midpoint.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
     const entry = res.entryConservative;
     const sl = res.stopLoss;
@@ -205,22 +207,29 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // ---- Limit fill: the OB mean must actually be traded through ----------
     let fillIdx = -1;
     let runnerIdx = -1;
-    let runnerTarget: "TP1" | "TP2" | null = null;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
-    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
+    const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
+    if (tp2Reached(candles[i])) {
+      noFill++;
+      unfilledRunners++;
+      busyUntil = i;
+      continue;
+    }
+    for (let j = i + 1; j < Math.min(i + 1 + fillLimit, candles.length); j++) {
       const c = candles[j];
+      // TP2 is the only pre-fill invalidation barrier. If both print in one OHLC bar,
+      // conservatively treat TP2 as reached before the limit order filled.
+      if (tp2Reached(c)) { runnerIdx = j; break; }
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
       // Price reached target without trading through the limit entry: this is a missed order,
       // not a filled trade or a win. Release the slot through the runner candle.
-      if (dir === "LONG" ? c.high >= tp : c.low <= tp) { runnerIdx = j; runnerTarget = "TP2"; break; }
-      if (fastTF && (dir === "LONG" ? c.high >= tp1 : c.low <= tp1)) { runnerIdx = j; runnerTarget = "TP1"; break; }
     }
-    if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
+    if (fillIdx < 0 && runnerIdx >= 0) {
       noFill++;
       unfilledRunners++;
       busyUntil = runnerIdx;

@@ -19,3 +19,5 @@
 - Active Execution scans run 100% client-side in scan-runner.ts; /api/public/scan and the pg_cron job + key/cursor tables were decommissioned, so no background compute runs when the user is away.
 
 - Backtest friction: R is reduced by estimated bid/ask spread (asset-sensitive, institutional.ts) plus the flat 4 bps round-trip fee; M5 banks at TP1 for every matrix fast tier.
+
+- Backtests pass a per-run pipeline structure cache keyed by matrix/mode and the latest closed MTF/HTF timestamps; memoize only stable higher-timeframe structure and PD calculations while recomputing live-price gates each step.

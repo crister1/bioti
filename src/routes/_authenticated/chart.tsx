@@ -155,7 +155,10 @@ function ChartPage() {
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
       if (analysis) {
-        series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: "Entry B" });
+        const entryTitle = analysis.ltfTrigger === "SCOB"
+          ? "Entry B (SCOB)"
+          : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
+        series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
         series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
         series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
         series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
@@ -173,10 +176,7 @@ function ChartPage() {
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
   const [btRunning, setBtRunning] = useState(false);
-  const [btResult, setBtResult] = useState<{
-    s: ReturnType<typeof runBacktest>;
-    f: ReturnType<typeof runBacktest>;
-  } | null>(null);
+  const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -194,6 +194,7 @@ function ChartPage() {
 
   const runBacktests = () => {
     if (candles.length < 400 || btRunning) return;
+    const runMode = mode;
     setBtRunning(true);
     const slice = candles.slice(-Math.min(backtestSize, candles.length));
     const shared = {
@@ -206,13 +207,12 @@ function ChartPage() {
     // Yield a frame first so the spinner paints before the main thread is blocked.
     setTimeout(() => {
       try {
-        const s = runBacktest({ ...shared, mode: "strict" as const });
-        const f = runBacktest({ ...shared, mode: "frequency" as const });
-        setBtResult({ s, f });
+        const result = runBacktest({ ...shared, mode: runMode });
+        setBtResult((previous) => ({ ...previous, [runMode]: result }));
         const coverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
-        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "strict" }), s, coverage);
-        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "frequency" }), f, coverage);
-        const l = loadLedger(ledgerKey({ symbol, matrix: matrix.name, mode }));
+        const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
+        mergeIntoLedger(runKey, result, coverage);
+        const l = loadLedger(runKey);
         setCumulative(
           l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
         );
@@ -226,10 +226,11 @@ function ChartPage() {
   };
 
   // Any change of symbol, matrix or window invalidates the previous run.
-  useEffect(() => { setBtResult(null); }, [symbol, matrix, backtestSize]);
+  useEffect(() => { setBtResult({}); }, [symbol, matrix, backtestSize]);
 
-  const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
-  const strictVsFreq = btResult;
+  const backtest = btResult[mode] ?? null;
+  const strictResult = btResult.strict;
+  const frequencyResult = btResult.frequency;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
   const sweptCandles = Math.min(backtestSize, candles.length);
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
@@ -319,7 +320,7 @@ function ChartPage() {
                 disabled={btRunning || candles.length < 400}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
-                {btRunning ? "Running…" : btResult ? "Re-run" : "Run"}
+                {btRunning ? "Running…" : backtest ? "Re-run" : "Run"}
               </button>
             </div>
           </div>
@@ -358,18 +359,18 @@ function ChartPage() {
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}
-          {strictVsFreq ? (
+          {strictResult || frequencyResult ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-              <div className="border border-border rounded-lg p-2">
+              {strictResult ? <div className="border border-border rounded-lg p-2">
                 <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Strict</div>
-                <div>{strictVsFreq.s.totalTrades} trades · {strictVsFreq.s.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {strictVsFreq.s.filteredSetups}</div>
-              </div>
-              <div className="border border-border rounded-lg p-2">
+                <div>{strictResult.totalTrades} trades · {strictResult.winRate.toFixed(0)}% WR</div>
+                <div className="text-muted-foreground">Filtered {strictResult.filteredSetups}</div>
+              </div> : null}
+              {frequencyResult ? <div className="border border-border rounded-lg p-2">
                 <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Frequency</div>
-                <div>{strictVsFreq.f.totalTrades} trades · {strictVsFreq.f.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {strictVsFreq.f.filteredSetups}</div>
-              </div>
+                <div>{frequencyResult.totalTrades} trades · {frequencyResult.winRate.toFixed(0)}% WR</div>
+                <div className="text-muted-foreground">Filtered {frequencyResult.filteredSetups}</div>
+              </div> : null}
             </div>
           ) : null}
           {cumulative && cumulative.totalTrades > 0 ? (

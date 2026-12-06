@@ -4,20 +4,21 @@ import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } fr
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
-import { runPDArrayEngine } from "./pdArrayEngine";
+import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
 import { scoreConfluence, CONFLUENCE_THRESHOLD, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
-import { resolveBias } from "./bias";
+import { resolveBias, type BiasResult } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
-  validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
+  validateProtectedLevels, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
+import type { SMCZone } from "./zones";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -111,6 +112,83 @@ export interface ProcessInput {
   formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
+  /** Shared only within a backtest run; memoizes closed MTF/HTF structure calculations. */
+  structureCache?: PipelineStructureCache | undefined;
+}
+
+export interface PipelineStructuralSnapshot {
+  bias: BiasResult;
+  decisionalPois: Record<Direction, POI>;
+  extremePois: Record<Direction, POI>;
+  extremeOrigin: "HTF" | "MTF";
+  decLevels: ProtectedLevels;
+  extLevels: ProtectedLevels;
+}
+
+export interface PipelineStructureCache {
+  structures: Map<string, PipelineStructuralSnapshot>;
+  pdArrays: Map<string, PDEngineResult | null>;
+}
+
+export function createPipelineStructureCache(): PipelineStructureCache {
+  return { structures: new Map(), pdArrays: new Map() };
+}
+
+const MAX_PIPELINE_CACHE_ENTRIES = 256;
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
+  cache.set(key, value);
+  if (cache.size > MAX_PIPELINE_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
+export function isPoiInReach(entry: number, price: number, atr14: number, requirePoiReach = true): boolean {
+  if (!requirePoiReach) return true;
+  const entryReach = Math.abs(entry - price);
+  return atr14 > 0 ? entryReach <= atr14 * 3 : true;
+}
+
+export function passesLoadingZoneGate(
+  setupReady: boolean,
+  tapped: boolean,
+  poiInReach: boolean,
+  requirePoiReach = true,
+): boolean {
+  return setupReady && (tapped || poiInReach) && (!requirePoiReach || poiInReach);
+}
+
+export function isPremiumDiscountAligned(
+  direction: Direction,
+  fibValid: boolean,
+  marketZone: ReturnType<typeof fibZone>,
+): boolean {
+  return fibValid && (direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM");
+}
+
+export interface LtfEntryLevelsInput {
+  trigger: "CHOCH" | "SCOB" | "NONE";
+  poi: POI;
+  zone: SMCZone | null;
+  scobEntry?: number | undefined;
+  chochPreRaidLevel?: number | undefined;
+  lastClose: number;
+}
+
+export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservative: number; aggressive: number } {
+  if (input.trigger === "SCOB") {
+    const entry = input.scobEntry ?? input.poi.ob.mid;
+    return { conservative: entry, aggressive: entry };
+  }
+  if (input.trigger === "CHOCH") {
+    const fallback = input.chochPreRaidLevel ?? input.lastClose;
+    const fvgMid = input.zone ? (input.zone.fvg.high + input.zone.fvg.low) / 2 : undefined;
+    return {
+      conservative: input.zone?.mid ?? fallback,
+      aggressive: fvgMid ?? fallback,
+    };
+  }
+  return { conservative: input.poi.ob.mid, aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid };
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -195,8 +273,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const last = ltfCandles.at(-1)!;
   const atr14 = atr(ltfCandles, 14);
 
+  const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
+  let structure = input.structureCache?.structures.get(structureKey);
+  if (!structure) {
+    const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
+    structure = {
+      bias: resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
+      decisionalPois: { LONG: buildPOI(views.mtf, "LONG"), SHORT: buildPOI(views.mtf, "SHORT") },
+      extremePois: { LONG: buildPOI(extremeSrc, "LONG"), SHORT: buildPOI(extremeSrc, "SHORT") },
+      extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
+      decLevels: validateProtectedLevels(views.mtf),
+      extLevels: validateProtectedLevels(extremeSrc),
+    };
+    if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
+  }
+
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
-  const bias = resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf });
+  const bias = structure.bias;
   // A forced direction never rewrites the bias read — it only decides which side we build.
   const direction = input.forcedDirection ?? bias.direction;
   const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
@@ -206,10 +299,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap);
+  const pdArrayFor = (timeframe: string, candles: Candle[]): PDEngineResult | null => {
+    const key = `${structureKey}|${timeframe}`;
+    if (input.structureCache?.pdArrays.has(key)) return input.structureCache.pdArrays.get(key) ?? null;
+    const result = runPDArrayEngine(candles.slice(-500));
+    if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result);
+    return result;
+  };
+  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor);
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
-    const r = runPDArrayEngine(c.slice(-500));
+    const r = pdArrayFor(matrix.htf, c);
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
@@ -223,9 +323,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
-  const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const extremePoi = buildPOI(extremeSrc, direction);
-  const decisionalPoi = buildPOI(views.mtf, direction);
+  const extremeOrigin = structure.extremeOrigin;
+  const extremePoi = structure.extremePois[direction];
+  const decisionalPoi = structure.decisionalPois[direction];
   // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
   // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
   const mtfAligned = bias.mtfBias === direction;
@@ -242,8 +342,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = validateProtectedLevels(views.mtf);
-  const extLevels = validateProtectedLevels(extremeSrc);
+  const decLevels = structure.decLevels;
+  const extLevels = structure.extLevels;
   const decS1 = decisionalEligible ? evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction) : null;
   const extS1 = evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction);
   const extZone = latestZone(extremeSrc, direction);
@@ -309,8 +409,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
-  const poiInReach =
-    input.requirePoiReach === false ? true : atr14 > 0 ? entryReach <= atr14 * 3 : true;
+  const poiInReach = isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
@@ -323,13 +422,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ltfConfirmed = ltfTrigger !== "NONE";
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
-  const raidCandles = raidTs == null ? ltfCandles : ltfCandles.filter((c) => c.ts >= raidTs);
-  const ltfDisplacementZone = setupModel === "SETUP_2_LIQUIDITY_RAID" ? latestZone(raidCandles, direction) : null;
-  const setup2Entry = setupModel === "SETUP_2_LIQUIDITY_RAID"
-    ? scobEntry ?? (choch.valid && Number.isFinite(choch.preRaidLevel) ? choch.preRaidLevel : undefined) ?? ltfDisplacementZone?.mid
-    : undefined;
-  const entryA = scobEntry ?? setup2Entry ?? poi.fvg?.mid ?? poi.ob.mid;
-  const entryB = scobEntry ?? setup2Entry ?? poi.ob.mid;
+  const ltfDisplacementZone = latestZone(ltfCandles.slice(tapFrom), direction);
+  const ltfEntries = resolveLtfEntryLevels({
+    trigger: ltfTrigger,
+    poi,
+    zone: ltfDisplacementZone,
+    scobEntry,
+    chochPreRaidLevel: choch.preRaidLevel,
+    lastClose: last.close,
+  });
+  const entryA = ltfEntries.aggressive;
+  const entryB = ltfEntries.conservative;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -407,6 +510,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
   const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
@@ -414,6 +518,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const killzone = detectKillzone(last.ts);
 
   // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
+  const loadingZonePassed = passesLoadingZoneGate(
+    setupReady,
+    tapped,
+    poiInReach,
+    input.requirePoiReach !== false,
+  );
   const checklist: ChecklistRule[] = [
     {
       key: "htf_bias",
@@ -459,15 +569,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
-      passed: poi.status === "VALID_PROTECTED" && setupReady,
+      passed: poi.status === "VALID_PROTECTED" && loadingZonePassed,
       detail: poi.status !== "VALID_PROTECTED"
         ? "no protected zone"
+        : !poiInReach && input.requirePoiReach !== false
+        ? "Price departed beyond POI striking distance"
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
     {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
-      passed: fibValid,
+      passed: premiumDiscountAligned,
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
@@ -564,7 +676,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
+  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -648,6 +760,7 @@ function processCore(input: ProcessInput): AnalysisResult {
     volumeMultiplier: input.volumeMultiplier,
     assetType: input.assetType,
     requirePoiReach: input.requirePoiReach,
+    structureCache: input.structureCache,
   };
   // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
   const crossNative = runPipeline(crossBase);

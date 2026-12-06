@@ -13,7 +13,11 @@ import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
 import { processSMCStream } from "./pipeline";
 
-vi.mock("./pipeline", () => ({ processSMCStream: vi.fn() }));
+vi.mock("./pipeline", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./pipeline")>();
+  return { ...actual, processSMCStream: vi.fn() };
+});
+import { isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -172,6 +176,48 @@ describe("Live market versus limit-entry Premium/Discount", () => {
   });
 });
 
+describe("POI reach and LTF confirmation entries", () => {
+  const entryPoi: POI = {
+    ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 1 },
+    fvg: { high: 102.5, low: 102, mid: 102.25, direction: "LONG", ts: 1 },
+    status: "VALID_PROTECTED",
+    label: "Protected Low",
+  };
+
+  it("gates entries beyond 3 ATR while preserving the explicit backtest bypass", () => {
+    expect(isPoiInReach(100, 103, 1)).toBe(true);
+    expect(isPoiInReach(100, 103.01, 1)).toBe(false);
+    expect(isPoiInReach(100, 103.01, 1, false)).toBe(true);
+    expect(passesLoadingZoneGate(true, true, false)).toBe(false);
+    expect(passesLoadingZoneGate(true, false, true)).toBe(true);
+  });
+
+  it("requires both entry Fib and live market zone to align directionally", () => {
+    expect(isPremiumDiscountAligned("LONG", true, "DISCOUNT")).toBe(true);
+    expect(isPremiumDiscountAligned("LONG", true, "PREMIUM")).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(false);
+  });
+
+  it("uses exact SCOB boundaries, LTF CHoCH zone levels, and MTF POI fallbacks", () => {
+    const zone = {
+      direction: "LONG" as const, kind: "DEMAND" as const,
+      high: 100, low: 98, mid: 99, startIndex: 0, endIndex: 0, ts: 1,
+      displacementIndex: 1, brokenLevel: 98, structure: "BOS" as const,
+      fvg: { high: 97, low: 95, index: 2 }, tapped: false, invalidated: false,
+      mitigated: false, sweptLiquidity: false, sweptCount: 0, score: 60,
+    };
+    expect(resolveLtfEntryLevels({ trigger: "SCOB", poi: entryPoi, zone, scobEntry: 101, lastClose: 102 }))
+      .toEqual({ conservative: 101, aggressive: 101 });
+    expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone, chochPreRaidLevel: 103, lastClose: 102 }))
+      .toEqual({ conservative: 99, aggressive: 96 });
+    expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone: null, chochPreRaidLevel: 103, lastClose: 102 }))
+      .toEqual({ conservative: 103, aggressive: 103 });
+    expect(resolveLtfEntryLevels({ trigger: "NONE", poi: entryPoi, zone, lastClose: 102 }))
+      .toEqual({ conservative: 101.5, aggressive: 102.25 });
+  });
+});
+
 describe("Liquidity pool wick sweeps", () => {
   const poolCandles = (sweepHigh: number) => [
     mk(0, 9.0, 9.2, 8.8, 9.0),
@@ -303,5 +349,25 @@ describe("Backtester", () => {
     expect(res.totalTrades).toBe(0);
     expect(res.winRate).toBe(0);
     expect(res.equityCurve).toEqual([]);
+  });
+
+  it("does not fill on the signal candle itself", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[30] = mk(30, 100, 101, 99, 100); // entry is touched on bar i only
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30, fillWindow: 1 });
+    expect(res.noFillSetups).toBe(1);
+    expect(res.trades).toEqual([]);
+  });
+
+  it("ignores TP1 before fill and waits for the limit or TP2", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[30] = mk(30, 101, 106, 101, 105); // TP1 only, no entry and no TP2
+    candles[31] = mk(31, 100.5, 101, 99.5, 100); // fills on the next bar
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30, fillWindow: 2 });
+    expect(res.noFillSetups).toBe(0);
+    expect(res.totalTrades).toBe(1);
+    expect(res.trades[0]?.ts).toBe(31);
   });
 });

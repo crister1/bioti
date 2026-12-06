@@ -153,6 +153,10 @@ function AnalysisPage() {
   const scoreLabel = analysis.confluence.triggered
     ? `Execution Triggered — ${analysis.confluence.total}/100 Matrix Score`
     : `Filtered — ${analysis.confluence.total}/100 Matrix Score`;
+  const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
+    ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
+    : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
+  const entrySourceLabel = analysis.ltfTrigger === "NONE" ? "MTF POI" : "LTF Confirmation";
 
   return (
     <AppShell
@@ -273,8 +277,9 @@ function AnalysisPage() {
           </Row>
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
-          <Row label="Entry A · Aggressive (FVG 0.5)"><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
-          <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
+          <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
+          <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
+          <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
           <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
           <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
