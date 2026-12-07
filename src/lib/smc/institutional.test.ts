@@ -9,7 +9,7 @@ import {
 import { runBacktest } from "./backtest";
 import { buildLiquidityPools } from "./liquidity";
 import { bestZone, detectSMCZones } from "./zones";
-import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
+import { hasHorizontalSR, hasPostTapCRTRecovery, scoreConfluence } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
 import { processSMCStream } from "./pipeline";
 
@@ -141,6 +141,24 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
   });
 
+  it("qualifies a two-stage pullback: IDM swept first, POI tapped on a later bar", () => {
+    const feed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 100.5, 100.8, 99.99, 100.6), // sweeps IDM 100, no POI contact
+      mk(2, 100.6, 102.2, 100.5, 102),   // taps POI later
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: feed }], poi, "LONG").state).toBe("AWAITING_LTF_CONFIRMATION");
+  });
+
+  it("rejects a POI tap that happened BEFORE the IDM sweep", () => {
+    const feed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 101.5, 102, 101.2, 101.7),   // taps POI, no sweep
+      mk(2, 100.6, 100.8, 99.99, 100.6), // sweeps IDM, no tap
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: feed }], poi, "LONG").state).toBe("TRACKING");
+  });
+
   it("accepts a protected-low raid without any Extreme OB zone", () => {
     const levels = {
       protectedLow: { price: 100, index: 1, ts: 1, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
@@ -192,11 +210,22 @@ describe("POI reach and LTF confirmation entries", () => {
     expect(passesLoadingZoneGate(true, false, true)).toBe(true);
   });
 
-  it("requires both entry Fib and live market zone to align directionally", () => {
-    expect(isPremiumDiscountAligned("LONG", true, "DISCOUNT")).toBe(true);
-    expect(isPremiumDiscountAligned("LONG", true, "PREMIUM")).toBe(false);
-    expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(false);
-    expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(false);
+  it("validates Rule 5 on the entry side only (market zone cannot deadlock it)", () => {
+    expect(isPremiumDiscountAligned("LONG", true)).toBe(true);
+    expect(isPremiumDiscountAligned("SHORT", true)).toBe(true);
+    expect(isPremiumDiscountAligned("LONG", false)).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", false)).toBe(false);
+  });
+
+  it("lets core + secondary engines reach 75 once Rule 5 no longer deadlocks", () => {
+    const withCore = scoreConfluence({ coreSMCValid: true, sdVolumeBacked: true, crtVelocity: false, breakoutRetest: false, horizontalSR: true });
+    expect(withCore.total).toBe(70);
+    expect(withCore.triggered).toBe(false);
+    const withCrt = scoreConfluence({ coreSMCValid: true, sdVolumeBacked: true, crtVelocity: true, breakoutRetest: false, horizontalSR: true });
+    expect(withCrt.triggered).toBe(true);
+    const noCore = scoreConfluence({ coreSMCValid: false, sdVolumeBacked: true, crtVelocity: true, breakoutRetest: true, horizontalSR: true });
+    expect(noCore.total).toBe(65); // the old deadlock ceiling
+    expect(noCore.triggered).toBe(false);
   });
 
   it("uses exact SCOB boundaries, LTF CHoCH zone levels, and MTF POI fallbacks", () => {
@@ -212,7 +241,7 @@ describe("POI reach and LTF confirmation entries", () => {
     expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone, chochPreRaidLevel: 103, lastClose: 102 }))
       .toEqual({ conservative: 99, aggressive: 96 });
     expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone: null, chochPreRaidLevel: 103, lastClose: 102 }))
-      .toEqual({ conservative: 103, aggressive: 103 });
+      .toEqual({ conservative: 101.5, aggressive: 102.25 }); // POI OB mid / FVG mid, never the broken level
     expect(resolveLtfEntryLevels({ trigger: "NONE", poi: entryPoi, zone, lastClose: 102 }))
       .toEqual({ conservative: 101.5, aggressive: 102.25 });
   });
@@ -247,6 +276,14 @@ describe("Post-tap secondary confluence", () => {
     expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(true);
     candles[21] = mk(21, 99.5, 101, 99.4, 100.5, 149);
     expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(false);
+  });
+
+  it("finds a recovery printed several bars after the tap, not only in the last 5 bars", () => {
+    const candles = Array.from({ length: 34 }, (_, i) => mk(i, 100, 101, 99, 100, 100));
+    candles[20] = mk(20, 100.5, 100.6, 99.5, 100);
+    candles[21] = mk(21, 100, 100.1, 99, 99.5);
+    candles[22] = mk(22, 99.5, 101, 99.4, 100.5, 150);
+    expect(hasPostTapCRTRecovery(candles, "LONG", 21, 8)).toBe(true);
   });
 
   it("accepts two touches or a level aligned with validated protected structure", () => {
