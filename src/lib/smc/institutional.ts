@@ -170,10 +170,7 @@ export interface Setup1Result {
   detail: string;
 }
 
-/**
- * Setup 1 qualifies once the strict IDM sweep has printed and a wick interaction with the POI
- * follows on the same or a later bar (two-stage pullback).
- */
+/** Setup 1 qualifies once the strict IDM sweep and a wick interaction with the POI coincide. */
 export function evaluateSetup1(
   idmFeeds: { tf: string; candles: Candle[] }[],
   poi: POI,
@@ -204,20 +201,13 @@ export function evaluateSetup1(
       }
     }
     if (idm == null || !Number.isFinite(idm)) continue;
-    // Two-stage pullback: once the IDM is swept, any same-or-later bar tapping the POI qualifies.
-    let idmHit = false;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
-      if (!idmHit && idmSwept(idm, wick, direction, pip)) idmHit = true;
-      if (!idmHit) continue;
-      if (k.high >= poiLow && k.low <= poiHigh) {
-        return {
-          state: "AWAITING_LTF_CONFIRMATION",
-          idm,
-          idmTf: feed.tf,
-          detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI tapped`,
-        };
+      if (!idmSwept(idm, wick, direction, pip)) continue;
+      const tapsPoi = k.high >= poiLow && k.low <= poiHigh;
+      if (tapsPoi) {
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped` };
       }
     }
     best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept with a POI tap` };
