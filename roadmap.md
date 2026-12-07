@@ -1,4 +1,4 @@
-- [ ] Gate stale POIs and require both entry-side and live-market Premium/Discount alignment.
+- [ ] Gate stale POIs by entry-side Premium/Discount alignment plus the ≤3×ATR striking-distance rule (live-market zone is informational).
 - [ ] Anchor confirmed CHoCH/SCOB entries, SL, targets, and R:R to LTF confirmation levels.
 - [ ] Start fills after the signal candle and use TP2 as the only pre-fill runner barrier.
 - [ ] Memoize stable MTF/HTF structure and PD-array calculations during backtests.

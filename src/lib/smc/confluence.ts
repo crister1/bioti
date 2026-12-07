@@ -25,17 +25,17 @@ export function detectCRT(candles: Candle[], direction: Direction): boolean {
   return bodyRecover && recovery.volume >= volMA * 1.5;
 }
 
-/** Find a volume-backed reversal close within five bars after the latest POI tap. */
+/** Find a volume-backed reversal close within `windowSize` bars AFTER the latest POI tap. */
 export function hasPostTapCRTRecovery(
   candles: Candle[],
   direction: Direction,
   tapIndex: number,
-  windowSize = 5,
+  windowSize = 8,
 ): boolean {
   if (candles.length < 23 || tapIndex < 0 || tapIndex >= candles.length) return false;
-  const start = Math.max(candles.length - windowSize, tapIndex + 1, 20);
-  for (let i = start; i < candles.length; i++) {
-    if (i < 2) continue;
+  const start = Math.max(tapIndex + 1, 20);
+  const end = Math.min(candles.length, tapIndex + 1 + windowSize);
+  for (let i = start; i < end; i++) {
     const previous = candles[i - 1];
     const previousPrevious = candles[i - 2];
     const recovery = candles[i];
