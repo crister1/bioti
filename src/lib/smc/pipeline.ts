@@ -158,13 +158,12 @@ export function passesLoadingZoneGate(
   return setupReady && (tapped || poiInReach) && (!requirePoiReach || poiInReach);
 }
 
-/**
- * Rule 5 validates the resting limit entry only. The live market zone is informational:
- * the LTF confirmation bar often closes across equilibrium while the limit sits in
- * discount/premium. Striking distance is enforced separately by isPoiInReach (≤3×ATR).
- */
-export function isPremiumDiscountAligned(_direction: Direction, fibValid: boolean): boolean {
-  return fibValid;
+export function isPremiumDiscountAligned(
+  direction: Direction,
+  fibValid: boolean,
+  marketZone: ReturnType<typeof fibZone>,
+): boolean {
+  return fibValid && (direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM");
 }
 
 export interface LtfEntryLevelsInput {
@@ -182,12 +181,11 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
     return { conservative: entry, aggressive: entry };
   }
   if (input.trigger === "CHOCH") {
-    // chochPreRaidLevel is the BROKEN structure point (LH for LONG, HL for SHORT) — never an
-    // entry. Without a fresh LTF zone the limit rests at the tapped POI.
+    const fallback = input.chochPreRaidLevel ?? input.lastClose;
     const fvgMid = input.zone ? (input.zone.fvg.high + input.zone.fvg.low) / 2 : undefined;
     return {
-      conservative: input.zone?.mid ?? input.poi.ob.mid,
-      aggressive: fvgMid ?? input.poi.fvg?.mid ?? input.poi.ob.mid,
+      conservative: input.zone?.mid ?? fallback,
+      aggressive: fvgMid ?? fallback,
     };
   }
   return { conservative: input.poi.ob.mid, aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid };
@@ -479,7 +477,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
   const unsweptCount = unsweptBeyond.length;
 
-// ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
+  // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
@@ -512,14 +510,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
   const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid);
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
   const killzone = detectKillzone(last.ts);
 
-// Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
+  // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
   const loadingZonePassed = passesLoadingZoneGate(
     setupReady,
     tapped,
@@ -587,13 +585,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
-// The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
+  // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
   const coreSMCValid =
     ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
-    hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 8);
+    hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5);
   // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
   // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
   const brActive = (() => {
@@ -607,18 +605,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     return false;
   })();
   // Volume-backed S&D: the POI's own displacement candle (nearest the OB origin timestamp on
-  // the checklist feed) must carry ≥1.2× the 20-bar volume average measured BEFORE that
-  // candle — the zone was built by institutional flow relative to the volume regime at its
-  // formation, not by drift. Falls back to the last closed candle when the origin candle
-  // isn't on the checklist feed.
+  // the checklist feed) must carry ≥1.2× the preceding 20-bar volume — the zone was built by
+  // institutional flow, not by drift. Falls back to the last closed candle when the origin
+  // candle isn't on the checklist feed.
   const sdVolumeBacked = (() => {
     if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
+    const win = ck.slice(-21, -1);
+    const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
+    if (!(volMA > 0)) return false;
     const mult = input.volumeMultiplier ?? 1;
-    const interval = ck[ck.length - 1].ts - ck[ck.length - 2].ts;
-
-    // Locate the OB origin candle on the checklist feed (ck is time-sorted).
-    let originIdx = -1;
+    let origin: Candle | undefined;
     if (Number.isFinite(poi.ob.ts)) {
+      // ck is time-sorted: binary-search the OB origin timestamp.
       let lo = 0;
       let hi = ck.length;
       while (lo < hi) {
@@ -626,25 +624,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
         else hi = mid;
       }
-      const ia = Math.max(0, lo - 1);
-      const ib = Math.min(ck.length - 1, lo);
-      const idx = Math.abs(ck[ib].ts - poi.ob.ts) < Math.abs(ck[ia].ts - poi.ob.ts) ? ib : ia;
-      if (Math.abs(ck[idx].ts - poi.ob.ts) <= interval * 1.5) originIdx = idx;
+      const a = ck[Math.max(0, lo - 1)];
+      const b = ck[Math.min(ck.length - 1, lo)];
+      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
+      const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
+      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
     }
-
-    // Benchmark against the 20 bars BEFORE the origin (volume regime at formation time).
-    if (originIdx >= 0) {
-      const win = ck.slice(Math.max(0, originIdx - 20), originIdx);
-      if (win.length >= 10) {
-        const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
-        if (volMA > 0) return ck[originIdx].volume >= volMA * 1.2 * mult;
-      }
-      }
-
-    // Origin not on this feed (or too little history): previous behaviour on the last bar.
-    const win = ck.slice(-21, -1);
-    const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
-    return volMA > 0 && ck[ck.length - 1].volume >= volMA * 1.2 * mult;
+    const candle = origin ?? ck[ck.length - 1];
+    return candle.volume >= volMA * 1.2 * mult;
   })();
   // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
   // resistance ABOVE a short entry — the POI leg extreme or the nearest un-swept pool) that
@@ -689,7 +676,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry must sit in discount" : "Entry must sit in premium");
+  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -804,7 +791,7 @@ function processCore(input: ProcessInput): AnalysisResult {
       : { ...r, label };
   });
 
-// Re-score the core SMC module off the overriding checklist so the confluence total,
+  // Re-score the core SMC module off the overriding checklist so the confluence total,
   // trade status and failure list all describe the M5-sourced setup.
   const coreValid = checklist.every((r) => r.passed || r.key === "unswept_pools");
   const modules = crossRes.confluence.modules.map((m) =>
