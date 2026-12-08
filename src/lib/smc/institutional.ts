@@ -201,16 +201,33 @@ export function evaluateSetup1(
       }
     }
     if (idm == null || !Number.isFinite(idm)) continue;
+    let idmHasBeenSwept = false;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
-      if (!idmSwept(idm, wick, direction, pip)) continue;
-      const tapsPoi = k.high >= poiLow && k.low <= poiHigh;
-      if (tapsPoi) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped` };
+      if (idmSwept(idm, wick, direction, pip)) {
+        idmHasBeenSwept = true;
+      }
+      if (idmHasBeenSwept) {
+        const tapsPoi = k.high >= poiLow && k.low <= poiHigh;
+        if (tapsPoi) {
+          return {
+            state: "AWAITING_LTF_CONFIRMATION",
+            idm,
+            idmTf: feed.tf,
+            detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped`,
+          };
+        }
       }
     }
-    best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept with a POI tap` };
+    best = {
+      state: "TRACKING",
+      idm,
+      idmTf: feed.tf,
+      detail: idmHasBeenSwept
+        ? `${feed.tf} IDM @ ${idm} swept · waiting for POI tap`
+        : `${feed.tf} IDM @ ${idm} · not swept with a POI tap`,
+    };
   }
   return best;
 }

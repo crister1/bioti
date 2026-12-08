@@ -30,12 +30,13 @@ export function hasPostTapCRTRecovery(
   candles: Candle[],
   direction: Direction,
   tapIndex: number,
-  windowSize = 5,
+  windowSize = 8,
 ): boolean {
-  if (candles.length < 23 || tapIndex < 0 || tapIndex >= candles.length) return false;
-  const start = Math.max(candles.length - windowSize, tapIndex + 1, 20);
-  for (let i = start; i < candles.length; i++) {
-    if (i < 2) continue;
+  if (candles.length < 22 || tapIndex < 0 || tapIndex >= candles.length) return false;
+  const start = Math.max(tapIndex + 1, 2);
+  const end = Math.min(candles.length, tapIndex + 1 + windowSize);
+  for (let i = start; i < end; i++) {
+    if (i < 20) continue;
     const previous = candles[i - 1];
     const previousPrevious = candles[i - 2];
     const recovery = candles[i];
@@ -43,8 +44,8 @@ export function hasPostTapCRTRecovery(
       ? recovery.close > recovery.open && recovery.close > previous.open && previous.close <= previousPrevious.close
       : recovery.close < recovery.open && recovery.close < previous.open && previous.close >= previousPrevious.close;
     if (!bodyRecover) continue;
-    const volMA = candles.slice(i - 20, i).reduce((sum, candle) => sum + candle.volume, 0) / 20;
-    if (volMA > 0 && recovery.volume >= volMA * 1.5) return true;
+    const volMA = candles.slice(i - 20, i).reduce((a, c) => a + c.volume, 0) / 20;
+    if (recovery.volume >= volMA * 1.5) return true;
   }
   return false;
 }

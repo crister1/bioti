@@ -159,11 +159,13 @@ export function passesLoadingZoneGate(
 }
 
 export function isPremiumDiscountAligned(
-  direction: Direction,
+  _direction: Direction,
   fibValid: boolean,
-  marketZone: ReturnType<typeof fibZone>,
+  _marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  return fibValid && (direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM");
+  // fibValid already ensures entryB is in Discount for LONG and Premium for SHORT.
+  // Gating on reactionary market close causes false rejections after POI expansion.
+  return fibValid;
 }
 
 export interface LtfEntryLevelsInput {
@@ -181,14 +183,23 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
     return { conservative: entry, aggressive: entry };
   }
   if (input.trigger === "CHOCH") {
-    const fallback = input.chochPreRaidLevel ?? input.lastClose;
-    const fvgMid = input.zone ? (input.zone.fvg.high + input.zone.fvg.low) / 2 : undefined;
+    if (input.zone) {
+      const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
+      return {
+        conservative: input.zone.mid,
+        aggressive: fvgMid,
+      };
+    }
+    // When no fresh LTF displacement zone exists in the last 30 bars, anchor to tapped POI
     return {
-      conservative: input.zone?.mid ?? fallback,
-      aggressive: fvgMid ?? fallback,
+      conservative: input.poi.ob.mid,
+      aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
     };
   }
-  return { conservative: input.poi.ob.mid, aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid };
+  return {
+    conservative: input.poi.ob.mid,
+    aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
+  };
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -608,13 +619,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // the checklist feed) must carry ≥1.2× the preceding 20-bar volume — the zone was built by
   // institutional flow, not by drift. Falls back to the last closed candle when the origin
   // candle isn't on the checklist feed.
-  const sdVolumeBacked = (() => {
+    const sdVolumeBacked = (() => {
     if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
-    const win = ck.slice(-21, -1);
-    const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
-    if (!(volMA > 0)) return false;
-    const mult = input.volumeMultiplier ?? 1;
     let origin: Candle | undefined;
+    let originIdx = -1;
     if (Number.isFinite(poi.ob.ts)) {
       // ck is time-sorted: binary-search the OB origin timestamp.
       let lo = 0;
@@ -624,13 +632,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
         else hi = mid;
       }
-      const a = ck[Math.max(0, lo - 1)];
-      const b = ck[Math.min(ck.length - 1, lo)];
-      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
+      const aIdx = Math.max(0, lo - 1);
+      const bIdx = Math.min(ck.length - 1, lo);
+      const a = ck[aIdx];
+      const b = ck[bIdx];
+      const pickB = !a || (b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts));
+      origin = pickB ? b : a;
+      originIdx = pickB ? bIdx : aIdx;
       const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
-      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
+      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) {
+        origin = undefined;
+        originIdx = -1;
+      }
     }
     const candle = origin ?? ck[ck.length - 1];
+    // Measure against contemporaneous 20MA at formation time rather than current chart tail
+    const win = originIdx > 0
+      ? ck.slice(Math.max(0, originIdx - 20), originIdx)
+      : ck.slice(-21, -1);
+    const volMA = win.length > 0 ? win.reduce((a, c) => a + c.volume, 0) / win.length : 0;
+    if (!(volMA > 0)) return false;
+    const mult = input.volumeMultiplier ?? 1;
     return candle.volume >= volMA * 1.2 * mult;
   })();
   // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
