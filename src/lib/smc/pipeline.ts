@@ -183,14 +183,23 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
     return { conservative: entry, aggressive: entry };
   }
   if (input.trigger === "CHOCH") {
-    const fallback = input.chochPreRaidLevel ?? input.lastClose;
-    const fvgMid = input.zone ? (input.zone.fvg.high + input.zone.fvg.low) / 2 : undefined;
+    if (input.zone) {
+      const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
+      return {
+        conservative: input.zone.mid,
+        aggressive: fvgMid,
+      };
+    }
+    // When no fresh LTF displacement zone exists in the last 30 bars, anchor to tapped POI
     return {
-      conservative: input.zone?.mid ?? fallback,
-      aggressive: fvgMid ?? fallback,
+      conservative: input.poi.ob.mid,
+      aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
     };
   }
-  return { conservative: input.poi.ob.mid, aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid };
+  return {
+    conservative: input.poi.ob.mid,
+    aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
+  };
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
