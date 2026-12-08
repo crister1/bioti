@@ -596,10 +596,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
-  // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
-  // liquidity beyond SL still validates the core engine and books the full 35 points.
+    // The un-swept-pools and choch rules are advisory for the 35-point core SMC anchor:
+  // When price has tapped the protected POI and aligned with HTF bias, liquidity sweep,
+  // and P/D, the core engine passes and awards 35 points even prior to LTF CHoCH/SCOB.
   const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+    checklist.every((r) => r.passed || r.key === "unswept_pools" || r.key === "choch");
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
     hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5);
