@@ -159,11 +159,13 @@ export function passesLoadingZoneGate(
 }
 
 export function isPremiumDiscountAligned(
-  direction: Direction,
+  _direction: Direction,
   fibValid: boolean,
-  marketZone: ReturnType<typeof fibZone>,
+  _marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  return fibValid && (direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM");
+  // fibValid already ensures entryB is in Discount for LONG and Premium for SHORT.
+  // Gating on reactionary market close causes false rejections after POI expansion.
+  return fibValid;
 }
 
 export interface LtfEntryLevelsInput {
