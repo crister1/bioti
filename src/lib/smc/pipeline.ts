@@ -477,17 +477,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-  // ---- Targets: Decisional → MTF swing · Extreme → HTF swing; TP1 = 60% -----
-  const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
-  const tp2 = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
-    ?? (direction === "LONG" ? bsl : ssl);
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
-
-  const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
+    const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
+  // ---- Premium / discount & Dealing Range: 0 = swing low, 1 = swing high ----
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
@@ -521,6 +515,35 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
   const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
+
+  // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
+  const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
+  const riskAmount = Math.abs(entryB - stopLoss);
+  let tp2: number;
+  if (direction === "LONG") {
+    const minTarget = Math.max(entryB, last.close);
+    const structTarget = poiTrack === "DECISIONAL" && swingHigh > minTarget
+      ? swingHigh
+      : Math.max(macroHigh, swingHigh, bslPool?.price ?? 0);
+    if (structTarget > minTarget) {
+      tp2 = structTarget;
+    } else {
+      const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
+      tp2 = swingTarget ?? (bsl > minTarget ? bsl : entryB + Math.max(riskAmount * 2, atr14 * 3));
+    }
+  } else {
+    const maxTarget = Math.min(entryB, last.close);
+    const structTarget = poiTrack === "DECISIONAL" && swingLow < maxTarget
+      ? swingLow
+      : Math.min(macroLow, swingLow, sslPool?.price ?? Infinity);
+    if (structTarget < maxTarget) {
+      tp2 = structTarget;
+    } else {
+      const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
+      tp2 = swingTarget ?? (ssl < maxTarget ? ssl : entryB - Math.max(riskAmount * 2, atr14 * 3));
+    }
+  }
+  const tp1 = entryB + (tp2 - entryB) * 0.6;
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
