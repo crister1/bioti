@@ -177,8 +177,9 @@ export interface LtfEntryLevelsInput {
 }
 
 export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservative: number; aggressive: number } {
+  const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.high : input.poi.ob.low;
   if (input.trigger === "SCOB") {
-    const entry = input.scobEntry ?? input.poi.ob.mid;
+    const entry = input.scobEntry ?? obBoundary;
     return { conservative: entry, aggressive: entry };
   }
   if (input.trigger === "CHOCH") {
@@ -189,14 +190,14 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
         aggressive: fvgMid,
       };
     }
-    // When no fresh LTF displacement zone exists in the last 30 bars, anchor to tapped POI
+    // When no fresh LTF displacement zone exists in the last 30 bars, anchor to tapped POI boundary
     return {
-      conservative: input.poi.ob.mid,
+      conservative: obBoundary,
       aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
     };
   }
   return {
-    conservative: input.poi.ob.mid,
+    conservative: obBoundary,
     aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
   };
 }
