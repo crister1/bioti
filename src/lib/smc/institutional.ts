@@ -86,60 +86,104 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       }
       return false;
     };
+
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
+
     for (const pi of pivots) {
       const tip = ext(candles[pi]);
-      // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
+
+      // 1. Multi-point hunt: prior same-side pivot swept by wick and rejected
       let swept = false;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
         if (!beyond(tip, pool)) continue;
         let alreadyTaken = false;
-        for (let k = qi + 1; k < pi; k++) if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
+        for (let k = qi + 1; k < pi; k++) {
+          if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
+        }
         if (alreadyTaken) continue;
-        // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
+        // Wick-only breach: body closes back inside within REJECT_BARS
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
           if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
         }
         if (swept) break;
       }
-      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
+
+      // 2. Internal inducement sweep: minor pullback wick between opp swing and this pivot
       const oi = prevBefore(opp, pi);
+      if (!swept && oi >= 0 && oi < pi) {
+        for (let k = oi + 1; k < pi; k++) {
+          const pool = ext(candles[k]);
+          if (!beyond(tip, pool)) continue;
+          for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
+            const cl = candles[m].close;
+            if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+          }
+          if (swept) break;
+        }
+      }
+
+      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact
       let bos = false;
       if (oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
         for (let j = pi + 1; j < candles.length; j++) {
           if (beyond(ext(candles[j]), tip)) break;
-          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
+          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) {
+            bos = true;
+            break;
+          }
         }
       }
+
       const prot = swept && bos;
       const lvl: StructuralLevel = {
-        price: tip, index: pi, ts: candles[pi].ts, side,
+        price: tip,
+        index: pi,
+        ts: candles[pi].ts,
+        side,
         tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
         idmTarget: !prot,
       };
-      if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
+
+      if (prot) protectedC.push(lvl);
+      else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
     }
-    // 4. Retention: latest intact protected level, else external BOS-origin anchor.
-    for (let i = protectedC.length - 1; i >= 0; i--) {
-      if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
+
+    // 4. Ordered candidate retention:
+    // Filter intact candidates (not broken by a later body close)
+    const intactProtected = protectedC.filter((l) => !closedThrough(l.index + 1, l.price));
+    const intactBos = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
+
+    const latestProtected = intactProtected.length ? intactProtected[intactProtected.length - 1] : undefined;
+    const latestBos = intactBos.length ? intactBos[intactBos.length - 1] : undefined;
+
+    // The active protected level is the most recent intact confirmed structural pivot
+    let active: StructuralLevel | undefined;
+    if (latestProtected && latestBos) {
+      active = latestProtected.index >= latestBos.index ? latestProtected : latestBos;
+    } else {
+      active = latestProtected ?? latestBos;
     }
-    const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
-    if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
-    out.engineered = out.engineered.filter((e) => e !== anchor);
-    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
+
+    if (!active) return undefined;
+
+    out.engineered = out.engineered.filter((e) => e.index !== active!.index);
+    return {
+      ...active,
+      tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
+      idmTarget: false,
+    };
   };
 
   out.protectedLow = evalSide("LOW");
   out.protectedHigh = evalSide("HIGH");
   return out;
-}
+  }
 
 // ---------------------------------------------------------------------------------------
 // Dual-POI routing
