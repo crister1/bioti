@@ -33,18 +33,17 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
 
 /** Major recent swing high/low used as the TP2 magnet. */
 function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
-  const window = candles.slice(-Math.min(candles.length, 80));
+  const window = candles.slice(-Math.min(candles.length, 200));
   const { highs, lows } = findSwings(window);
+  const lastClose = candles[candles.length - 1]?.close ?? entry;
   if (direction === "LONG") {
-    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
-    if (cands.length) return Math.max(...cands);
-    const hi = Math.max(...window.map((c) => c.high));
-    return hi > entry ? hi : null;
+    const minTarget = Math.max(entry, lastClose);
+    const cands = highs.map((i) => window[i].high).filter((p) => p > minTarget);
+    return cands.length ? Math.max(...cands) : null;
   }
-  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
-  if (cands.length) return Math.min(...cands);
-  const lo = Math.min(...window.map((c) => c.low));
-  return lo < entry ? lo : null;
+  const maxTarget = Math.min(entry, lastClose);
+  const cands = lows.map((i) => window[i].low).filter((p) => p < maxTarget);
+  return cands.length ? Math.min(...cands) : null;
 }
 
 /**
