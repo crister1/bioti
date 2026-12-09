@@ -35,17 +35,20 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
 function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 80));
   const { highs, lows } = findSwings(window);
+  const lastClose = candles[candles.length - 1]?.close ?? entry;
   if (direction === "LONG") {
-    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
+    const minTarget = Math.max(entry, lastClose);
+    const cands = highs.map((i) => window[i].high).filter((p) => p > minTarget);
     if (cands.length) return Math.max(...cands);
     const hi = Math.max(...window.map((c) => c.high));
-    return hi > entry ? hi : null;
+    return hi > minTarget ? hi : null;
   }
-  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
+  const maxTarget = Math.min(entry, lastClose);
+  const cands = lows.map((i) => window[i].low).filter((p) => p < maxTarget);
   if (cands.length) return Math.min(...cands);
   const lo = Math.min(...window.map((c) => c.low));
-  return lo < entry ? lo : null;
-}
+  return lo < maxTarget ? lo : null;
+  }
 
 /**
  * Did price actually WORK the POI?
