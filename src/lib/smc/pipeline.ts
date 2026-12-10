@@ -544,11 +544,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     input.requirePoiReach !== false,
   );
   const checklist: ChecklistRule[] = [
-    {
+        {
       key: "htf_bias",
       label: "HTF Bias Alignment",
       passed: directionForced || bias.counterTrendAllowed ||
-        (bias.htfBias !== "RANGING" ? bias.mtfBias !== (direction === "LONG" ? "SHORT" : "LONG") : bias.mtfBias === direction),
+        (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction),
       detail: directionForced
         ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
         : bias.counterTrendAllowed
@@ -557,9 +557,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? bias.mtfBias === direction
           ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
           : `${bias.htfReason} — no directional mandate`
-        : bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
-        ? `${bias.htfReason} — ${matrix.mtf} structure opposes, awaiting alignment`
-        : `${bias.htfReason} → ${direction} only`,
+        : `${bias.htfReason} → HTF ${direction} authorized (MTF alignment optional)`,
     },
     {
       key: "liq_sweep",
