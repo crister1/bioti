@@ -455,8 +455,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
       ? ltfReactionExtreme
       : obExtreme;
-  const slBuffer = rb.total;
+    const slBuffer = rb.total;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
+
+  // Refine POI boundaries so the POI never extends beyond the invalidation level (SL / safeAnchor).
+  // For Longs, the bottom of the POI is clamped to safeAnchor; for Shorts, the top is clamped to safeAnchor.
+  if (poi.status === "VALID_PROTECTED" && safeAnchor != null && Number.isFinite(safeAnchor)) {
+    if (direction === "LONG") {
+      poi.ob.low = Math.max(poi.ob.low, safeAnchor);
+    } else {
+      poi.ob.high = Math.min(poi.ob.high, safeAnchor);
+    }
+    poi.ob.mid = (poi.ob.high + poi.ob.low) / 2;
+  }
+
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -468,39 +480,34 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-    const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
-  // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
+  const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount & Dealing Range: 0 = swing low, 1 = swing high ----
+  // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
-  // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
   const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-  // Decisional → local MTF impulse leg (POI origin → leg extreme since the POI).
-  // Extreme → macro dealing range anchored to the protected level when one is intact.
-  let swingHigh = macroHigh;
-  let swingLow = macroLow;
-  let pdSource = "macro";
-  if (poiTrack === "DECISIONAL") {
-    const since = views.mtf.filter((c) => c.ts >= poi.ob.ts);
-    if (since.length >= 2) {
-      const legHi = direction === "LONG" ? Math.max(...since.map((c) => c.high)) : poi.ob.high;
-      const legLo = direction === "LONG" ? poi.ob.low : Math.min(...since.map((c) => c.low));
-      if (legHi > legLo) { swingHigh = legHi; swingLow = legLo; pdSource = "local MTF leg"; }
-    }
+
+  // The active dealing range is anchored directly to the trade invalidation level (stopLoss)
+  // expanding toward the opposing target liquidity pool.
+  let swingHigh: number;
+  let swingLow: number;
+  let pdSource: string;
+
+  if (direction === "LONG") {
+    swingLow = stopLoss;
+    swingHigh = Math.max(macroHigh, bsl);
+    pdSource = "trade dealing range (SL to BSL)";
   } else {
-    const p = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
-    if (p != null && Number.isFinite(p)) {
-      if (direction === "LONG" && p < macroHigh) swingLow = Math.min(macroLow, p);
-      if (direction === "SHORT" && p > macroLow) swingHigh = Math.max(macroHigh, p);
-      pdSource = "protected range";
-    }
+    swingHigh = stopLoss;
+    swingLow = Math.min(macroLow, ssl);
+    pdSource = "trade dealing range (SL to SSL)";
   }
+
   const marketFib = fibLevel(last.close, swingHigh, swingLow);
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
