@@ -79,7 +79,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
-    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
+    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol);
     const closedThrough = (from: number, price: number) => {
       for (let j = from; j < candles.length; j++) {
         if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
@@ -93,18 +93,22 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
     for (const pi of pivots) {
       const tip = ext(candles[pi]);
 
-      // 1. Multi-point hunt: prior same-side pivot swept by wick and rejected
+      // 1. Old Swings & Equal Highs/Lows liquidity hunt
       let swept = false;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
-        if (!beyond(tip, pool)) continue;
+        // Equal highs/lows or old structural swings breached by wick
+        const isEqLvl = Math.abs(tip - pool) <= tol * 2;
+        if (!beyond(tip, pool) && !isEqLvl) continue;
+
         let alreadyTaken = false;
         for (let k = qi + 1; k < pi; k++) {
           if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
         }
         if (alreadyTaken) continue;
-        // Wick-only breach: body closes back inside within REJECT_BARS
+
+        // Wick-only breach with rapid body rejection
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
           if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
@@ -112,7 +116,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         if (swept) break;
       }
 
-      // 2. Internal inducement sweep: minor pullback wick between opp swing and this pivot
+      // 2. First structural pullback sweep after opposing swing / BOS
       const oi = prevBefore(opp, pi);
       if (!swept && oi >= 0 && oi < pi) {
         for (let k = oi + 1; k < pi; k++) {
@@ -126,7 +130,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         }
       }
 
-      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact
+      // 3. BOS by body close beyond nearest opposite swing
       let bos = false;
       if (oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
@@ -154,15 +158,13 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       if (bos) bosOrigins.push(lvl);
     }
 
-    // 4. Ordered candidate retention:
-    // Filter intact candidates (not broken by a later body close)
+    // 4. Retain latest intact confirmed structural level
     const intactProtected = protectedC.filter((l) => !closedThrough(l.index + 1, l.price));
     const intactBos = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
 
     const latestProtected = intactProtected.length ? intactProtected[intactProtected.length - 1] : undefined;
     const latestBos = intactBos.length ? intactBos[intactBos.length - 1] : undefined;
 
-    // The active protected level is the most recent intact confirmed structural pivot
     let active: StructuralLevel | undefined;
     if (latestProtected && latestBos) {
       active = latestProtected.index >= latestBos.index ? latestProtected : latestBos;
