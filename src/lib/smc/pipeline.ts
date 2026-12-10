@@ -434,22 +434,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = riskBuffer(matrix, ltfCandles, views.mtf, spread);
-  // Local SafeAnchor: POI OB extreme + the LTF raid wick at the POI (bars since the tap/CHoCH
-  // window) + Setup 2 raid extreme. The distant macro protected level is no longer an anchor.
+    // Local SafeAnchor: strictly anchored to the LTF confirmation / reaction wick extreme
+  // (the reaction/sweep wick that printed inside the POI during the mitigation/CHoCH window),
+  // or the C2 sweep extreme for SCOB, or the raid extreme for Setup 2.
+  // The distant HTF OB boundary is strictly a fallback only if no LTF reaction candle exists.
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const raidWin = ltfCandles.slice(tapFrom);
-  const localRaid = raidWin.length
-    ? direction === "LONG" ? Math.min(...raidWin.map((c) => c.low)) : Math.max(...raidWin.map((c) => c.high))
+  const tapStart = poiTapIndex >= 0 ? poiTapIndex : tapFrom;
+  const reactionWin = ltfCandles.slice(tapStart);
+  const ltfReactionExtreme = reactionWin.length
+    ? direction === "LONG"
+      ? Math.min(...reactionWin.map((c) => c.low))
+      : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
-  const localRaidOk = localRaid != null && atr14 > 0 && Math.abs(localRaid - obExtreme) <= atr14 * 1.5;
-  const anchors = [obExtreme || undefined, localRaidOk ? localRaid : undefined, raidExtreme]
-    .filter((v): v is number => v != null && Number.isFinite(v));
-  const slAnchor = anchors.length ? (direction === "LONG" ? Math.min(...anchors) : Math.max(...anchors)) : obExtreme;
-  // Setup 2 retains its protected-level raid extreme as the outer invalidation point;
-  // other SCOB entries use the C2 sweep extreme.
-  const safeAnchor = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
-    ? raidExtreme
-    : ltfTrigger === "SCOB" && scob.anchor != null ? scob.anchor : slAnchor;
+
+  const safeAnchor =
+    setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
+      ? raidExtreme
+      : ltfTrigger === "SCOB" && scob.anchor != null
+      ? scob.anchor
+      : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
+      ? ltfReactionExtreme
+      : obExtreme;
   const slBuffer = rb.total;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
