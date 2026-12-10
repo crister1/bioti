@@ -332,51 +332,36 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const pools = buildLiquidityPools(ck);
 
-  // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
+    // ---- STEP 2: HTF POI Execution Only (Dual-POI Decommissioned) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = structure.extremeOrigin;
   const extremePoi = structure.extremePois[direction];
-  const decisionalPoi = structure.decisionalPois[direction];
-  // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
-  // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
-  const mtfAligned = bias.mtfBias === direction;
-  const decisionalBlocked = !bias.counterTrendAllowed && (
-    bias.htfBias === "RANGING" ? !mtfAligned : bias.htfBias !== direction || bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
-  );
-  // Price pushing completely through the Decisional zone re-routes tracking to the Extreme POI.
-  const decisionalBroken =
-    decisionalPoi.status === "VALID_PROTECTED" &&
-    pushedThrough(ltfCandles, decisionalPoi.ob.high, decisionalPoi.ob.low, direction, decisionalPoi.ob.ts);
-  const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" && !decisionalBroken && !decisionalBlocked;
+
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
 
-  // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
-  // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = structure.decLevels;
+  // Exclusively track and execute from the HTF Protected POI
   const extLevels = structure.extLevels;
-  const decS1 = decisionalEligible ? evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction) : null;
   const extS1 = evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction);
   const extZone = latestZone(extremeSrc, direction);
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
-  const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
-  const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
-  const poiTrack: POITrack = decReady ? "DECISIONAL" : extReady ? "EXTREME" : decisionalEligible ? "DECISIONAL" : "EXTREME";
-  let poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
-  let poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
 
-  // Protected High / Low of the dealing range the track works on.
-  const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
+  const poiTrack: POITrack = "EXTREME";
+  let poi: POI = extremePoi;
+  let poiOrigin = extremeOrigin;
+
+  // Protected High / Low of the HTF dealing range
+  const levels = extLevels;
 
   // Setup 1 — Induced OB mitigation (respected POI).
-  const setup1 = poiTrack === "DECISIONAL" ? decS1! : extS1;
+  const setup1 = extS1;
   let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   let raidExtreme: number | undefined;
   let raidTs: number | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
-  if (setupModel === "NONE" && poiTrack === "EXTREME" && extS2) {
+  if (setupModel === "NONE" && extS2) {
     const s2 = extS2;
     const zone = extZone;
     if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
@@ -394,7 +379,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       poiOrigin = extremeOrigin;
     }
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
-  }
+    }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
@@ -559,11 +544,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     input.requirePoiReach !== false,
   );
   const checklist: ChecklistRule[] = [
-    {
+        {
       key: "htf_bias",
       label: "HTF Bias Alignment",
       passed: directionForced || bias.counterTrendAllowed ||
-        (bias.htfBias !== "RANGING" ? bias.mtfBias !== (direction === "LONG" ? "SHORT" : "LONG") : bias.mtfBias === direction),
+        (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction),
       detail: directionForced
         ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
         : bias.counterTrendAllowed
@@ -572,9 +557,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? bias.mtfBias === direction
           ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
           : `${bias.htfReason} — no directional mandate`
-        : bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
-        ? `${bias.htfReason} — ${matrix.mtf} structure opposes, awaiting alignment`
-        : `${bias.htfReason} → ${direction} only`,
+        : `${bias.htfReason} → HTF ${direction} authorized (MTF alignment optional)`,
     },
     {
       key: "liq_sweep",
