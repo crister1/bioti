@@ -458,13 +458,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const slBuffer = rb.total;
   const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
 
-  // Refine POI boundaries so the POI never extends beyond the invalidation level (SL / safeAnchor).
-  // For Longs, the bottom of the POI is clamped to safeAnchor; for Shorts, the top is clamped to safeAnchor.
-  if (poi.status === "VALID_PROTECTED" && safeAnchor != null && Number.isFinite(safeAnchor)) {
+    // Refine POI boundaries so the POI is strictly above SL for Longs and below SL for Shorts.
+  if (poi.status === "VALID_PROTECTED" && stopLoss != null && Number.isFinite(stopLoss)) {
     if (direction === "LONG") {
-      poi.ob.low = Math.max(poi.ob.low, safeAnchor);
+      // Long: POI must sit entirely above Stop Loss.
+      poi.ob.low = Math.max(poi.ob.low, stopLoss);
+      poi.ob.high = Math.max(poi.ob.high, poi.ob.low);
     } else {
-      poi.ob.high = Math.min(poi.ob.high, safeAnchor);
+      // Short: POI must sit entirely below Stop Loss.
+      poi.ob.high = Math.min(poi.ob.high, stopLoss);
+      poi.ob.low = Math.min(poi.ob.low, poi.ob.high);
     }
     poi.ob.mid = (poi.ob.high + poi.ob.low) / 2;
   }
@@ -483,7 +486,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount & Dealing Range: anchored to current SL position ----
+  // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
