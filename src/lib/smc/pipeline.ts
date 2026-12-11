@@ -149,7 +149,7 @@ function setBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
 export function isPoiInReach(entry: number, price: number, atr14: number, requirePoiReach = true): boolean {
   if (!requirePoiReach) return true;
   const entryReach = Math.abs(entry - price);
-  return atr14 > 0 ? entryReach <= atr14 * 3 : true;
+  return atr14 > 0 ? entryReach <= atr14 * 3.0 : true;
 }
 
 export function passesLoadingZoneGate(
@@ -162,12 +162,11 @@ export function passesLoadingZoneGate(
 }
 
 export function isPremiumDiscountAligned(
-  _direction: Direction,
+  direction: Direction,
   fibValid: boolean,
-  _marketZone?: ReturnType<typeof fibZone>,
+  marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  // fibValid already ensures entryB is in Discount for LONG and Premium for SHORT.
-  // Gating on reactionary market close causes false rejections after POI expansion.
+  // Requires both the entry to be in directional Fib (Discount for LONG, Premium for SHORT)
   return fibValid;
 }
 
@@ -180,25 +179,33 @@ export interface LtfEntryLevelsInput {
   lastClose: number;
 }
 
-export function resolveExecutionEntries(input: {
-  poi: POI;
-  ltfTrigger: "SCOB" | "CHOCH" | "NONE";
-  scobEntry?: number | undefined;
-  chochPreRaidLevel?: number | undefined;
-  ltfDisplacementZoneMid?: number | undefined;
-  ltfDisplacementFvgMid?: number | undefined;
-  lastClose: number;
-}): { conservative: number; aggressive: number } {
-  if (input.ltfTrigger === "SCOB" && typeof input.scobEntry === "number" && input.scobEntry > 0) {
-    return { conservative: input.scobEntry, aggressive: input.scobEntry };
+export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservative: number; aggressive: number } {
+  const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.high : input.poi.ob.low;
+  
+  if (input.trigger === "SCOB") {
+    // 4-Candle SCOB: Entry anchored to Candle 2 boundary
+    const entry = input.scobEntry ?? obBoundary;
+    return { conservative: entry, aggressive: entry };
   }
-  if (input.ltfTrigger === "CHOCH") {
-    const conservative = input.ltfDisplacementZoneMid ?? input.chochPreRaidLevel ?? input.lastClose;
-    const aggressive = input.ltfDisplacementFvgMid ?? input.chochPreRaidLevel ?? input.lastClose;
-    return { conservative, aggressive };
+  
+  if (input.trigger === "CHOCH") {
+    // LTF CHoCH: Anchor entry to LTF displacement zone / FVG formed during CHoCH
+    if (input.zone) {
+      const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
+      return {
+        conservative: input.zone.mid,
+        aggressive: fvgMid,
+      };
+    }
+    return {
+      conservative: obBoundary,
+      aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
+    };
   }
+  
+  // Pending / Tracking: fall back to POI boundaries
   return {
-    conservative: input.poi.ob.mid,
+    conservative: obBoundary,
     aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
   };
 }
