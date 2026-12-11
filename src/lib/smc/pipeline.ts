@@ -419,7 +419,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-  // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB ----------
+    // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB ----------
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
     htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
@@ -441,13 +441,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryB = ltfEntries.conservative;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
-  // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = riskBuffer(matrix, ltfCandles, views.mtf, spread);
-    // Local SafeAnchor: strictly anchored to the LTF confirmation / reaction wick extreme
-  // (the reaction/sweep wick that printed inside the POI during the mitigation/CHoCH window),
-  // or the C2 sweep extreme for SCOB, or the raid extreme for Setup 2.
-  // The distant HTF OB boundary is strictly a fallback only if no LTF reaction candle exists.
+
+  // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
   const tapStart = poiTapIndex >= 0 ? poiTapIndex : tapFrom;
   const reactionWin = ltfCandles.slice(tapStart);
@@ -465,8 +462,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
       ? ltfReactionExtreme
       : obExtreme;
-    const slBuffer = rb.total;
-  const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
+
+  const stopLoss = direction === "LONG" ? safeAnchor - rb.buffer : safeAnchor + rb.buffer;
 
     // Refine POI boundaries so the POI is strictly above SL for Longs and below SL for Shorts.
   if (poi.status === "VALID_PROTECTED" && stopLoss != null && Number.isFinite(stopLoss)) {
