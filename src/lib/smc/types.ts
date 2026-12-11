@@ -102,6 +102,44 @@ export type TradeStatus =
   | "Setup Spoiled"
   | "Dormant";
 
+/** One rule taken from the 16-diagram institutional playbook. */
+export interface DiagramCheck {
+  key: string;
+  label: string;
+  /** Diagram numbers (1-16) this rule is drawn from. */
+  diagrams: number[];
+  passed: boolean;
+  /** A failed hard check demotes the Core SMC module (score drops, trade is not triggered). */
+  hard: boolean;
+  detail: string;
+}
+
+export type LtfModel = "NONE" | "CHOCH" | "CHOCH_FVG" | "SCOB" | "UNICORN" | "IFVG";
+
+/** Diagram-rule audit attached by the institutional upgrade layer (diagram-engine.ts). */
+export interface InstitutionalAudit {
+  applied: boolean;
+  skippedReason?: string;
+  checks: DiagramCheck[];
+  /** True when at least one hard check failed and the Core SMC module was demoted. */
+  blocked: boolean;
+  /** Set when a Unicorn / IFVG entry model supplied the LTF confirmation the base engine lacked. */
+  rescuedBy?: "UNICORN" | "IFVG";
+  ltfModel: LtfModel;
+  dealingRange?: {
+    high: number;
+    low: number;
+    equilibrium: number;
+    anchor: "PROTECTED_SWING" | "EXTREME_FALLBACK";
+    externalTarget: number;
+  };
+  /** Retracement depth of the conservative entry inside the dealing range (0 = at the target end, 1 = at the protected swing). */
+  entryDepth?: number;
+  ote?: { inOte: boolean; low: number; high: number; sweet: number };
+  stop?: { original: number; final: number; anchorKind: string; widened: boolean; notes: string[] };
+  flipBlock?: { kind: "BREAKER" | "MITIGATION"; high: number; low: number };
+}
+
 export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -159,4 +197,6 @@ export interface AnalysisResult {
   /** Estimated bid/ask spread used for SL padding and backtest friction. */
   spread?: number;
   slRoute?: 1 | 2;
+  /** 16-diagram institutional rule audit (diagram-engine.ts). */
+  institutional?: InstitutionalAudit;
 }
