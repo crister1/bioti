@@ -154,7 +154,7 @@ function AnalysisPage() {
   const scoreLabel = analysis.confluence.triggered
     ? `Execution Triggered — ${analysis.confluence.total}/100 Matrix Score`
     : `Filtered — ${analysis.confluence.total}/100 Matrix Score`;
-  const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
+    const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
     ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
     : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
   const entrySourceLabel = analysis.ltfTrigger === "NONE" ? "MTF POI" : "LTF Confirmation";
