@@ -463,7 +463,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       ? ltfReactionExtreme
       : obExtreme;
 
-  const stopLoss = direction === "LONG" ? safeAnchor - rb.buffer : safeAnchor + rb.buffer;
+  const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
 
     // Refine POI boundaries so the POI is strictly above SL for Longs and below SL for Shorts.
   if (poi.status === "VALID_PROTECTED" && stopLoss != null && Number.isFinite(stopLoss)) {
