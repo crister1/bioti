@@ -338,6 +338,7 @@ function AnalysisPage() {
         <StatCard label="SSL distance" value={`${analysis.sslDistancePct.toFixed(2)}%`} sub={`@ ${fmt(analysis.ssl)}`} />
       </div>
 
+      <InstitutionalAudit audit={analysis.institutional} />
       <ActiveExecution favorites={favorites} mode={mode} volumeMultiplier={volumeMultiplier} />
 
       <div className="mx-3 mb-6 rounded-2xl border border-border bg-card">
