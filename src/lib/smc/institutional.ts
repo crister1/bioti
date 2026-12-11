@@ -177,7 +177,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
     out.engineered = out.engineered.filter((e) => e.index !== active!.index);
     return {
       ...active,
-      tag: (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") as const,
+      tag: side === "LOW" ? ("PROTECTED_LOW" as const) : ("PROTECTED_HIGH" as const),
       idmTarget: false,
     };
   };

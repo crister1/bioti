@@ -76,12 +76,13 @@ export function applyDiagramUpgrade(res: AnalysisResult, input: ProcessInput, op
   if (res.poi.status !== "VALID_PROTECTED") return full ? { ...res, institutional: skipped("no valid POI yet") } : res;
 
   const policy = DIAGRAM_POLICY[res.mode];
-  const core = res.confluence.modules.find((m) => m.key === "CORE_SMC");
+    const core = res.confluence.modules.find((m) => m.key === "CORE_SMC");
   const corePassed = !!core?.passed;
   const chochRule = res.checklist.find((r) => r.key === "choch");
   const onlyChochFailing =
     !!chochRule && !chochRule.passed && res.checklist.every((r) => r.passed || r.key === "unswept_pools" || r.key === "choch");
-  if (!corePassed && !onlyChochFailing && !full) return res;
+  // Main core logic: evaluate all candidates with a valid POI so institutional models (Unicorn/IFVG) and traps execute
+  if (!corePassed && !onlyChochFailing && res.ltfTrigger === "NONE" && !full) return res;
 
   // ---- inputs ------------------------------------------------------------
   const dir = res.direction;

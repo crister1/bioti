@@ -270,8 +270,8 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const res = processCore(input);
   const withBtc = input.btc ? applyBtcModifier(res, input) : res;
-  // Diagram upgrade: full audit on the live UI, candidate-only inside backtests (structureCache is backtest-only).
-  return applyDiagramUpgrade(withBtc, input, { full: !input.structureCache });
+  // Main core logic: full institutional diagram upgrade executes on both live UI and backtest streams
+  return applyDiagramUpgrade(withBtc, input, { full: true });
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
