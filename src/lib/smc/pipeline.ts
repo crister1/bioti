@@ -349,7 +349,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extZone = latestZone(extremeSrc, direction);
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
 
-  const poiTrack: POITrack = "EXTREME";
+  let poiTrack: POITrack = "EXTREME";
   let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   let poiOrigin = extremeOrigin;
 
