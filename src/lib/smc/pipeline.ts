@@ -1,3 +1,4 @@
+import { applyDiagramUpgrade } from "./diagram-engine";
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
