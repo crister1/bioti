@@ -18,10 +18,3 @@ export * from "./backtest-cache";
 export { applyTwoTierBtcConfluence, buildBTCMacroState, btcFibLevel, classifyZone, HIERARCHY_TFS, type BTCMacroState, type ModifierOutput, type HierarchyType } from "./twoTierBtcConfluence";
 export * from "./btc-context";
 export * from "./institutional";
-// ---- 16-diagram institutional upgrade ----
-export * from "./dealing-range";
-export * from "./poi-validation";
-export * from "./ltf-confirmation";
-export * from "./flip-blocks";
-export * from "./stop-placement";
-export * from "./diagram-engine";
