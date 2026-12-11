@@ -275,9 +275,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const res = processCore(input);
-  const withBtc = input.btc ? applyBtcModifier(res, input) : res;
-  // Main core logic: full institutional diagram upgrade executes on both live UI and backtest streams
-  return applyDiagramUpgrade(withBtc, input, { full: true });
+  return input.btc ? applyBtcModifier(res, input) : res;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
