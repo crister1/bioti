@@ -349,7 +349,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extZone = latestZone(extremeSrc, direction);
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
 
-  const poiTrack: POITrack = "EXTREME";
+  let poiTrack: POITrack = "EXTREME";
   let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   let poiOrigin = extremeOrigin;
 
@@ -521,12 +521,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
   // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
-  const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
+  const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
   let tp2: number;
   if (direction === "LONG") {
     const minTarget = Math.max(entryB, last.close);
-    const structTarget = poiTrack === "DECISIONAL" && swingHigh > minTarget
+    const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingHigh > minTarget
       ? swingHigh
       : Math.max(macroHigh, swingHigh, bslPool?.price ?? 0);
     if (structTarget > minTarget) {
@@ -537,7 +537,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     }
   } else {
     const maxTarget = Math.min(entryB, last.close);
-    const structTarget = poiTrack === "DECISIONAL" && swingLow < maxTarget
+    const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingLow < maxTarget
       ? swingLow
       : Math.min(macroLow, swingLow, sslPool?.price ?? Infinity);
     if (structTarget < maxTarget) {
