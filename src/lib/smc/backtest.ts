@@ -204,31 +204,31 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
-    // ---- Limit fill: the OB mean must actually be traded through ----------
+        // ---- Limit fill: forward evaluation starting strictly at j = i + 1 ----------
     let fillIdx = -1;
     let runnerIdx = -1;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
     const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
+
+    // If candle i already traded through TP2 before fill, setup is abandoned as an unfilled runner
     if (tp2Reached(candles[i])) {
       noFill++;
       unfilledRunners++;
       busyUntil = i;
       continue;
     }
+
     for (let j = i + 1; j < Math.min(i + 1 + fillLimit, candles.length); j++) {
       const c = candles[j];
-      // TP2 is the only pre-fill invalidation barrier. If both print in one OHLC bar,
-      // conservatively treat TP2 as reached before the limit order filled.
+      // TP2 is the sole pre-fill invalidation barrier
       if (tp2Reached(c)) { runnerIdx = j; break; }
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // Stopped out before the entry ever filled — the setup simply never happened.
+      // Stopped out before entry ever filled
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
-      // Price reached target without trading through the limit entry: this is a missed order,
-      // not a filled trade or a win. Release the slot through the runner candle.
     }
+
     if (fillIdx < 0 && runnerIdx >= 0) {
       noFill++;
       unfilledRunners++;
