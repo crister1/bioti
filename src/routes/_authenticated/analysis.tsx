@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
+import { InstitutionalAudit } from "@/components/InstitutionalAudit";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
@@ -337,6 +338,7 @@ function AnalysisPage() {
         <StatCard label="SSL distance" value={`${analysis.sslDistancePct.toFixed(2)}%`} sub={`@ ${fmt(analysis.ssl)}`} />
       </div>
 
+      <InstitutionalAudit audit={analysis.institutional} />
       <ActiveExecution favorites={favorites} mode={mode} volumeMultiplier={volumeMultiplier} />
 
       <div className="mx-3 mb-6 rounded-2xl border border-border bg-card">

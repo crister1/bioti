@@ -1,3 +1,4 @@
+import { applyDiagramUpgrade } from "./diagram-engine";
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
@@ -268,7 +269,9 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const res = processCore(input);
-  return input.btc ? applyBtcModifier(res, input) : res;
+  const withBtc = input.btc ? applyBtcModifier(res, input) : res;
+  // Diagram upgrade: full audit on the live UI, candidate-only inside backtests (structureCache is backtest-only).
+  return applyDiagramUpgrade(withBtc, input, { full: !input.structureCache });
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -347,7 +350,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
 
   const poiTrack: POITrack = "EXTREME";
-  let poi: POI = extremePoi;
+  let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   let poiOrigin = extremeOrigin;
 
   // Protected High / Low of the HTF dealing range
