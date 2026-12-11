@@ -180,28 +180,25 @@ export interface LtfEntryLevelsInput {
   lastClose: number;
 }
 
-export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservative: number; aggressive: number } {
-  const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.high : input.poi.ob.low;
-  if (input.trigger === "SCOB") {
-    const entry = input.scobEntry ?? obBoundary;
-    return { conservative: entry, aggressive: entry };
+export function resolveExecutionEntries(input: {
+  poi: POI;
+  ltfTrigger: "SCOB" | "CHOCH" | "NONE";
+  scobEntry?: number | undefined;
+  chochPreRaidLevel?: number | undefined;
+  ltfDisplacementZoneMid?: number | undefined;
+  ltfDisplacementFvgMid?: number | undefined;
+  lastClose: number;
+}): { conservative: number; aggressive: number } {
+  if (input.ltfTrigger === "SCOB" && typeof input.scobEntry === "number" && input.scobEntry > 0) {
+    return { conservative: input.scobEntry, aggressive: input.scobEntry };
   }
-  if (input.trigger === "CHOCH") {
-    if (input.zone) {
-      const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
-      return {
-        conservative: input.zone.mid,
-        aggressive: fvgMid,
-      };
-    }
-    // When no fresh LTF displacement zone exists in the last 30 bars, anchor to tapped POI boundary
-    return {
-      conservative: obBoundary,
-      aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
-    };
+  if (input.ltfTrigger === "CHOCH") {
+    const conservative = input.ltfDisplacementZoneMid ?? input.chochPreRaidLevel ?? input.lastClose;
+    const aggressive = input.ltfDisplacementFvgMid ?? input.chochPreRaidLevel ?? input.lastClose;
+    return { conservative, aggressive };
   }
   return {
-    conservative: obBoundary,
+    conservative: input.poi.ob.mid,
     aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
   };
 }
