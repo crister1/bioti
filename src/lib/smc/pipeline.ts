@@ -350,7 +350,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
 
   const poiTrack: POITrack = "EXTREME";
-  let poi: POI = extremePoi;
+  let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   let poiOrigin = extremeOrigin;
 
   // Protected High / Low of the HTF dealing range
