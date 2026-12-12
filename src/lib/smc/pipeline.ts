@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
+  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, pushedThrough, riskBuffer,
   validateProtectedLevels, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
