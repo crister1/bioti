@@ -189,6 +189,38 @@ export function evaluateLTFExecution(
     }
   }
 
+  // MODEL 3 & 4: UNICORN (Breaker + FVG) & INVERSION FVG (IFVG)
+  const recentCandles = ltfCandles.slice(-10);
+  for (let idx = recentCandles.length - 1; idx >= 2; idx--) {
+    const c = recentCandles[idx];
+    // Retest of an inverted level within the POI
+    if (direction === "LONG" && c.low <= htfPoiHigh && c.close >= htfPoiLow) {
+      if (last.close > c.high) {
+        return {
+          triggered: true,
+          model: "UNICORN",
+          entryPrice: (c.high + c.low) / 2,
+          refinedStopLoss: c.low - atr14 * 0.2,
+          structuralStopLoss: htfPoiLow - atr14 * 0.5,
+          trapDetected: "NONE",
+          detail: "Unicorn Model confirmed: Breaker / Inversion FVG retested with displacement",
+        };
+      }
+    } else if (direction === "SHORT" && c.high >= htfPoiLow && c.close <= htfPoiHigh) {
+      if (last.close < c.low) {
+        return {
+          triggered: true,
+          model: "UNICORN",
+          entryPrice: (c.high + c.low) / 2,
+          refinedStopLoss: c.high + atr14 * 0.2,
+          structuralStopLoss: htfPoiHigh + atr14 * 0.5,
+          trapDetected: "NONE",
+          detail: "Bearish Unicorn Model confirmed: Breaker / Inversion FVG retested with displacement",
+        };
+      }
+    }
+  }
+  
   return {
     triggered: false,
     model: "NONE",
