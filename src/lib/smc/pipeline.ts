@@ -505,20 +505,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Diagrams 11 & 13: Compute Institutional Dealing Range & OTE (61.8% - 78.6%)
   const dealingRange = calculateDealingRange(macroHigh, macroLow, last.close, direction);
   
-  // The active dealing range is anchored directly to the trade invalidation level (stopLoss)
-  // expanding toward the opposing target liquidity pool.
-  let swingHigh: number;
-  let swingLow: number;
-  let pdSource: string;
+    // Diagrams 11, 13 & 14: The active dealing range is anchored to structural swing points
+  // (External Dealing Range High & Low), NEVER to stop loss!
+  let swingHigh = macroHigh;
+  let swingLow = macroLow;
+  let pdSource = "macro dealing range";
 
-  if (direction === "LONG") {
-    swingLow = stopLoss;
-    swingHigh = Math.max(macroHigh, bsl);
-    pdSource = "trade dealing range (SL to BSL)";
-  } else {
-    swingHigh = stopLoss;
-    swingLow = Math.min(macroLow, ssl);
-    pdSource = "trade dealing range (SL to SSL)";
+  if ((poiTrack as POITrack) === "DECISIONAL") {
+    const decHigh = Math.max(...fibWindow.map((c) => c.high));
+    const decLow = Math.min(...fibWindow.map((c) => c.low));
+    if (decHigh > decLow && last.close >= decLow && last.close <= decHigh) {
+      swingHigh = decHigh;
+      swingLow = decLow;
+      pdSource = "MTF decisional dealing range";
+    }
+  }
+
+  // Fallback protection against identical or invalid bounds
+  if (swingHigh <= swingLow) {
+    swingHigh = Math.max(macroHigh, last.close * 1.01);
+    swingLow = Math.min(macroLow, last.close * 0.99);
   }
 
   const marketFib = fibLevel(last.close, swingHigh, swingLow);
