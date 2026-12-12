@@ -151,12 +151,63 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 export function detectBreakersAndIFVG(
   candles: Candle[],
   direction: Direction,
-  failedOBs: InstitutionalOB[]
+  failedOBs: InstitutionalOB[] = []
 ): { breakers: BreakerBlock[]; ifvgs: InversionFVG[]; unicorns: UnicornZone[] } {
   const breakers: BreakerBlock[] = [];
   const ifvgs: InversionFVG[] = [];
   const unicorns: UnicornZone[] = [];
 
+  // Diagrams 7 & 8: Detect Inversion FVGs (FVGs body-closed through in reverse)
+  if (candles.length >= 5) {
+    for (let i = 2; i < candles.length - 2; i++) {
+      const cPrev = candles[i - 1];
+      const cNext = candles[i + 1];
+
+      // Bearish FVG inverted to Bullish support
+      if (direction === "LONG" && cPrev.low > cNext.high) {
+        const fvgTop = cPrev.low;
+        const fvgBottom = cNext.high;
+        // Check if any subsequent candle body-closed cleanly above the FVG top
+        for (let j = i + 2; j < candles.length; j++) {
+          if (candles[j].close > fvgTop) {
+            ifvgs.push({
+              id: `IFVG_BULL_${candles[i].ts}`,
+              direction: "LONG",
+              high: fvgTop,
+              low: fvgBottom,
+              midpoint: (fvgTop + fvgBottom) / 2,
+              brokenAtTs: candles[j].ts,
+              mitigated: false,
+            });
+            break;
+          }
+        }
+      }
+
+      // Bullish FVG inverted to Bearish resistance
+      if (direction === "SHORT" && cNext.low > cPrev.high) {
+        const fvgTop = cNext.low;
+        const fvgBottom = cPrev.high;
+        // Check if any subsequent candle body-closed cleanly below the FVG bottom
+        for (let j = i + 2; j < candles.length; j++) {
+          if (candles[j].close < fvgBottom) {
+            ifvgs.push({
+              id: `IFVG_BEAR_${candles[i].ts}`,
+              direction: "SHORT",
+              high: fvgTop,
+              low: fvgBottom,
+              midpoint: (fvgTop + fvgBottom) / 2,
+              brokenAtTs: candles[j].ts,
+              mitigated: false,
+            });
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Diagrams 7 & 8: Breakers & Unicorn Model (Breaker + FVG overlap)
   for (const fob of failedOBs) {
     if (fob.direction !== direction) {
       const breakerHigh = fob.high;
