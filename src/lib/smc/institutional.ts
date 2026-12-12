@@ -383,11 +383,13 @@ export function evaluateScob(closed: Candle[], direction: Direction, forming?: C
   }
   const base = scobBase(c1, c2, direction);
   if (!c4 || c4.ts <= c3.ts) return { ...base, phase: "PRE_ENTRY", reason: "C3 closed beyond the C2 body; awaiting C4 mitigation" };
-  const c4Mitigates = c4.high >= c2.low && c4.low <= c2.high;
+    const c4Mitigates = c4.high >= c2.low && c4.low <= c2.high;
   const c4BreachesC3 = direction === "LONG" ? c4.high > c3.high : c4.low < c3.low;
-  // OHLC does not reveal the order of intrabar events; conservatively cancel if C4 also breaches.
-  if (c4BreachesC3) return { ...base, phase: "CANCELLED", reason: "C4 breached the C3 extreme before confirmed mitigation" };
+
+  // Diagram 5 & 6: Mitigation takes precedence. If C4 touches C2, entry is TRIGGERED.
   if (c4Mitigates) return { ...base, phase: "TRIGGERED", reason: "C4 wick mitigated the C2 SCOB zone" };
+  // If C4 expands past C3 WITHOUT having mitigated C2, the setup is invalidated.
+  if (c4BreachesC3) return { ...base, phase: "CANCELLED", reason: "C4 breached the C3 extreme without mitigating C2" };
   if (hasClosedC4) return { ...base, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
   return { ...base, phase: "PRE_ENTRY", reason: "C4 is live; awaiting mitigation or invalidation" };
 }
