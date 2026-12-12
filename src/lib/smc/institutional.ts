@@ -398,6 +398,21 @@ export function evaluateScob(closed: Candle[], direction: Direction, forming?: C
 // Timeframe-adaptive risk
 // ---------------------------------------------------------------------------------------
 
+/**
+ * Diagram 12: SL Trap Protection — checks if the stop anchor sits behind unmitigated Equal Highs / Equal Lows.
+ */
+export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direction: Direction, tolerancePips = 0.0002): boolean {
+  const recent = candles.slice(-20);
+  let touchCount = 0;
+  for (const c of recent) {
+    const price = direction === "LONG" ? c.low : c.high;
+    if (Math.abs(price - anchor) <= tolerancePips) {
+      touchCount++;
+    }
+  }
+  return touchCount >= 2; // ≥2 equal level touches form an EQH/EQL liquidity pool
+}
+
 /** Estimated bid/ask spread when no live quote is available (fraction of price). */
 export function estimatedSpread(price: number, symbol: string, assetType?: string): number {
   const s = symbol.toUpperCase();
