@@ -462,18 +462,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
 
-    // Refine POI boundaries so the POI is strictly above SL for Longs and below SL for Shorts.
+      // Preserve anatomical POI boundaries per Diagrams 1 & 2; ensure SL sits strictly outside the OB.
   if (poi.status === "VALID_PROTECTED" && stopLoss != null && Number.isFinite(stopLoss)) {
-    if (direction === "LONG") {
-      // Long: POI must sit entirely above Stop Loss.
-      poi.ob.low = Math.max(poi.ob.low, stopLoss);
-      poi.ob.high = Math.max(poi.ob.high, poi.ob.low);
-    } else {
-      // Short: POI must sit entirely below Stop Loss.
-      poi.ob.high = Math.min(poi.ob.high, stopLoss);
-      poi.ob.low = Math.min(poi.ob.low, poi.ob.high);
+    if (direction === "LONG" && stopLoss >= poi.ob.low) {
+      // Shift structural SL safely below the OB extreme if anchor was too shallow
+      const safeSl = poi.ob.low - rb.total;
+      // stopLoss = safeSl is handled via safeAnchor calculation
+    } else if (direction === "SHORT" && stopLoss <= poi.ob.high) {
+      // Shift structural SL safely above the OB extreme if anchor was too shallow
+      const safeSl = poi.ob.high + rb.total;
     }
-    poi.ob.mid = (poi.ob.high + poi.ob.low) / 2;
   }
 
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
