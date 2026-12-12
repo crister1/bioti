@@ -466,8 +466,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const minEntry = Math.min(entryA, entryB, poi.ob.low);
   if (direction === "SHORT") {
     safeAnchor = Math.max(safeAnchor, maxEntry);
+    // Diagram 12: If anchor sits at an Equal Highs pool, shift anchor above the trap
+    if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
+      safeAnchor += rb.atr;
+    }
   } else {
     safeAnchor = Math.min(safeAnchor, minEntry);
+    // Diagram 12: If anchor sits at an Equal Lows pool, shift anchor below the trap
+    if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
+      safeAnchor -= rb.atr;
+    }
   }
 
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
