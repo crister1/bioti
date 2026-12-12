@@ -496,7 +496,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-
+  // Diagrams 11 & 13: Compute Institutional Dealing Range & OTE (61.8% - 78.6%)
+  const dealingRange = calculateDealingRange(macroHigh, macroLow, last.close, direction);
+  
   // The active dealing range is anchored directly to the trade invalidation level (stopLoss)
   // expanding toward the opposing target liquidity pool.
   let swingHigh: number;
