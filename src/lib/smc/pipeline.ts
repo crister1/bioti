@@ -441,17 +441,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = riskBuffer(matrix, ltfCandles, views.mtf, spread);
 
-  // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme
+    // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const tapStart = poiTapIndex >= 0 ? poiTapIndex : tapFrom;
-  const reactionWin = ltfCandles.slice(tapStart);
+  const reactionWin = poiTapIndex >= 0 ? ltfCandles.slice(poiTapIndex) : [];
   const ltfReactionExtreme = reactionWin.length
     ? direction === "LONG"
       ? Math.min(...reactionWin.map((c) => c.low))
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
-  const safeAnchor =
+  let safeAnchor =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? raidExtreme
       : ltfTrigger === "SCOB" && scob.anchor != null
@@ -460,18 +459,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       ? ltfReactionExtreme
       : obExtreme;
 
-  const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
+  // Institutional Anchor Safety Guard (Diagram 12):
+  // For SHORT: safeAnchor MUST sit at or above the highest entry level and OB high.
+  // For LONG: safeAnchor MUST sit at or below the lowest entry level and OB low.
+  const maxEntry = Math.max(entryA, entryB, poi.ob.high);
+  const minEntry = Math.min(entryA, entryB, poi.ob.low);
+  if (direction === "SHORT") {
+    safeAnchor = Math.max(safeAnchor, maxEntry);
+  } else {
+    safeAnchor = Math.min(safeAnchor, minEntry);
+  }
 
-      // Preserve anatomical POI boundaries per Diagrams 1 & 2; ensure SL sits strictly outside the OB.
-  if (poi.status === "VALID_PROTECTED" && stopLoss != null && Number.isFinite(stopLoss)) {
-    if (direction === "LONG" && stopLoss >= poi.ob.low) {
-      // Shift structural SL safely below the OB extreme if anchor was too shallow
-      const safeSl = poi.ob.low - rb.total;
-      // stopLoss = safeSl is handled via safeAnchor calculation
-    } else if (direction === "SHORT" && stopLoss <= poi.ob.high) {
-      // Shift structural SL safely above the OB extreme if anchor was too shallow
-      const safeSl = poi.ob.high + rb.total;
-    }
+  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
+
+  // Final directional validation: Stop Loss MUST sit strictly outside entry and POI boundaries
+  if (direction === "LONG") {
+    stopLoss = Math.min(stopLoss, minEntry - rb.total);
+  } else {
+    stopLoss = Math.max(stopLoss, maxEntry + rb.total);
+  }
   }
 
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
