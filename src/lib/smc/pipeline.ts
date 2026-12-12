@@ -478,7 +478,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   } else {
     stopLoss = Math.max(stopLoss, maxEntry + rb.total);
   }
-  }
 
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
