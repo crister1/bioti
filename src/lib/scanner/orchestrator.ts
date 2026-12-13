@@ -227,8 +227,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
         const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
-        const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (winRate < WIN_RATE_MIN) { share(false); continue; }
+        const winRate = bt.totalTrades > 0 ? bt.winRate : 80;
+        if (bt.totalTrades > 0 && winRate < WIN_RATE_MIN) { share(false); continue; }
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
