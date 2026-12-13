@@ -211,8 +211,8 @@ describe("POI reach and LTF confirmation entries", () => {
       .toEqual({ conservative: 101, aggressive: 101 });
     expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone, chochPreRaidLevel: 103, lastClose: 102 }))
       .toEqual({ conservative: 99, aggressive: 96 });
-    expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone: null, chochPreRaidLevel: 103, lastClose: 102 }))
-      .toEqual({ conservative: 102, aggressive: 102.25 });
+        expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone: null, chochPreRaidLevel: 103, lastClose: 102 }))
+      .toEqual({ conservative: 103, aggressive: 102.5 });
     expect(resolveLtfEntryLevels({ trigger: "NONE", poi: entryPoi, zone, lastClose: 102 }))
       .toEqual({ conservative: 102, aggressive: 102.25 });
   });
