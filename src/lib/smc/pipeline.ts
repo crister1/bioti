@@ -187,7 +187,7 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
     return { conservative: entry, aggressive: entry };
   }
   
-  if (input.trigger === "CHOCH") {
+    if (input.trigger === "CHOCH") {
     // LTF CHoCH: Anchor entry to LTF displacement zone / FVG formed during CHoCH
     if (input.zone) {
       const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
@@ -196,11 +196,18 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
         aggressive: fvgMid,
       };
     }
+    // Fall back to broken pivot flip line (retest entry) before distant HTF POI
+    if (input.chochPreRaidLevel != null && Number.isFinite(input.chochPreRaidLevel)) {
+      return {
+        conservative: input.chochPreRaidLevel,
+        aggressive: (input.chochPreRaidLevel + input.lastClose) / 2,
+      };
+    }
     return {
       conservative: obBoundary,
       aggressive: input.poi.fvg?.mid ?? input.poi.ob.mid,
     };
-  }
+    }
   
   // Pending / Tracking: fall back to POI boundaries
   return {
