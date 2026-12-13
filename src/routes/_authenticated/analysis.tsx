@@ -321,7 +321,7 @@ function AnalysisPage() {
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-          <span>Confidence: <span className={analysis.confluence.total >= 75 ? "text-bull" : analysis.confluence.total >= 50 ? "text-warn" : "text-bear"}>{analysis.confluence.total >= 75 ? "HIGH" : analysis.confluence.total >= 50 ? "MED" : "LOW"}</span></span>
+             <span>Confidence: <span className={analysis.confluence.total >= 70 ? "text-bull" : analysis.confluence.total >= 50 ? "text-warn" : "text-bear"}>{analysis.confluence.total >= 70 ? "HIGH" : analysis.confluence.total >= 50 ? "MED" : "LOW"}</span></span>
         </div>
       </div>
 
