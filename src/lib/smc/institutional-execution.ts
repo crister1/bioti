@@ -28,9 +28,10 @@ export function evaluateLTFExecution(
   const c2 = ltfCandles[ltfCandles.length - 2];
   const c1 = ltfCandles[ltfCandles.length - 3];
 
-  // TRAP FILTER 3: Premature CHoCH before HTF POI tap
-  const poiTapped = ltfCandles.slice(-15).some(
-    (c) => c.low <= htfPoiHigh && c.high >= htfPoiLow
+    // TRAP FILTER 3: Premature CHoCH before HTF POI tap (30-bar reach with 0.5 ATR tolerance)
+  const poiTolerance = atr14 * 0.5;
+  const poiTapped = ltfCandles.slice(-30).some(
+    (c) => c.low <= htfPoiHigh + poiTolerance && c.high >= htfPoiLow - poiTolerance
   );
   if (!poiTapped) {
     return {
