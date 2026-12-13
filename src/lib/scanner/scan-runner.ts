@@ -182,8 +182,8 @@ async function monitor(onlyPreEntry = false) {
       }
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
       const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
-      const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-      if (winRate < WIN_RATE_MIN) {
+      const winRate = bt.totalTrades > 0 ? bt.winRate : s.winRate ?? 80;
+      if (bt.totalTrades > 0 && winRate < WIN_RATE_MIN) {
         await dropSetup(s);
         continue;
       }
