@@ -547,31 +547,32 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-  // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
+    // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
+  const minTargetR = Math.max(riskAmount * 1.5, atr14 * 2);
   let tp2: number;
   if (direction === "LONG") {
     const minTarget = Math.max(entryB, last.close);
     const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingHigh > minTarget
       ? swingHigh
       : Math.max(macroHigh, swingHigh, bslPool?.price ?? 0);
-    if (structTarget > minTarget) {
-      tp2 = structTarget;
+    if (structTarget > minTarget + minTargetR * 0.5) {
+      tp2 = Math.max(structTarget, entryB + minTargetR);
     } else {
       const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
-      tp2 = swingTarget ?? (bsl > minTarget ? bsl : entryB + Math.max(riskAmount * 2, atr14 * 3));
+      tp2 = swingTarget && swingTarget > entryB + minTargetR ? swingTarget : entryB + Math.max(riskAmount * 2, atr14 * 3);
     }
   } else {
     const maxTarget = Math.min(entryB, last.close);
     const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingLow < maxTarget
       ? swingLow
       : Math.min(macroLow, swingLow, sslPool?.price ?? Infinity);
-    if (structTarget < maxTarget) {
-      tp2 = structTarget;
+    if (structTarget < maxTarget - minTargetR * 0.5) {
+      tp2 = Math.min(structTarget, entryB - minTargetR);
     } else {
       const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
-      tp2 = swingTarget ?? (ssl < maxTarget ? ssl : entryB - Math.max(riskAmount * 2, atr14 * 3));
+      tp2 = swingTarget && swingTarget < entryB - minTargetR ? swingTarget : entryB - Math.max(riskAmount * 2, atr14 * 3);
     }
   }
   const tp1 = entryB + (tp2 - entryB) * 0.6;
