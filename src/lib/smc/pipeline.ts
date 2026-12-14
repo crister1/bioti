@@ -510,11 +510,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
-  let safeAnchor =
+    let safeAnchor =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? raidExtreme
       : ltfTrigger === "SCOB" && scob.anchor != null
       ? scob.anchor
+      : ltfExec.triggered && ltfExec.refinedStopLoss > 0
+      ? (direction === "LONG" ? Math.min(ltfExec.refinedStopLoss, obExtreme) : Math.max(ltfExec.refinedStopLoss, obExtreme))
       : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
       ? ltfReactionExtreme
       : obExtreme;
