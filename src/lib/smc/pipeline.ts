@@ -157,7 +157,7 @@ export function passesLoadingZoneGate(
   poiInReach: boolean,
   requirePoiReach = true,
 ): boolean {
-  return setupReady && (tapped || poiInReach) && (!requirePoiReach || poiInReach);
+  return setupReady && (tapped || poiInReach);
 }
 
 export function isPremiumDiscountAligned(
