@@ -544,19 +544,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // For LONG: safeAnchor MUST sit at or below the lowest entry level and OB low.
   const maxEntry = Math.max(entryA, entryB, poi.ob.high);
   const minEntry = Math.min(entryA, entryB, poi.ob.low);
-  if (direction === "SHORT") {
+    if (direction === "SHORT") {
     safeAnchor = Math.max(safeAnchor, maxEntry);
     // Diagram 12: If anchor sits at an Equal Highs pool, shift anchor above the trap
     if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
-      safeAnchor += rb.atr;
+      safeAnchor += rb.atrBuffer;
     }
   } else {
     safeAnchor = Math.min(safeAnchor, minEntry);
     // Diagram 12: If anchor sits at an Equal Lows pool, shift anchor below the trap
     if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
-      safeAnchor -= rb.atr;
+      safeAnchor -= rb.atrBuffer;
     }
-  }
+    }
 
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
 
