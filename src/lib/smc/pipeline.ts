@@ -391,9 +391,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extZone = latestZone(extremeSrc, direction);
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
 
-  let poiTrack: POITrack = "EXTREME";
+    let poiTrack: POITrack = "EXTREME";
   let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   let poiOrigin = extremeOrigin;
+
+  // Institutional Decisional Fallback:
+  // If the HTF Extreme POI is out of striking distance (>3× ATR) or invalid,
+  // rotate to the MTF Decisional POI so the engine captures internal range reversals.
+  const decPoi = structure.decisionalPois[direction];
+  const extReach = Math.abs(extremePoi.ob.mid - last.close);
+  const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
+  const extTapped = tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
+
+  if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
+    const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
+    const decTapped = tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
+    if (decInReach || decTapped) {
+      poiTrack = "DECISIONAL";
+      poi = { ...decPoi, ob: { ...decPoi.ob } };
+      poiOrigin = "MTF";
+    }
+  }
 
   // Protected High / Low of the HTF dealing range
   const levels = extLevels;
