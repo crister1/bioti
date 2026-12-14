@@ -52,10 +52,12 @@ export interface BacktestResult {
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
   tp2Hits: number;
-  /** Trades force-closed at market after the holding window expired. */
+    /** Trades force-closed at market after the holding window expired. */
   timedOutTrades: number;
   /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
   unfilledRunners: number;
+  winningTrades?: number;
+  losingTrades?: number;
 }
 
 export interface BacktestOptions {
