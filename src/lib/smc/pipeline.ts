@@ -285,6 +285,37 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   return input.btc ? applyBtcModifier(res, input) : res;
 }
 
+function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
+  const label = direction === "LONG" ? "Protected Low" : "Protected High";
+  const instOBs = detectInstitutionalOBs(candles, direction);
+  // Pick the most recent valid institutional OB that is not spent (tapCount <= 1)
+  const validOB = instOBs.filter((o) => o.isValid && !o.isSpent).at(-1);
+  if (validOB) {
+    const ob: OrderBlock = {
+      high: validOB.high,
+      low: validOB.low,
+      mid: validOB.midpoint,
+      direction,
+      ts: validOB.candle.ts,
+    };
+    const fvg: FairValueGap = {
+      high: validOB.fvg.top,
+      low: validOB.fvg.bottom,
+      mid: validOB.fvg.midpoint,
+      direction,
+      ts: validOB.candle.ts,
+    };
+    return {
+      ob,
+      fvg,
+      status: "VALID_PROTECTED",
+      label,
+      inducementPrice: validOB.sweepPrice,
+    };
+  }
+  return buildPOI(candles, direction);
+}
+
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
   const aggregated = buildTimeframeViews(matrix, ltfCandles);
