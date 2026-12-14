@@ -293,7 +293,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const signed = dir === "LONG" ? exit - entry : entry - exit;
     const r = signed / risk - fric;
     equity += r;
-    trades.push({
+        trades.push({
       ts: candles[fillIdx].ts,
       direction: dir,
       entry,
@@ -308,6 +308,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       timedOut: exitReason === "TIMEOUT",
       unfilledRunner: false,
       r,
+      pnlR: r,
+      barsHeld: exitIdx - fillIdx,
     });
     equityCurve.push({ ts: exitTs, equity });
     busyUntil = exitIdx;
