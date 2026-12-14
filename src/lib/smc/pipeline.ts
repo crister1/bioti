@@ -469,7 +469,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
   const poiInReach = isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
-  const priceAtPOI = tapped && poiInReach;
+  const priceAtPOI = tapped || poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
