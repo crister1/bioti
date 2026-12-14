@@ -454,12 +454,34 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-    // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB ----------
+      // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
+  const ltfExec = evaluateLTFExecution(
+    ltfCandles,
+    direction,
+    poi.ob.high,
+    poi.ob.low,
+    atr14
+  );
+
+  // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
+  const fakeScob = ltfExec.trapDetected === "FAKE_SCOB";
+  const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
+
+  // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB || Institutional Execution ----------
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
     htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = scobFired ? "SCOB" : chochQualified ? "CHOCH" : "NONE";
+  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
+  const chochFinal = chochQualified && !wickBreakOnly;
+
+  let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
+  if (ltfExec.triggered && htfPoiValid && priceAtPOI) {
+    ltfTrigger = ltfExec.model === "SCOB" ? "SCOB" : "CHOCH";
+  } else if (scobFired) {
+    ltfTrigger = "SCOB";
+  } else if (chochFinal) {
+    ltfTrigger = "CHOCH";
+  }
   const ltfConfirmed = ltfTrigger !== "NONE";
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
