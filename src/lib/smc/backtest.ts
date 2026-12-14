@@ -24,9 +24,11 @@ export interface BacktestTrade {
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
-  /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
+    /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
   unfilledRunner: boolean;
   r: number;
+  pnlR?: number;
+  barsHeld?: number;
 }
 
 export interface BacktestResult {
