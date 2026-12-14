@@ -1,4 +1,4 @@
-import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
+import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
