@@ -51,7 +51,7 @@ export const HIERARCHY_TFS: Record<HierarchyType, { macro: string; inter: string
 };
 
 const EPS = 1e-9;
-const EXECUTION_THRESHOLD = 75;
+const EXECUTION_THRESHOLD = 70;
 const RVOL_DECOUPLE = 2.0;
 
 export function btcFibLevel(s: BTCMacroState): number {
