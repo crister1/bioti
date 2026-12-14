@@ -322,11 +322,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Equity is accumulated in entry order but stamped with the exit time — sort so the
   // rendered curve is monotonic in time.
   equityCurve.sort((a, b) => a.ts - b.ts);
-  return {
+    return {
     trades,
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
+    winningTrades: wins.length,
+    losingTrades: losses.length,
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     signalsScored: scored,
