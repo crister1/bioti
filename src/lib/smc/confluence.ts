@@ -1,6 +1,6 @@
 import type { Candle, ConfluenceModule, Direction } from "./types";
 
-export const CONFLUENCE_THRESHOLD = 75;
+export const CONFLUENCE_THRESHOLD = 70;
 
 export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
   const modules: ConfluenceModule[] = [
