@@ -413,8 +413,8 @@ export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direct
 }
 
 /** Estimated bid/ask spread when no live quote is available (fraction of price). */
-export function estimatedSpread(price: number, symbol: string, assetType?: string): number {
-  const s = symbol.toUpperCase();
+export function estimatedSpread(price: number, symbol?: string, assetType?: string): number {
+  const s = (symbol ?? "EURUSD").toUpperCase();
   const t = assetType ?? (/(USDT|USDC|BTC|ETH)/.test(s) ? "crypto" : "forex");
   const bps = t === "crypto" ? 2 : /XAU|XAG|GOLD|SILVER|OIL|WTI|BCO|NATGAS/.test(s) || t === "commodity" ? 2.5 : t === "index" || t === "stock" ? 1.5 : 1;
   return price * bps * 1e-4;
