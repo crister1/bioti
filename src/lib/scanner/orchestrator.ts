@@ -8,7 +8,7 @@
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 
-export const CONFLUENCE_MIN = 75;
+export const CONFLUENCE_MIN = 70;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
