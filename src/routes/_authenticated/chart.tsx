@@ -343,7 +343,7 @@ function ChartPage() {
                 <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
-                {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
+                  {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥70 on a valid POI →{" "}
                 {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
