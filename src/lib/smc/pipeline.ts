@@ -461,7 +461,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
-  const poiTolerance = atr14 * 0.5;
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
   const tapFrom = Math.max(0, ltfCandles.length - 30);
   const poiTapIndex = tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom);
