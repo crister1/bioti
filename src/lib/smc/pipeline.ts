@@ -334,9 +334,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!structure) {
     const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
     structure = {
-      bias: resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
-      decisionalPois: { LONG: buildPOI(views.mtf, "LONG"), SHORT: buildPOI(views.mtf, "SHORT") },
-      extremePois: { LONG: buildPOI(extremeSrc, "LONG"), SHORT: buildPOI(extremeSrc, "SHORT") },
+            bias: resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
+      decisionalPois: { LONG: buildInstitutionalPOI(views.mtf, "LONG"), SHORT: buildInstitutionalPOI(views.mtf, "SHORT") },
+      extremePois: { LONG: buildInstitutionalPOI(extremeSrc, "LONG"), SHORT: buildInstitutionalPOI(extremeSrc, "SHORT") },
       extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
       decLevels: validateProtectedLevels(views.mtf),
       extLevels: validateProtectedLevels(extremeSrc),
