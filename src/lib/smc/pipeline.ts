@@ -724,13 +724,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
         : choch.message,
     },
-    {
+        {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
       passed: poi.status === "VALID_PROTECTED" && loadingZonePassed,
       detail: poi.status !== "VALID_PROTECTED"
         ? "no protected zone"
-        : !poiInReach && input.requirePoiReach !== false
+        : !loadingZonePassed && !liveInReach && input.requirePoiReach !== false
         ? "Price departed beyond POI striking distance"
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
