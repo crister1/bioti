@@ -305,12 +305,28 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       direction,
       ts: validOB.candle.ts,
     };
+        // Calculate first internal pullback pivot after displacement (Diagram 2); fallback to undefined
+    // so evaluateSetup1 extracts the genuine internal inducement pivot rather than the OB extreme.
+    let inducementPrice: number | undefined;
+    const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
+    if (obIdx >= 0) {
+      for (let i = obIdx + 2; i < candles.length - 1; i++) {
+        const p = candles[i - 1], c = candles[i], n = candles[i + 1];
+        if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low > validOB.high) {
+          inducementPrice = c.low;
+          break;
+        } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high < validOB.low) {
+          inducementPrice = c.high;
+          break;
+        }
+      }
+    }
     return {
       ob,
       fvg,
       status: "VALID_PROTECTED",
       label,
-      inducementPrice: validOB.sweepPrice,
+      inducementPrice,
     };
   }
   return buildPOI(candles, direction);
