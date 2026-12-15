@@ -671,11 +671,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const killzone = detectKillzone(last.ts);
 
+    // Striking distance for execution: once tapped, measure reach against the executable entry (entryB);
+  // otherwise measure reach against the POI midpoint.
+  const strikingLevel = tapped ? entryB : poi.ob.mid;
+  const liveEntryReach = Math.abs(strikingLevel - last.close);
+  const liveInReach = isPoiInReach(strikingLevel, last.close, atr14, input.requirePoiReach !== false);
+
   // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
   const loadingZonePassed = passesLoadingZoneGate(
     setupReady,
     tapped,
-    poiInReach,
+    liveInReach,
     input.requirePoiReach !== false,
   );
   const checklist: ChecklistRule[] = [
