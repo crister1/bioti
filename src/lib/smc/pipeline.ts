@@ -861,7 +861,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     entryAggressive: entryA,
     entryConservative: entryB,
     stopLoss,
-    inducement: { price: poi.inducementPrice ?? 0, state: sweep.swept ? "swept" : "pending" },
+        inducement: {
+      price: setupModel === "SETUP_1_INDUCED_OB" && setup1.idm ? setup1.idm : (poi.inducementPrice ?? 0),
+      state: (setupModel === "SETUP_1_INDUCED_OB" ? setup1.state === "AWAITING_LTF_CONFIRMATION" : sweep.swept) ? "swept" : "pending",
+    },
     tp1,
     tp2,
     bsl,
