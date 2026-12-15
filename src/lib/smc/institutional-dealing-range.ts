@@ -79,7 +79,7 @@ export function validateInducementBridge(
       return { hasInducement: false, level: 0, swept: false, isRetailTrap: true };
     }
 
-    const swept = recent.some((c) => c.low < idmLevel - 0.0001 && c.low >= poiLevel);
+        const swept = recent.some((c) => c.low < idmLevel - 0.0001);
     return {
       hasInducement: true,
       level: idmLevel,
