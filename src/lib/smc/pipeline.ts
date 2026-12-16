@@ -310,14 +310,21 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
     let inducementPrice: number | undefined;
     const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
     if (obIdx >= 0) {
-      for (let i = obIdx + 2; i < candles.length - 1; i++) {
+      const feedAtr = atr(candles, 14);
+      // Inducement must sit in close proximity (<= 3 ATR) within the initial 12-bar expansion leg
+      const maxBars = Math.min(candles.length - 1, obIdx + 12);
+      for (let i = obIdx + 2; i < maxBars; i++) {
         const p = candles[i - 1], c = candles[i], n = candles[i + 1];
         if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low > validOB.high) {
-          inducementPrice = c.low;
-          break;
+          if (c.low - validOB.high <= 3 * feedAtr) {
+            inducementPrice = c.low;
+            break;
+          }
         } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high < validOB.low) {
-          inducementPrice = c.high;
-          break;
+          if (validOB.low - c.high <= 3 * feedAtr) {
+            inducementPrice = c.high;
+            break;
+          }
         }
       }
     }
