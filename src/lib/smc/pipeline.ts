@@ -486,7 +486,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryReach = Math.abs(poi.ob.mid - last.close);
   const poiInReach = isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
   const priceAtPOI = tapped || poiInReach;
-  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
+  // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
+  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI && setupReady;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = evaluateLTFExecution(
@@ -508,18 +509,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
   const chochFinal = chochQualified && !wickBreakOnly;
 
+  // Price MUST sweep inducement (setupReady) before tracking / triggering any LTF confirmation
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (ltfExec.triggered && htfPoiValid && priceAtPOI) {
+  if (setupReady && ltfExec.triggered && htfPoiValid && priceAtPOI) {
     ltfTrigger = ltfExec.model === "SCOB" ? "SCOB" : "CHOCH";
-  } else if (scobFired) {
+  } else if (setupReady && scobFired) {
     ltfTrigger = "SCOB";
-  } else if (chochFinal) {
+  } else if (setupReady && chochFinal) {
     ltfTrigger = "CHOCH";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
-  const ltfDisplacementZone = latestZone(ltfCandles.slice(tapFrom), direction);
+  // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
+  const ltfDisplacementZone = (setupReady && ltfConfirmed) ? latestZone(ltfCandles.slice(tapFrom), direction) : undefined;
   const ltfEntries = resolveLtfEntryLevels({
     trigger: ltfTrigger,
     poi,
