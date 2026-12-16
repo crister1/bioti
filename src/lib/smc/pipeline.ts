@@ -165,8 +165,10 @@ export function isPremiumDiscountAligned(
   fibValid: boolean,
   marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  // Requires both the entry to be in directional Fib (Discount for LONG, Premium for SHORT)
-  return fibValid;
+  if (!fibValid) return false;
+  if (!marketZone) return fibValid;
+  // Rule 5: Cannot buy if live market is in PREMIUM, cannot sell if live market is in DISCOUNT
+  return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
 }
 
 export interface LtfEntryLevelsInput {
