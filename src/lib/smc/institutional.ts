@@ -235,20 +235,48 @@ export function evaluateSetup1(
     const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
-    let idm = poi.inducementPrice;
+        let idm = poi.inducementPrice;
+    let idmIdx = -1;
     if (idm == null || !Number.isFinite(idm)) {
-      // Fallback: first internal pullback pivot on this feed after the POI formed.
+      // Fallback: first internal pullback pivot on this feed within 12 bars of the POI
+      const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
+      for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
+        const prev = c[i - 1];
+        const cur = c[i];
+        const next = c[i + 1];
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low > poi.ob.high) {
+          idm = cur.low;
+          idmIdx = i;
+          break;
+        }
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high < poi.ob.low) {
+          idm = cur.high;
+          idmIdx = i;
+          break;
+        }
+      }
+    } else {
+      // Locate the exact bar where the provided IDM pivot was established
       for (let i = Math.max(startIdx + 1, 1); i < c.length - 1; i++) {
         const prev = c[i - 1];
         const cur = c[i];
         const next = c[i + 1];
-        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low > poi.ob.high) { idm = cur.low; break; }
-        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high < poi.ob.low) { idm = cur.high; break; }
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && Math.abs(cur.low - idm) <= pip * 2) {
+          idmIdx = i;
+          break;
+        }
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && Math.abs(cur.high - idm) <= pip * 2) {
+          idmIdx = i;
+          break;
+        }
       }
     }
     if (idm == null || !Number.isFinite(idm)) continue;
+
+    // A sweep and POI tap can only happen AFTER the IDM pivot was created
+    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : Math.max(startIdx + 1, 1);
     let idmHasBeenSwept = false;
-    for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
+    for (let i = sweepStart; i < c.length; i++) {
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
       if (idmSwept(idm, wick, direction, pip)) {
