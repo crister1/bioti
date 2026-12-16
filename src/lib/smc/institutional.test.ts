@@ -194,8 +194,9 @@ describe("POI reach and LTF confirmation entries", () => {
 
   it("requires both entry Fib and live market zone to align directionally", () => {
     expect(isPremiumDiscountAligned("LONG", true, "DISCOUNT")).toBe(true);
-    expect(isPremiumDiscountAligned("LONG", true, "PREMIUM")).toBe(true);
-    expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(true);
+    expect(isPremiumDiscountAligned("LONG", true, "PREMIUM")).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", true, "PREMIUM")).toBe(true);
     expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(false);
   });
 
