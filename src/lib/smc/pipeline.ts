@@ -899,6 +899,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     counterTrendReason: bias.counterTrendReason,
     fibLevel: marketFib,
     fibZone: marketZone,
+    dealingRange,
     checklist,
     confluence,
     rr,
