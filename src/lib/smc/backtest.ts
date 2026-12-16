@@ -246,50 +246,62 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let exitTs = candles[fillIdx].ts;
     let exitIdx = fillIdx;
     let tp1Touched = false;
+    let currentSl = sl;
     const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
     for (let j = fillIdx; j <= lastIdx; j++) {
       const c = candles[j];
       exitIdx = j;
       const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-      // A candle spanning both levels is resolved conservatively: SL first.
-      const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
       const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+      const slPrint = dir === "LONG" ? c.low <= currentSl : c.high >= currentSl;
+
       if (slPrint) {
-        // TP1 is still recorded as touched when the same candle also reached it.
+        if (tp1Touched) {
+          // Break even at TP1: if trade reverses to SL after touching TP1, trade is STILL a WIN (banked TP1)
+          exitReason = "TP1"; exit = tp1; exitTs = c.ts; break;
+        }
         if (tp1Print) tp1Touched = true;
         exitReason = "SL"; exit = sl; exitTs = c.ts; break;
       }
       if (tp1Print) {
         tp1Touched = true;
-        // Fast timeframes bank TP1 as the win; slower matrices keep running to TP2.
-        if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+        currentSl = entry; // Move Stop Loss to Break Even once TP1 is hit
       }
       if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
     }
     if (!exitReason) {
-      // Neither level printed inside the holding window. The slot is still released at the
-      // window end (busyUntil = lastIdx) so later setups aren't blocked, but the trade is
-      // tracked forward and attributed to whichever of SL / TP1 / TP2 price reaches first.
+      // Neither level printed inside the holding window: release the slot but track to TP2 or BE
       const releaseIdx = Math.min(lastIdx, candles.length - 1);
       for (let j = releaseIdx + 1; j < candles.length; j++) {
         const c = candles[j];
-        const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
         const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
-        if (slPrint) { if (tp1Print) tp1Touched = true; exitReason = "SL"; exit = sl; exitTs = c.ts; break; }
-        if (tp1Print) {
+        if (tp1Print && !tp1Touched) {
           tp1Touched = true;
-          if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+          currentSl = entry; // Move Stop Loss to Break Even
+        }
+        const slPrint = dir === "LONG" ? c.low <= currentSl : c.high >= currentSl;
+        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+        if (slPrint) {
+          if (tp1Touched) {
+            exitReason = "TP1"; exit = tp1; exitTs = c.ts; break;
+          }
+          if (tp1Print) tp1Touched = true;
+          exitReason = "SL"; exit = sl; exitTs = c.ts; break;
         }
         if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
       }
       if (!exitReason) {
-        // Dataset ended before any level printed — close at the last available price.
-        const closeCandle = candles[candles.length - 1];
-        exit = closeCandle.close;
-        exitTs = closeCandle.ts;
-        exitReason = "TIMEOUT";
-        timedOut++;
+        if (tp1Touched) {
+          exitReason = "TP1";
+          exit = tp1;
+          exitTs = candles[releaseIdx].ts;
+        } else {
+          const closeCandle = candles[candles.length - 1];
+          exit = closeCandle.close;
+          exitTs = closeCandle.ts;
+          exitReason = "TIMEOUT";
+          timedOut++;
+        }
       }
       exitIdx = releaseIdx;
     }
