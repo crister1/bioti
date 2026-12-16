@@ -617,14 +617,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-  // Diagrams 11 & 13: Compute Institutional Dealing Range & OTE (61.8% - 78.6%)
-  const dealingRange = calculateDealingRange(macroHigh, macroLow, last.close, direction);
+  // Diagrams 11, 13 & 14: Anchor Dealing Range to active institutional protected swings first
+  const protectedHigh = structure.extLevels.protectedHigh?.price ?? structure.decLevels.protectedHigh?.price;
+  const protectedLow = structure.extLevels.protectedLow?.price ?? structure.decLevels.protectedLow?.price;
+  const hasProtectedRange = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow
+    && last.close >= protectedLow && last.close <= protectedHigh;
+
+  const activeHigh = hasProtectedRange ? protectedHigh! : macroHigh;
+  const activeLow = hasProtectedRange ? protectedLow! : macroLow;
+  const dealingRange = calculateDealingRange(activeHigh, activeLow, last.close, direction);
   
-    // Diagrams 11, 13 & 14: The active dealing range is anchored to structural swing points
-  // (External Dealing Range High & Low), NEVER to stop loss!
-  let swingHigh = macroHigh;
-  let swingLow = macroLow;
-  let pdSource = "macro dealing range";
+  let swingHigh = activeHigh;
+  let swingLow = activeLow;
+  let pdSource = hasProtectedRange ? "protected structural range" : "macro dealing range";
 
   if ((poiTrack as POITrack) === "DECISIONAL") {
     const decHigh = Math.max(...fibWindow.map((c) => c.high));
