@@ -177,6 +177,7 @@ export interface LtfEntryLevelsInput {
   zone: SMCZone | null;
   scobEntry?: number | undefined;
   chochPreRaidLevel?: number | undefined;
+  ltfExecEntry?: number | undefined;
   lastClose: number;
 }
 
