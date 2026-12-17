@@ -690,7 +690,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       tp2 = swingTarget && swingTarget < entryB - minTargetR ? swingTarget : entryB - Math.max(riskAmount * 2, atr14 * 3);
     }
   }
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
+    // Lock in TP1 at 1.0R to 1.5R internal structural banking target to trigger breakeven early
+  const tp1 = direction === "LONG"
+    ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
+    : Math.max(entryB - (entryB - tp2) * 0.6, entryB - riskAmount * 1.5);
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
