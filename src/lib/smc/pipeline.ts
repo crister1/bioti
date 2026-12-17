@@ -190,7 +190,14 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
     return { conservative: entry, aggressive: entry };
   }
   
-    if (input.trigger === "CHOCH") {
+        if (input.trigger === "CHOCH") {
+    // Institutional FVG Consequent Encroachment / Breaker retest limit entry
+    if (input.ltfExecEntry != null && Number.isFinite(input.ltfExecEntry) && input.ltfExecEntry > 0) {
+      return {
+        conservative: input.ltfExecEntry,
+        aggressive: input.ltfExecEntry,
+      };
+    }
     // LTF CHoCH: Anchor entry to LTF displacement zone / FVG formed during CHoCH
     if (input.zone) {
       const fvgMid = (input.zone.fvg.high + input.zone.fvg.low) / 2;
