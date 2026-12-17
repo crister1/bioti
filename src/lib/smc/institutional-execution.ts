@@ -136,16 +136,42 @@ export function evaluateLTFExecution(
         };
       }
 
-      if (bodyClosed) {
-        const entry = (last.close + sweepCandleLow) / 2;
+            if (bodyClosed) {
+        // Enforce FVG in the displacement leg (Diagrams 3 & 4)
+        let fvgMid = 0;
+        let fvgFound = false;
+        const len = ltfCandles.length;
+        for (let i = len - 1; i >= len - 3 && i >= 2; i--) {
+          const cPrev = ltfCandles[i - 2];
+          const cCurr = ltfCandles[i];
+          if (cCurr.low > cPrev.high) {
+            fvgFound = true;
+            fvgMid = (cPrev.high + cCurr.low) / 2;
+            break;
+          }
+        }
+
+        if (!fvgFound) {
+          return {
+            triggered: false,
+            model: "NONE",
+            entryPrice: 0,
+            refinedStopLoss: 0,
+            structuralStopLoss: 0,
+            trapDetected: "WICK_BREAK_ONLY",
+            detail: "Rejected CHoCH: Displacement lacks Fair Value Gap (FVG)",
+          };
+        }
+
+        const refinedSL = Math.min(sweepCandleLow, htfPoiLow) - atr14 * 0.5;
         return {
           triggered: true,
           model: "CHOCH_FVG",
-          entryPrice: entry,
-          refinedStopLoss: sweepCandleLow - atr14 * 0.15,
-          structuralStopLoss: sweepCandleLow - atr14 * 0.5,
+          entryPrice: fvgMid,
+          refinedStopLoss: refinedSL,
+          structuralStopLoss: htfPoiLow - atr14 * 0.5,
           trapDetected: "NONE",
-          detail: "Valid CHoCH + FVG confirmed with body-close displacement",
+          detail: "Valid CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
         };
       }
     }
@@ -177,49 +203,78 @@ export function evaluateLTFExecution(
       }
 
       if (bodyClosed) {
-        const entry = (last.close + sweepCandleHigh) / 2;
+        // Enforce Bearish displacement FVG
+        let fvgMid = 0;
+        let fvgFound = false;
+        const len = ltfCandles.length;
+        for (let i = len - 1; i >= len - 3 && i >= 2; i--) {
+          const cPrev = ltfCandles[i - 2];
+          const cCurr = ltfCandles[i];
+          if (cPrev.low > cCurr.high) {
+            fvgFound = true;
+            fvgMid = (cPrev.low + cCurr.high) / 2;
+            break;
+          }
+        }
+
+        if (!fvgFound) {
+          return {
+            triggered: false,
+            model: "NONE",
+            entryPrice: 0,
+            refinedStopLoss: 0,
+            structuralStopLoss: 0,
+            trapDetected: "WICK_BREAK_ONLY",
+            detail: "Rejected Bearish CHoCH: Displacement lacks Fair Value Gap (FVG)",
+          };
+        }
+
+        const refinedSL = Math.max(sweepCandleHigh, htfPoiHigh) + atr14 * 0.5;
         return {
           triggered: true,
           model: "CHOCH_FVG",
-          entryPrice: entry,
-          refinedStopLoss: sweepCandleHigh + atr14 * 0.15,
-          structuralStopLoss: sweepCandleHigh + atr14 * 0.5,
+          entryPrice: fvgMid,
+          refinedStopLoss: refinedSL,
+          structuralStopLoss: htfPoiHigh + atr14 * 0.5,
           trapDetected: "NONE",
-          detail: "Valid Bearish CHoCH + FVG confirmed with body-close displacement",
+          detail: "Valid Bearish CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
         };
       }
     }
   }
 
-  // MODEL 3 & 4: UNICORN (Breaker + FVG) & INVERSION FVG (IFVG)
-  const recentCandles = ltfCandles.slice(-10);
-  for (let idx = recentCandles.length - 1; idx >= 2; idx--) {
-    const c = recentCandles[idx];
-    // Retest of an inverted level within the POI
-    if (direction === "LONG" && c.low <= htfPoiHigh && c.close >= htfPoiLow) {
-      if (last.close > c.high) {
-        return {
-          triggered: true,
-          model: "UNICORN",
-          entryPrice: (c.high + c.low) / 2,
-          refinedStopLoss: c.low - atr14 * 0.2,
-          structuralStopLoss: htfPoiLow - atr14 * 0.5,
-          trapDetected: "NONE",
-          detail: "Unicorn Model confirmed: Breaker / Inversion FVG retested with displacement",
-        };
-      }
-    } else if (direction === "SHORT" && c.high >= htfPoiLow && c.close <= htfPoiHigh) {
-      if (last.close < c.low) {
-        return {
-          triggered: true,
-          model: "UNICORN",
-          entryPrice: (c.high + c.low) / 2,
-          refinedStopLoss: c.high + atr14 * 0.2,
-          structuralStopLoss: htfPoiHigh + atr14 * 0.5,
-          trapDetected: "NONE",
-          detail: "Bearish Unicorn Model confirmed: Breaker / Inversion FVG retested with displacement",
-        };
-      }
+  // MODEL 3 & 4: UNICORN (Breaker + FVG) & INVERSION FVG (IFVG) (Diagrams 7 & 8)
+  const { ifvgs, unicorns } = detectBreakersAndIFVG(ltfCandles, direction);
+
+  if (unicorns.length > 0) {
+    const uni = unicorns[unicorns.length - 1];
+    const tapped = last.low <= uni.high && last.high >= uni.low;
+    if (tapped && (direction === "LONG" ? last.close > last.open : last.close < last.open)) {
+      return {
+        triggered: true,
+        model: "UNICORN",
+        entryPrice: (uni.high + uni.low) / 2,
+        refinedStopLoss: direction === "LONG" ? Math.min(uni.low, htfPoiLow) - atr14 * 0.5 : Math.max(uni.high, htfPoiHigh) + atr14 * 0.5,
+        structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
+        trapDetected: "NONE",
+        detail: "Unicorn Model confirmed: Breaker + FVG confluence retested with displacement",
+      };
+    }
+  }
+
+  if (ifvgs.length > 0) {
+    const ifvg = ifvgs[ifvgs.length - 1];
+    const tapped = last.low <= ifvg.high && last.high >= ifvg.low;
+    if (tapped && (direction === "LONG" ? last.close > last.open : last.close < last.open)) {
+      return {
+        triggered: true,
+        model: "IFVG",
+        entryPrice: ifvg.midpoint,
+        refinedStopLoss: direction === "LONG" ? Math.min(ifvg.low, htfPoiLow) - atr14 * 0.5 : Math.max(ifvg.high, htfPoiHigh) + atr14 * 0.5,
+        structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
+        trapDetected: "NONE",
+        detail: "Inversion FVG (IFVG) confirmed: Inverted gap retested with displacement",
+      };
     }
   }
   
