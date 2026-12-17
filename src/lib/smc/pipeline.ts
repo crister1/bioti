@@ -540,12 +540,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
   const ltfDisplacementZone = (setupReady && ltfConfirmed) ? latestZone(ltfCandles.slice(tapFrom), direction) : undefined;
-  const ltfEntries = resolveLtfEntryLevels({
+    const ltfEntries = resolveLtfEntryLevels({
     trigger: ltfTrigger,
     poi,
     zone: ltfDisplacementZone,
     scobEntry,
     chochPreRaidLevel: choch.preRaidLevel,
+    ltfExecEntry: ltfExec.triggered && ltfExec.entryPrice > 0 ? ltfExec.entryPrice : undefined,
     lastClose: last.close,
   });
   const entryA = ltfEntries.aggressive;
