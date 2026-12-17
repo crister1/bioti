@@ -46,20 +46,20 @@ export function evaluateLTFExecution(
     };
   }
 
-  // MODEL 2: SINGLE CANDLE ORDER BLOCK (SCOB)
+    // MODEL 2: SINGLE CANDLE ORDER BLOCK (SCOB)
   if (direction === "LONG") {
     const c1Swept = c1.low < ltfCandles[ltfCandles.length - 4].low - 0.0001;
     const c2Engulfing = c2.close > c1.high;
 
     if (c1Swept && c2Engulfing) {
       const scobEntry = (c1.high + c1.low) / 2;
-      const refinedSL = c1.low - atr14 * 0.2;
+      const refinedSL = Math.min(c1.low, htfPoiLow) - atr14 * 0.5;
       return {
         triggered: true,
         model: "SCOB",
         entryPrice: scobEntry,
         refinedStopLoss: refinedSL,
-        structuralStopLoss: c1.low - atr14 * 0.5,
+        structuralStopLoss: htfPoiLow - atr14 * 0.5,
         trapDetected: "NONE",
         detail: "Single Candle Order Block (SCOB) confirmed on LTF",
       };
@@ -81,13 +81,13 @@ export function evaluateLTFExecution(
 
     if (c1Swept && c2Engulfing) {
       const scobEntry = (c1.high + c1.low) / 2;
-      const refinedSL = c1.high + atr14 * 0.2;
+      const refinedSL = Math.max(c1.high, htfPoiHigh) + atr14 * 0.5;
       return {
         triggered: true,
         model: "SCOB",
         entryPrice: scobEntry,
         refinedStopLoss: refinedSL,
-        structuralStopLoss: c1.high + atr14 * 0.5,
+        structuralStopLoss: htfPoiHigh + atr14 * 0.5,
         trapDetected: "NONE",
         detail: "Bearish Single Candle Order Block (SCOB) confirmed on LTF",
       };
