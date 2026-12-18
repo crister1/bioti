@@ -13,6 +13,7 @@ The corrected backtester is intentionally stricter than the legacy simulation.
 | Entry distance | ≤ 3.0 LTF ATR | Avoids chasing stale/far-away entries. |
 | Stop distance | 0.5–3.0 LTF ATR | Rejects unusually tight or excessively wide stop geometry. |
 | Net TP2 reward | ≥ 1.5R after modeled friction | Avoids targets that cannot pay for the risk and costs. |
+| TP2 distance | ≤ 8.0 LTF ATR | Rejects structurally overextended targets unlikely to be reached within the execution horizon. |
 | Friction share | ≤ 15% of gross TP2 reward | Rejects setups whose spread and fees consume too much of the opportunity. |
 
 These are configurable through `BacktestOptions`. They are diagnostic starting thresholds, not optimized values.
@@ -28,7 +29,7 @@ These are configurable through `BacktestOptions`. They are diagnostic starting t
 
 ## Loss analysis
 
-Each trade stores its LTF model, HTF bias, bias timeframe, POI track, confluence score, entry distance in ATR, stop distance in ATR, gross target R, friction R, TP1 partial R and realized gross R.
+Each trade stores its LTF model, HTF bias, bias timeframe, POI track, confluence score, entry distance in ATR, stop distance in ATR, gross target R, target distance in ATR, friction R, TP1 partial R and realized gross R.
 
 `diagnoseBacktestTrades()` groups results by LTF model, HTF bias, POI track and exit reason, and surfaces negative-net and cost-heavy trades.
 
