@@ -39,6 +39,7 @@ export interface BacktestTrade {
   entryDistanceAtr?: number;
   stopDistanceAtr?: number;
   grossTargetR?: number;
+  targetDistanceAtr?: number;
   frictionR?: number;
   tp1PartialR?: number;
   realizedGrossR?: number;
@@ -107,6 +108,7 @@ export interface BacktestOptions {
   minStopDistanceAtr?: number;
   maxStopDistanceAtr?: number;
   minNetTargetR?: number;
+  maxTargetDistanceAtr?: number;
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
@@ -175,6 +177,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const maxStopDistanceAtr = opts.maxStopDistanceAtr ?? 3;
   const minNetTargetR = opts.minNetTargetR ?? 1.5;
+  const maxTargetDistanceAtr = opts.maxTargetDistanceAtr ?? 8;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
   const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
   /**
@@ -257,8 +260,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
     const grossTargetR = Math.abs(tp - entry) / risk;
+    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
-    if (netTargetR < minNetTargetR) { rejectedTargetReward++; continue; }
+    if (netTargetR < minNetTargetR || targetDistanceAtr > maxTargetDistanceAtr) { rejectedTargetReward++; continue; }
     if (grossTargetR > 0 && fric / grossTargetR > maxFrictionShareOfTarget) { rejectedFriction++; continue; }
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
@@ -396,6 +400,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       entryDistanceAtr,
       stopDistanceAtr,
       grossTargetR,
+      targetDistanceAtr,
       frictionR: fric,
       tp1PartialR,
       realizedGrossR,
