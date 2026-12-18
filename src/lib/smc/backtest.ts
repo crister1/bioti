@@ -313,10 +313,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (fillIdx < 0 && runnerIdx >= 0) {
       noFill++;
       unfilledRunners++;
+      seenSetups.add(setupKey); // the setup expired without a fill after price ran to target
       busyUntil = runnerIdx;
       continue;
     }
-    if (fillIdx < 0) { noFill++; continue; }
+    if (fillIdx < 0) {
+      noFill++;
+      seenSetups.add(setupKey); // the configured fill window elapsed (or pre-entry invalidation fired)
+      continue;
+    }
 
     let exitReason: ExitReason | null = null;
     let exit = entry;
