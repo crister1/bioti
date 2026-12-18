@@ -10,7 +10,8 @@ import type { BacktestResult, BacktestTrade } from "./backtest";
  * API can return in one call, and stats are recomputed from the accumulated ledger.
  */
 
-const PREFIX = "bioti.bt.v1";
+// v2 intentionally isolates corrected net-P&L semantics from legacy v1 ledgers.
+const PREFIX = "bioti.bt.v2";
 const MAX_TRADES = 5000;
 
 export interface CachedLedger {
@@ -59,8 +60,9 @@ export function statsFromTrades(
   },
 ): BacktestResult {
   const sorted = [...trades].sort((a, b) => a.ts - b.ts);
-  const wins = sorted.filter((t) => t.outcome === "WIN");
-  const losses = sorted.filter((t) => t.outcome === "LOSS");
+  // Re-derive outcomes from realized net R; never trust a stale cached outcome label.
+  const wins = sorted.filter((t) => Number.isFinite(t.r) && t.r > 0);
+  const losses = sorted.filter((t) => !Number.isFinite(t.r) || t.r <= 0);
   const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
   const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
   let equity = 0;
