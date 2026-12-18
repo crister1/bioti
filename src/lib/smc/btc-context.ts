@@ -23,7 +23,7 @@ export function needsBtcFilter(symbol: string, assetType?: string): boolean {
 
 async function loadTf(tf: string, limit: number, fetchOhlcv: Fetcher): Promise<Candle[]> {
   const hit = cache.get(tf);
-  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= Math.min(limit, 200)) return hit.candles;
+  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= limit) return hit.candles;
   const p0 = inflight.get(tf);
   if (p0) return p0;
   const p = fetchOhlcv({ data: { symbol: "BTC/USDT", assetType: "crypto", timeframe: tf, limit } })
