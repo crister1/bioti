@@ -4,7 +4,7 @@ import { runBacktest } from "../src/lib/smc/backtest";
 import type { Candle, Timeframe } from "../src/lib/smc/types";
 
 const DAYS = Number(process.env.BACKTEST_DAYS ?? 90);
-const MAX_EVALUATIONS = Number(process.env.BACKTEST_MAX_EVALUATIONS ?? 4500);
+const MAX_EVALUATIONS = Number(process.env.BACKTEST_MAX_EVALUATIONS ?? 1200);
 const now = Date.now();
 
 function makeCandles(symbol: string, timeframe: Timeframe, count: number, seed: number): Candle[] {
