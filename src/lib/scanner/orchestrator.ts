@@ -189,11 +189,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             continue;
           }
         }
-        metrics.apiCalls = apiCalls.n;
+                metrics.apiCalls = apiCalls.n;
         const [ltf, mtf, htf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } })),
         ]);
 
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
