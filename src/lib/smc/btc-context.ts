@@ -43,11 +43,11 @@ export async function loadBtcCandles(
   fetchOhlcv: Fetcher,
   limits: { micro?: number; inter?: number; macro?: number } = {},
 ): Promise<BTCCandles | undefined> {
-  const [micro, inter, macro] = await Promise.all([
-    loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv),
-    loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv),
-    loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv),
-  ]);
+  // Keep provider traffic serialized. This is especially important during
+  // an exclusive historical backtest fetch window.
+  const micro = await loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv);
+  const inter = await loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv);
+  const macro = await loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv);
   if (macro.length < 30 || micro.length < 30) return undefined;
   return { macro, inter, micro };
 }
