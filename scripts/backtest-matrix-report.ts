@@ -8,6 +8,12 @@ const SELECTED_SYMBOL = process.env.BACKTEST_SYMBOL;
 const SELECTED_MATRIX = process.env.BACKTEST_MATRIX;
 const SELECTED_MODE = process.env.BACKTEST_MODE;
 const now = Date.now();
+const VALID_SYMBOLS = ["BTCUSDT", "XAUUSD"] as const;
+const VALID_MODES = ["strict", "frequency"] as const;
+if (!Number.isInteger(DAYS) || DAYS < 1 || DAYS > 365) throw new Error("BACKTEST_DAYS must be an integer from 1 to 365");
+if (SELECTED_SYMBOL && !VALID_SYMBOLS.includes(SELECTED_SYMBOL as typeof VALID_SYMBOLS[number])) throw new Error(`Unsupported BACKTEST_SYMBOL: ${SELECTED_SYMBOL}`);
+if (SELECTED_MATRIX && !ALL_MATRICES.some((matrix) => matrix.name === SELECTED_MATRIX)) throw new Error(`Unsupported BACKTEST_MATRIX: ${SELECTED_MATRIX}`);
+if (SELECTED_MODE && !VALID_MODES.includes(SELECTED_MODE as typeof VALID_MODES[number])) throw new Error(`Unsupported BACKTEST_MODE: ${SELECTED_MODE}`);
 
 function makeCandles(symbol: string, count: number, seed: number): Candle[] {
   const interval = 60_000;
@@ -149,7 +155,7 @@ for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"
   }
 }
 
-const generatedAt = new Date().toISOString();
+if (rows.length === 0) throw new Error("No backtest rows generated; check matrix selectors.");\nconst expectedRows = (SELECTED_SYMBOL ? 1 : 2) * (SELECTED_MATRIX ? 1 : 4) * (SELECTED_MODE ? 1 : 2);\nif (rows.length !== expectedRows) throw new Error(`Expected ${expectedRows} diagnostic rows, received ${rows.length}`);\nconst generatedAt = new Date().toISOString();
 const payload = {
   generatedAt,
   dataType: "deterministic synthetic OHLCV; not exchange history",
@@ -163,8 +169,8 @@ mkdirSync("artifacts", { recursive: true });
 writeFileSync("artifacts/backtest-matrix-diagnostic.json", JSON.stringify(payload, null, 2));
 
 const header = [
-  "| Symbol | Matrix (LTF/MTF/HTF) | Mode | Evaluations | Trades | Win rate | Avg R | PF | Avg score | Max score | Below 70 | HTF rejects | POI rejects | LTF rejects | No fill |",
-  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+  "| Symbol | Matrix (LTF/MTF/HTF) | Mode | Evaluations | Trades | Win rate | Avg R | PF | Avg score | Max score | Below 70 | HTF rejects | POI rejects | LTF rejects | Entry rejects | Stop rejects | Target rejects | Friction rejects | No fill |",
+  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
 ];
 const body = rows.map((r) => [
   r.symbol,
