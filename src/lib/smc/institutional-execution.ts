@@ -212,41 +212,7 @@ export function evaluateLTFExecution(
     }
   }
 
-  // MODEL 3 & 4: UNICORN (Breaker + FVG) & INVERSION FVG (IFVG) (Diagrams 7 & 8)
-  const { ifvgs, unicorns } = detectBreakersAndIFVG(ltfCandles, direction);
-
-  if (unicorns.length > 0) {
-    const uni = unicorns[unicorns.length - 1];
-    const tapped = last.low <= uni.high && last.high >= uni.low;
-    if (tapped && (direction === "LONG" ? last.close > last.open : last.close < last.open)) {
-      return {
-        triggered: true,
-        model: "UNICORN",
-        entryPrice: (uni.high + uni.low) / 2,
-        refinedStopLoss: direction === "LONG" ? Math.min(uni.low, htfPoiLow) - atr14 * 0.5 : Math.max(uni.high, htfPoiHigh) + atr14 * 0.5,
-        structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
-        trapDetected: "NONE",
-        detail: "Unicorn Model confirmed: Breaker + FVG confluence retested with displacement",
-      };
-    }
-  }
-
-  if (ifvgs.length > 0) {
-    const ifvg = ifvgs[ifvgs.length - 1];
-    const tapped = last.low <= ifvg.high && last.high >= ifvg.low;
-    if (tapped && (direction === "LONG" ? last.close > last.open : last.close < last.open)) {
-      return {
-        triggered: true,
-        model: "IFVG",
-        entryPrice: ifvg.midpoint,
-        refinedStopLoss: direction === "LONG" ? Math.min(ifvg.low, htfPoiLow) - atr14 * 0.5 : Math.max(ifvg.high, htfPoiHigh) + atr14 * 0.5,
-        structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
-        trapDetected: "NONE",
-        detail: "Inversion FVG (IFVG) confirmed: Inverted gap retested with displacement",
-      };
-    }
-  }
-  
+    // UNICORN & IFVG DEACTIVATED — execution is strictly limited to Body-Closed CHoCH + FVG and 4-Bar SCOB
   return {
     triggered: false,
     model: "NONE",
@@ -254,6 +220,6 @@ export function evaluateLTFExecution(
     refinedStopLoss: 0,
     structuralStopLoss: 0,
     trapDetected: "NONE",
-    detail: "Awaiting valid LTF confirmation inside POI",
+    detail: "Awaiting valid LTF confirmation inside POI (Body-Closed CHoCH + Displacement FVG or Strict 4-Bar SCOB)",
   };
           }
