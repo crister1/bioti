@@ -1,6 +1,6 @@
 import { Candle, Direction } from "./types";
 import { LTFConfirmationResult, TrapType } from "./institutional-types";
-import { detectBreakersAndIFVG } from "./institutional-zones";
+import { evaluateScob } from "./institutional";
 
 /**
  * Evaluates the 4 Institutional Execution Models inside the HTF POI
