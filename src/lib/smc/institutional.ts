@@ -237,25 +237,33 @@ export function evaluateSetup1(
     if (startIdx < 0) continue;
         let idm = poi.inducementPrice;
     let idmIdx = -1;
-    if (idm == null || !Number.isFinite(idm)) {
-      // Fallback: first internal pullback pivot on this feed within 12 bars of the POI
+        if (idm == null || !Number.isFinite(idm)) {
+      // Inducement: any swing that touched or almost touched the aggressive Layer A OB (FVG / outer edge)
+      const layerA = poi.fvg
+        ? (direction === "LONG" ? poi.fvg.high : poi.fvg.low)
+        : (direction === "LONG" ? poi.ob.high : poi.ob.low);
       const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
       for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
         const prev = c[i - 1];
         const cur = c[i];
         const next = c[i + 1];
-        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low > poi.ob.high) {
-          idm = cur.low;
-          idmIdx = i;
-          break;
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
+          if (cur.low <= layerA + pip * 10) {
+            idm = cur.low;
+            idmIdx = i;
+            break;
+          }
         }
-        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high < poi.ob.low) {
-          idm = cur.high;
-          idmIdx = i;
-          break;
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
+          if (cur.high >= layerA - pip * 10) {
+            idm = cur.high;
+            idmIdx = i;
+            break;
+          }
         }
       }
-    } else {
+        }
+    else {
       // Locate the exact bar where the provided IDM pivot was established
       for (let i = Math.max(startIdx + 1, 1); i < c.length - 1; i++) {
         const prev = c[i - 1];
