@@ -293,15 +293,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const fillLimit = scobPre ? 1 : fillWindow;
     const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
 
-    // If candle i already traded through TP2 before fill, setup is abandoned as an unfilled runner
-    if (tp2Reached(candles[i])) {
-      noFill++;
-      unfilledRunners++;
-      busyUntil = i;
-      continue;
-    }
-
-    for (let j = i + 1; j < Math.min(i + 1 + fillLimit, candles.length); j++) {
+    // Candle i is the first fully forward candle after the signal cutoff.
+    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
       const c = candles[j];
       // TP2 is the sole pre-fill invalidation barrier
       if (tp2Reached(c)) { runnerIdx = j; break; }
