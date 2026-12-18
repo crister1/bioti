@@ -79,6 +79,11 @@ export interface BacktestResult {
   rejectedStopGeometry?: number;
   rejectedTargetReward?: number;
   rejectedFriction?: number;
+  rejectedConfluence?: number;
+  rejectedPoiTap?: number;
+  confluenceScoreSum?: number;
+  confluenceScoreMax?: number;
+  confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
 }
 
 export interface BacktestOptions {
@@ -168,6 +173,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let rejectedStopGeometry = 0;
   let rejectedTargetReward = 0;
   let rejectedFriction = 0;
+  let rejectedConfluence = 0;
+  let rejectedPoiTap = 0;
+  let confluenceScoreSum = 0;
+  let confluenceScoreMax = 0;
+  const confluenceModules: Record<string, { passed: number; failed: number; points: number }> = {};
   // One position at a time: the slot is released after an exit or the configured hold window.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
@@ -222,11 +232,22 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
           })()
         : undefined,
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
-      requirePoiReach: opts.requirePoiReach ?? true,
+      // Historical reachability is evaluated by the forward fill simulation below.
+      // Keep the live scanner's proximity gate intact; only this backtest input opts out.
+      requirePoiReach: opts.requirePoiReach ?? false,
       assetType: opts.assetType,
       structureCache,
     });
-    if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
+    confluenceScoreSum += res.confluence.total;
+    confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
+    for (const module of res.confluence.modules ?? []) {
+      const stat = confluenceModules[module.key] ?? { passed: 0, failed: 0, points: 0 };
+      if (module.passed) stat.passed++;
+      else stat.failed++;
+      stat.points += module.points;
+      confluenceModules[module.key] = stat;
+    }
+    if (res.confluence.total < CONFLUENCE_THRESHOLD) { rejectedConfluence++; continue; }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
@@ -235,7 +256,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       c.ts >= res.poi.ob.ts && c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
       (confirmationTs == null || c.ts <= confirmationTs)
     );
-    if (!poiTapBeforeConfirmation) { rejectedPrematureLtf++; continue; }
+    if (!poiTapBeforeConfirmation) { rejectedPoiTap++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
@@ -247,7 +268,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
       : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
-    seenSetups.add(setupKey);
     qualified++;
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
@@ -267,7 +287,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
-        // ---- Limit fill: forward evaluation starting strictly at j = i + 1 ----------
+        // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
     let fillIdx = -1;
     let runnerIdx = -1;
     const fillLimit = scobPre ? 1 : fillWindow;
