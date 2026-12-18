@@ -63,7 +63,7 @@ function ChartPage() {
         // Deep LTF history so the backtester has enough qualified setups to be meaningful.
         fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
