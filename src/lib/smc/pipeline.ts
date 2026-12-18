@@ -317,21 +317,22 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
     };
         // Calculate first internal pullback pivot after displacement (Diagram 2); fallback to undefined
     // so evaluateSetup1 extracts the genuine internal inducement pivot rather than the OB extreme.
-    let inducementPrice: number | undefined;
+      let inducementPrice: number | undefined;
     const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
     if (obIdx >= 0) {
       const feedAtr = atr(candles, 14);
-      // Inducement must sit in close proximity (<= 3 ATR) within the initial 12-bar expansion leg
+      // Aggressive Layer A level (FVG outer boundary or OB edge)
+      const layerA = validOB.fvg ? (direction === "LONG" ? validOB.fvg.top : validOB.fvg.bottom) : (direction === "LONG" ? validOB.high : validOB.low);
       const maxBars = Math.min(candles.length - 1, obIdx + 12);
       for (let i = obIdx + 2; i < maxBars; i++) {
         const p = candles[i - 1], c = candles[i], n = candles[i + 1];
-        if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low > validOB.high) {
-          if (c.low - validOB.high <= 3 * feedAtr) {
+        if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low >= validOB.low) {
+          if (c.low <= layerA + feedAtr * 0.5) {
             inducementPrice = c.low;
             break;
           }
-        } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high < validOB.low) {
-          if (validOB.low - c.high <= 3 * feedAtr) {
+        } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high <= validOB.high) {
+          if (c.high >= layerA - feedAtr * 0.5) {
             inducementPrice = c.high;
             break;
           }
