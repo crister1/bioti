@@ -630,9 +630,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const hasProtectedRange = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow
     && last.close >= protectedLow && last.close <= protectedHigh;
 
-  const activeHigh = hasProtectedRange ? protectedHigh! : macroHigh;
+    const activeHigh = hasProtectedRange ? protectedHigh! : macroHigh;
   const activeLow = hasProtectedRange ? protectedLow! : macroLow;
-  const dealingRange = calculateDealingRange(activeHigh, activeLow, last.close, direction);
   
   let swingHigh = activeHigh;
   let swingLow = activeLow;
@@ -653,6 +652,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     swingHigh = Math.max(macroHigh, last.close * 1.01);
     swingLow = Math.min(macroLow, last.close * 0.99);
   }
+
+  // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate
+  const dealingRange = calculateDealingRange(swingHigh, swingLow, last.close, direction);
 
   const marketFib = fibLevel(last.close, swingHigh, swingLow);
   const marketZone = fibZone(marketFib);
