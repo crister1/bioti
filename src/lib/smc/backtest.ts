@@ -53,7 +53,7 @@ export interface BacktestResult {
   equityCurve: { ts: number; equity: number }[];
   /** Candles scored by the full checklist. */
   signalsScored: number;
-  /** Scored candles that reached the hardcoded 75-point threshold at a valid POI. */
+  /** Scored candles that reached the shared 70-point threshold and passed execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
@@ -166,7 +166,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let rejectedStopGeometry = 0;
   let rejectedTargetReward = 0;
   let rejectedFriction = 0;
-  // One position at a time: no new signal is taken until the open trade has closed.
+  // One position at a time: the slot is released after an exit or the configured hold window.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
@@ -348,8 +348,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       exitIdx = j;
       if (processExitCandle(candles[j])) break;
     }
+    let slotReleaseIdx = exitIdx;
     if (!exitReason) {
       const releaseIdx = Math.min(lastIdx, candles.length - 1);
+      slotReleaseIdx = releaseIdx;
       for (let j = releaseIdx + 1; j < candles.length; j++) {
         exitIdx = j;
         if (processExitCandle(candles[j])) break;
@@ -399,7 +401,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       realizedGrossR,
     });
     equityCurve.push({ ts: exitTs, equity });
-    busyUntil = exitIdx;
+    busyUntil = slotReleaseIdx;
   }
 
   const wins = trades.filter((t) => t.outcome === "WIN");
