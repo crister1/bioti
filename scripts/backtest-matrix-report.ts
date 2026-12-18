@@ -155,7 +155,10 @@ for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"
   }
 }
 
-if (rows.length === 0) throw new Error("No backtest rows generated; check matrix selectors.");\nconst expectedRows = (SELECTED_SYMBOL ? 1 : 2) * (SELECTED_MATRIX ? 1 : 4) * (SELECTED_MODE ? 1 : 2);\nif (rows.length !== expectedRows) throw new Error(`Expected ${expectedRows} diagnostic rows, received ${rows.length}`);\nconst generatedAt = new Date().toISOString();
+if (rows.length === 0) throw new Error("No backtest rows generated; check matrix selectors.");
+const expectedRows = (SELECTED_SYMBOL ? 1 : 2) * (SELECTED_MATRIX ? 1 : ALL_MATRICES.length) * (SELECTED_MODE ? 1 : 2);
+if (rows.length !== expectedRows) throw new Error(`Expected ${expectedRows} diagnostic rows, received ${rows.length}`);
+const generatedAt = new Date().toISOString();
 const payload = {
   generatedAt,
   dataType: "deterministic synthetic OHLCV; not exchange history",
@@ -187,17 +190,21 @@ const body = rows.map((r) => [
   r.rejectedHtfBias,
   r.rejectedPoi + r.rejectedPoiTap,
   r.rejectedPrematureLtf,
+  r.rejectedEntryDistance,
+  r.rejectedStopGeometry,
+  r.rejectedTargetReward,
+  r.rejectedFriction,
   r.noFillSetups,
 ].join(" | "));
 const report = [
-  "# BIÓTI 90-Day Matrix / Mode Diagnostic",
+  `# BIÓTI ${DAYS}-Day Matrix / Mode Diagnostic`,
   "",
   `Generated: ${generatedAt}`,
   "",
   "> Synthetic deterministic OHLCV only. These results validate pipeline behavior and rejection accounting; they are not historical-market performance or evidence of a profitable edge.",
   "",
   `- Evaluation horizon: ${DAYS} days of LTF candles, preceded by 30 days of shared M1 warm-up and 200 LTF structure candles.`,
-  `- Matrices: A, B, C, D. Modes: Strict and Frequency. Symbols: BTCUSDT and XAUUSD.`,
+  `- Matrices: ${ALL_MATRICES.map((m) => m.name).join(", ")}. Modes: Strict and Frequency. Symbols: ${SELECTED_SYMBOL ?? "BTCUSDT and XAUUSD"}.`,
   `- Confluence threshold remains **70**. Every closed LTF candle is evaluated (step=1); no setup-skipping sampling is used.`,
   "",
   "## Results",
