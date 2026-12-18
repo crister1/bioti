@@ -43,12 +43,17 @@ const TF_MS: Record<TF, number> = {
  */
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
-  const target = Math.min(limit, 3000);
+  // MEXC returns at most 500 rows per request. Permit a bounded 50k-candle
+  // on-demand history pull (30 days of M1 needs ~43.2k rows / 87 pages).
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
+  const maxPages = Math.min(100, Math.ceil(target / 500) + 2);
   let endTime: number | undefined;
 
-  for (let page = 0; page < 8 && byTs.size < target; page++) {
+  for (let page = 0; page < maxPages && byTs.size < target; page++) {
+    // Pace paginated requests; never fan out pages concurrently.
+    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 150));
     const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
     if (endTime != null) {
       params.set("startTime", String(endTime - span));
@@ -245,7 +250,7 @@ export const getOhlcv = createServerFn({ method: "GET" })
     return {
       symbol: d.symbol,
       timeframe: d.timeframe,
-      limit: d.limit ?? 500,
+      limit: Math.min(50_000, Math.max(1, Math.floor(Number(d.limit ?? 500) || 500))),
       assetType: d.assetType ?? "crypto",
       pythSymbol: d.pythSymbol,
     };
