@@ -24,7 +24,7 @@ The runner generates:
 - `artifacts/backtest-matrix-diagnostic.md`
 - `artifacts/backtest-matrix-diagnostic.json`
 
-Coverage is BTCUSDT and XAUUSD across matrices A–D and both Strict and Frequency modes (16 runs). It generates deterministic synthetic OHLCV, uses native LTF/MTF/HTF series, includes 30 days of MTF/HTF warm-up, and evaluates a 90-day LTF window. Sampling is capped at approximately 4,500 scored candles per run to keep the full matrix sweep practical; exact step and evaluated count are included in the JSON output.
+Coverage is BTCUSDT and XAUUSD across matrices A–D and both Strict and Frequency modes (16 runs). It generates deterministic synthetic OHLCV, uses native LTF/MTF/HTF series, includes 30 days of MTF/HTF warm-up, and evaluates a 90-day LTF window. Sampling is capped at approximately 1,200 scored candles per run to keep the full matrix sweep practical; exact step and evaluated count are included in the JSON output.
 
 The report shows trades, net win rate, average R, profit factor, confluence score distribution, rejection counts, no-fill counts and module-level score breakdowns. Empty samples are rendered as `N/A`, not a fabricated percentage.
 
