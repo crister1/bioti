@@ -59,10 +59,21 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
       params.set("startTime", String(endTime - span));
       params.set("endTime", String(endTime));
     }
-    const res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`);
-    if (!res.ok) {
+    let res: Response | undefined;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`);
+      if (res.ok) break;
+      const retryable = res.status === 418 || res.status === 429 || res.status >= 500;
+      if (!retryable || attempt === 3) break;
+      const retryAfter = Number(res.headers.get("Retry-After"));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 10_000)
+        : Math.min(500 * (2 ** attempt), 5_000);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    if (!res?.ok) {
       if (byTs.size) break;
-      throw new Error(`MEXC ${res.status}`);
+      throw new Error(`MEXC ${res?.status ?? "request failed"}`);
     }
     const rows = (await res.json()) as unknown[][];
     if (!rows.length) break;
