@@ -369,7 +369,7 @@ function ChartPage() {
             </div>
           </div>
           {btRunning ? (
-            <p className="text-xs text-muted-foreground">Fetching native timeframe history sequentially, then sweeping {candles.length || "30-day"} candles. Live refresh and BTC polling are paused.</p>
+            <p className="text-xs text-muted-foreground">Fetching 30-day native LTF/MTF/HTF and BTC feeds sequentially. Live refresh and BTC polling are paused.</p>
           ) : backtest ? (
             <>
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
