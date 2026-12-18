@@ -186,6 +186,7 @@ function ChartPage() {
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
+  const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -231,18 +232,21 @@ function ChartPage() {
       if (coverage.some((days) => days < 27)) {
         throw new Error(`Provider returned incomplete 30-day history (coverage days: ${coverage.map((d) => d.toFixed(1)).join(", ")}). Backtest stopped rather than using misleading partial history.`);
       }
-      const btc = needsBtcFilter(symbol, asset.type) ? btcCtx : undefined;
-      setCandles(ltfRes.candles);
-      setMtfCandles(mtfRes.candles);
-      setHtfCandles(htfRes.candles);
-      setCrossLtf(crossLtfRes.candles);
-      setCrossHtf(crossHtfRes.candles);
-      setSource(ltfRes.source);
+      // BTC modifier uses matching 30-day native timeframe history too; load it
+      // sequentially while the exclusive lock is held, never reuse a shallow live cache.
+      const btc = needsBtcFilter(symbol, asset.type)
+        ? await loadBtcCandles(matrix, fetchOhlcv as never, {
+            micro: historyLimit(matrix.ltf),
+            inter: historyLimit(matrix.mtf),
+            macro: historyLimit(matrix.htf),
+          })
+        : undefined;
       const slice = closedUpTo(ltfRes.candles, Date.now()) ?? ltfRes.candles;
       if (slice.length < 400) throw new Error(`Only ${slice.length} closed LTF candles received; at least 400 are required.`);
 
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
+      setLastBacktestCandles(slice.length);
       const result = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfRes.candles, htfCandles: htfRes.candles,
@@ -266,13 +270,13 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
   const frequencyResult = btResult.frequency;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
-  const sweptCandles = candles.length;
+  const sweptCandles = lastBacktestCandles || candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
   const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
 
