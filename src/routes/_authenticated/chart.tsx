@@ -208,6 +208,7 @@ function ChartPage() {
     const runMode = mode;
     exclusiveRef.current = true;
     setBtRunning(true);
+    setLastBacktestCandles(0);
     try {
       // Let any BTC context poll that began before the lock finish before requesting history.
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
@@ -234,13 +235,17 @@ function ChartPage() {
       }
       // BTC modifier uses matching 30-day native timeframe history too; load it
       // sequentially while the exclusive lock is held, never reuse a shallow live cache.
-      const btc = needsBtcFilter(symbol, asset.type)
+      const btcRequired = needsBtcFilter(symbol, asset.type);
+      const btc = btcRequired
         ? await loadBtcCandles(matrix, fetchOhlcv as never, {
             micro: historyLimit(matrix.ltf),
             inter: historyLimit(matrix.mtf),
             macro: historyLimit(matrix.htf),
           })
         : undefined;
+      if (btcRequired && (!btc || [btc.micro, btc.inter, btc.macro].some((items) => coverageDays(items) < 27))) {
+        throw new Error("BTC confluence feed did not provide the required 30-day native timeframe history; backtest stopped.");
+      }
       const slice = closedUpTo(ltfRes.candles, Date.now()) ?? ltfRes.candles;
       if (slice.length < 400) throw new Error(`Only ${slice.length} closed LTF candles received; at least 400 are required.`);
 
