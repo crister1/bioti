@@ -435,11 +435,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // rotate to the MTF Decisional POI so the engine captures internal range reversals.
   const decPoi = structure.decisionalPois[direction];
   const extReach = Math.abs(extremePoi.ob.mid - last.close);
-  const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
+  const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, true);
   const extTapped = tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
 
   if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
-    const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
+    const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, true);
     const decTapped = tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
     if (decInReach || decTapped) {
       poiTrack = "DECISIONAL";
@@ -452,14 +452,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const levels = extLevels;
 
   // Setup 1 — Induced OB mitigation (respected POI).
-  const setup1 = extS1;
+  // Keep setup-state evaluation on the same POI track that was selected above.
+  const setup1 = poiTrack === "DECISIONAL"
+    ? evaluateSetup1(feedsFor("DECISIONAL"), poi, direction)
+    : extS1;
   let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   let raidExtreme: number | undefined;
   let raidTs: number | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
-  if (setupModel === "NONE" && extS2) {
+  if (poiTrack === "EXTREME" && setupModel === "NONE" && extS2) {
     const s2 = extS2;
     const zone = extZone;
     if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
