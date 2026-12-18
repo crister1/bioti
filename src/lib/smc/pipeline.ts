@@ -525,12 +525,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
-  // Price MUST sweep inducement (setupReady) before tracking / triggering any LTF confirmation.
+    // Price MUST touch the conservative Order Block before qualifying any LTF confirmation
+  const conservativeObTapped = direction === "LONG"
+    ? ltfCandles.slice(tapFrom).some((c) => c.low <= poi.ob.high + poiTolerance)
+    : ltfCandles.slice(tapFrom).some((c) => c.high >= poi.ob.low - poiTolerance);
+
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
+  // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (setupReady && ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
+  if (setupReady && conservativeObTapped && ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI))) {
+  } else if (setupReady && conservativeObTapped && (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI))) {
     ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
