@@ -46,62 +46,31 @@ export function evaluateLTFExecution(
     };
   }
 
-    // MODEL 2: SINGLE CANDLE ORDER BLOCK (SCOB)
-  if (direction === "LONG") {
-    const c1Swept = c1.low < ltfCandles[ltfCandles.length - 4].low - 0.0001;
-    const c2Engulfing = c2.close > c1.high;
-
-    if (c1Swept && c2Engulfing) {
-      const scobEntry = (c1.high + c1.low) / 2;
-      const refinedSL = Math.min(c1.low, htfPoiLow) - atr14 * 0.5;
-      return {
-        triggered: true,
-        model: "SCOB",
-        entryPrice: scobEntry,
-        refinedStopLoss: refinedSL,
-        structuralStopLoss: htfPoiLow - atr14 * 0.5,
-        trapDetected: "NONE",
-        detail: "Single Candle Order Block (SCOB) confirmed on LTF",
-      };
-    } else if (!c1Swept && c2Engulfing) {
-      return {
-        triggered: false,
-        model: "NONE",
-        entryPrice: 0,
-        refinedStopLoss: 0,
-        structuralStopLoss: 0,
-        trapDetected: "FAKE_SCOB",
-        detail: "Rejected Fake SCOB: Engulfing pattern lacks liquidity sweep",
-      };
-    }
-  } else {
-    // SHORT SCOB
-    const c1Swept = c1.high > ltfCandles[ltfCandles.length - 4].high + 0.0001;
-    const c2Engulfing = c2.close < c1.low;
-
-    if (c1Swept && c2Engulfing) {
-      const scobEntry = (c1.high + c1.low) / 2;
-      const refinedSL = Math.max(c1.high, htfPoiHigh) + atr14 * 0.5;
-      return {
-        triggered: true,
-        model: "SCOB",
-        entryPrice: scobEntry,
-        refinedStopLoss: refinedSL,
-        structuralStopLoss: htfPoiHigh + atr14 * 0.5,
-        trapDetected: "NONE",
-        detail: "Bearish Single Candle Order Block (SCOB) confirmed on LTF",
-      };
-    } else if (!c1Swept && c2Engulfing) {
-      return {
-        triggered: false,
-        model: "NONE",
-        entryPrice: 0,
-        refinedStopLoss: 0,
-        structuralStopLoss: 0,
-        trapDetected: "FAKE_SCOB",
-        detail: "Rejected Fake SCOB: Engulfing pattern lacks liquidity sweep",
-      };
-    }
+      // MODEL 2: STRICT 4-BAR SINGLE CANDLE ORDER BLOCK (SCOB)
+  const scobRes = evaluateScob(ltfCandles, direction);
+  if (scobRes.phase === "TRIGGERED" && scobRes.entry != null && scobRes.anchor != null) {
+    const refinedSL = direction === "LONG"
+      ? Math.min(scobRes.anchor, htfPoiLow) - atr14 * 0.5
+      : Math.max(scobRes.anchor, htfPoiHigh) + atr14 * 0.5;
+    return {
+      triggered: true,
+      model: "SCOB",
+      entryPrice: scobRes.entry,
+      refinedStopLoss: refinedSL,
+      structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
+      trapDetected: "NONE",
+      detail: `Strict 4-Bar SCOB confirmed on LTF: ${scobRes.reason}`,
+    };
+  } else if (scobRes.phase === "CANCELLED") {
+    return {
+      triggered: false,
+      model: "NONE",
+      entryPrice: 0,
+      refinedStopLoss: 0,
+      structuralStopLoss: 0,
+      trapDetected: "FAKE_SCOB",
+      detail: `Rejected SCOB: ${scobRes.reason}`,
+    };
   }
 
   // MODEL 1: VALID CHOCH + FVG
