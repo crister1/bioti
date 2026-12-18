@@ -290,14 +290,17 @@ export function evaluateSetup1(
       if (idmSwept(idm, wick, direction, pip)) {
         idmHasBeenSwept = true;
       }
-      if (idmHasBeenSwept) {
-        const tapsPoi = k.high >= poiLow && k.low <= poiHigh;
-        if (tapsPoi) {
+            if (idmHasBeenSwept) {
+        // Price MUST touch the conservative Order Block (poi.ob) before looking for LTF confirmation
+        const tapsConservativeOb = direction === "LONG"
+          ? k.low <= poi.ob.high + pip * 0.5
+          : k.high >= poi.ob.low - pip * 0.5;
+        if (tapsConservativeOb) {
           return {
             state: "AWAITING_LTF_CONFIRMATION",
             idm,
             idmTf: feed.tf,
-            detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body/FVG tapped`,
+            detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · Conservative OB tapped`,
           };
         }
       }
