@@ -1,0 +1,205 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { ALL_MATRICES, TF_MINUTES } from "../src/lib/smc/matrix";
+import { runBacktest } from "../src/lib/smc/backtest";
+import type { Candle, Timeframe } from "../src/lib/smc/types";
+
+const DAYS = Number(process.env.BACKTEST_DAYS ?? 90);
+const MAX_EVALUATIONS = Number(process.env.BACKTEST_MAX_EVALUATIONS ?? 4500);
+const now = Date.now();
+
+function makeCandles(symbol: string, timeframe: Timeframe, count: number, seed: number): Candle[] {
+  const interval = TF_MINUTES[timeframe] * 60_000;
+  const end = Math.floor(now / interval) * interval - interval;
+  const start = end - (count - 1) * interval;
+  let state = seed >>> 0;
+  const random = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+  let price = symbol === "BTCUSDT" ? 65000 : 2600;
+  const volatility = symbol === "BTCUSDT" ? 0.0018 : 0.0009;
+  const result: Candle[] = [];
+  for (let i = 0; i < count; i++) {
+    const cycle = Math.sin(i / 37) * volatility * 0.45;
+    const drift = (random() - 0.5) * volatility * 2 + cycle;
+    const open = price;
+    const close = Math.max(0.01, open * (1 + drift));
+    const wick = Math.abs(random() - 0.5) * volatility * 1.8;
+    const high = Math.max(open, close) * (1 + wick);
+    const low = Math.min(open, close) * (1 - wick);
+    result.push({
+      ts: start + i * interval,
+      open,
+      high,
+      low,
+      close,
+      volume: 100 + random() * 900,
+    });
+    price = close;
+  }
+  return result;
+}
+
+type Row = {
+  symbol: string;
+  matrix: string;
+  ltf: string;
+  mtf: string;
+  htf: string;
+  mode: string;
+  candles: number;
+  evaluations: number;
+  step: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  avgR: number;
+  profitFactor: number | null;
+  confluenceAverage: number;
+  confluenceMaximum: number;
+  rejectedConfluence: number;
+  rejectedHtfBias: number;
+  rejectedPoi: number;
+  rejectedPoiTap: number;
+  rejectedPrematureLtf: number;
+  rejectedEntryDistance: number;
+  rejectedStopGeometry: number;
+  rejectedTargetReward: number;
+  rejectedFriction: number;
+  qualifiedSignals: number;
+  noFillSetups: number;
+  filteredSetups: number;
+  moduleBreakdown: Record<string, { passed: number; failed: number; points: number }>;
+};
+
+const rows: Row[] = [];
+for (const symbol of ["BTCUSDT", "XAUUSD"]) {
+  const seedBase = symbol === "BTCUSDT" ? 20261218 : 20261219;
+  for (const matrix of ALL_MATRICES) {
+    const ltfInterval = TF_MINUTES[matrix.ltf];
+    const ltfCount = Math.ceil((DAYS * 24 * 60) / ltfInterval) + 220;
+    const historyDays = DAYS + 30;
+    const mtfCount = Math.ceil((historyDays * 24 * 60) / TF_MINUTES[matrix.mtf]);
+    const htfCount = Math.ceil((historyDays * 24 * 60) / TF_MINUTES[matrix.htf]);
+    const ltf = makeCandles(symbol, matrix.ltf, ltfCount, seedBase + ltfInterval);
+    const mtf = makeCandles(symbol, matrix.mtf, mtfCount, seedBase + TF_MINUTES[matrix.mtf]);
+    const htf = makeCandles(symbol, matrix.htf, htfCount, seedBase + TF_MINUTES[matrix.htf]);
+    const step = Math.max(1, Math.ceil(ltfCount / MAX_EVALUATIONS));
+    for (const mode of ["strict", "frequency"] as const) {
+      const result = runBacktest({
+        symbol,
+        assetType: symbol === "BTCUSDT" ? "crypto" : "commodity",
+        matrix,
+        mode,
+        candles: ltf,
+        mtfCandles: mtf,
+        htfCandles: htf,
+        window: 200,
+        step,
+        fillWindow: 30,
+        holdWindow: 60,
+        requirePoiReach: false,
+      });
+      rows.push({
+        symbol,
+        matrix: matrix.name,
+        ltf: matrix.ltf,
+        mtf: matrix.mtf,
+        htf: matrix.htf,
+        mode,
+        candles: ltf.length,
+        evaluations: result.signalsScored,
+        step,
+        trades: result.totalTrades,
+        wins: result.winningTrades ?? 0,
+        losses: result.losingTrades ?? 0,
+        winRate: result.totalTrades ? result.winRate : null,
+        avgR: result.avgR,
+        profitFactor: Number.isFinite(result.profitFactor) ? result.profitFactor : null,
+        confluenceAverage: result.signalsScored
+          ? (result.confluenceScoreSum ?? 0) / result.signalsScored
+          : 0,
+        confluenceMaximum: result.confluenceScoreMax ?? 0,
+        rejectedConfluence: result.rejectedConfluence ?? 0,
+        rejectedHtfBias: result.rejectedHtfBias ?? 0,
+        rejectedPoi: result.rejectedPoi ?? 0,
+        rejectedPoiTap: result.rejectedPoiTap ?? 0,
+        rejectedPrematureLtf: result.rejectedPrematureLtf ?? 0,
+        rejectedEntryDistance: result.rejectedEntryDistance ?? 0,
+        rejectedStopGeometry: result.rejectedStopGeometry ?? 0,
+        rejectedTargetReward: result.rejectedTargetReward ?? 0,
+        rejectedFriction: result.rejectedFriction ?? 0,
+        qualifiedSignals: result.qualifiedSignals,
+        noFillSetups: result.noFillSetups,
+        filteredSetups: result.filteredSetups,
+        moduleBreakdown: result.confluenceModules ?? {},
+      });
+    }
+  }
+}
+
+const generatedAt = new Date().toISOString();
+const payload = {
+  generatedAt,
+  dataType: "deterministic synthetic OHLCV; not exchange history",
+  periodDays: DAYS,
+  evaluationCapPerRun: MAX_EVALUATIONS,
+  confluenceThreshold: 70,
+  symbols: ["BTCUSDT", "XAUUSD"],
+  rows,
+};
+mkdirSync("artifacts", { recursive: true });
+writeFileSync("artifacts/backtest-matrix-diagnostic.json", JSON.stringify(payload, null, 2));
+
+const header = [
+  "| Symbol | Matrix (LTF/MTF/HTF) | Mode | Evaluations | Trades | Win rate | Avg R | PF | Avg score | Max score | Below 70 | HTF rejects | POI rejects | LTF rejects | No fill |",
+  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+];
+const body = rows.map((r) => [
+  r.symbol,
+  `${r.matrix} (${r.ltf}/${r.mtf}/${r.htf})`,
+  r.mode,
+  r.evaluations,
+  r.trades,
+  r.winRate == null ? "N/A" : `${r.winRate.toFixed(1)}%`,
+  r.avgR.toFixed(3),
+  r.profitFactor == null ? "N/A" : r.profitFactor.toFixed(2),
+  r.confluenceAverage.toFixed(1),
+  r.confluenceMaximum,
+  r.rejectedConfluence,
+  r.rejectedHtfBias,
+  r.rejectedPoi + r.rejectedPoiTap,
+  r.rejectedPrematureLtf,
+  r.noFillSetups,
+].join(" | "));
+const report = [
+  "# BIÓTI 90-Day Matrix / Mode Diagnostic",
+  "",
+  `Generated: ${generatedAt}`,
+  "",
+  "> Synthetic deterministic OHLCV only. These results validate pipeline behavior and rejection accounting; they are not historical-market performance or evidence of a profitable edge.",
+  "",
+  `- Evaluation horizon: ${DAYS} days per run, plus 30 days of native MTF/HTF warm-up.`,
+  `- Matrices: A, B, C, D. Modes: Strict and Frequency. Symbols: BTCUSDT and XAUUSD.`,
+  `- Confluence threshold remains **70**. Sampling step is selected per matrix to cap each run at approximately ${MAX_EVALUATIONS} scored candles; see JSON for exact step.`,
+  "",
+  "## Results",
+  "",
+  ...header,
+  ...body,
+  "",
+  "## Rejection funnel interpretation",
+  "",
+  "- **Below 70**: setups rejected by the fixed confluence threshold.",
+  "- **HTF rejects**: failed HTF directional-bias checklist.",
+  "- **POI rejects**: invalid/unprotected POI plus missing POI tap before confirmation.",
+  "- **LTF rejects**: no eligible LTF trigger or premature confirmation.",
+  "- **No fill**: qualified limit setups not reached within the fill window (including unfilled runners).",
+  "- JSON contains per-module pass/fail/point totals and geometry, target-reward, friction and fill counters for every symbol/matrix/mode combination.",
+  "",
+  "A zero-trade row is reported as N/A for win rate and profit factor, never as a fabricated 80% win rate.",
+  "",
+].join("\n");
+writeFileSync("artifacts/backtest-matrix-diagnostic.md", report);
+console.log(report);
