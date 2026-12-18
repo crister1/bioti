@@ -29,6 +29,19 @@ export interface BacktestTrade {
   r: number;
   pnlR?: number;
   barsHeld?: number;
+  ltfModel?: "SCOB" | "CHOCH_FVG" | "NONE";
+  htfBias?: string;
+  biasTimeframe?: string;
+  poiTrack?: string;
+  poiStatus?: string;
+  confluence?: number;
+  atrAtEntry?: number;
+  entryDistanceAtr?: number;
+  stopDistanceAtr?: number;
+  grossTargetR?: number;
+  frictionR?: number;
+  tp1PartialR?: number;
+  realizedGrossR?: number;
 }
 
 export interface BacktestResult {
@@ -58,6 +71,13 @@ export interface BacktestResult {
   unfilledRunners: number;
   winningTrades?: number;
   losingTrades?: number;
+  rejectedHtfBias?: number;
+  rejectedPoi?: number;
+  rejectedPrematureLtf?: number;
+  rejectedEntryDistance?: number;
+  rejectedStopGeometry?: number;
+  rejectedTargetReward?: number;
+  rejectedFriction?: number;
 }
 
 export interface BacktestOptions {
@@ -83,6 +103,13 @@ export interface BacktestOptions {
   holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
+  maxEntryDistanceAtr?: number;
+  minStopDistanceAtr?: number;
+  maxStopDistanceAtr?: number;
+  minNetTargetR?: number;
+  maxFrictionShareOfTarget?: number;
+  tp1ScaleOutPct?: number;
+  requirePoiReach?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -132,13 +159,24 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let noFill = 0;
   let timedOut = 0;
   let unfilledRunners = 0;
+  let rejectedHtfBias = 0;
+  let rejectedPoi = 0;
+  let rejectedPrematureLtf = 0;
+  let rejectedEntryDistance = 0;
+  let rejectedStopGeometry = 0;
+  let rejectedTargetReward = 0;
+  let rejectedFriction = 0;
   // One position at a time: no new signal is taken until the open trade has closed.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
-  // M1, M5 and M15 execution timeframes: TP1 closes the trade as a win.
-  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
+  const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
+  const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
+  const maxStopDistanceAtr = opts.maxStopDistanceAtr ?? 3;
+  const minNetTargetR = opts.minNetTargetR ?? 1.5;
+  const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
+  const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
    * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
@@ -181,14 +219,20 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
           })()
         : undefined,
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
-      requirePoiReach: false,
+      requirePoiReach: opts.requirePoiReach ?? true,
       assetType: opts.assetType,
       structureCache,
     });
-    // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
-    // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
-    // A confirmed CHoCH/SCOB uses its LTF level; pending setups use the POI midpoint.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
+    if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
+    if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
+    if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
+    const confirmationTs = res.ltfTrigger === "CHOCH" ? res.choch.ts : res.scob?.candle1Ts;
+    const poiTapBeforeConfirmation = slice.some((c) =>
+      c.ts >= res.poi.ob.ts && c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
+      (confirmationTs == null || c.ts <= confirmationTs)
+    );
+    if (!poiTapBeforeConfirmation) { rejectedPrematureLtf++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
@@ -205,14 +249,23 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
     const dir = res.direction;
+    const atrAtSignal = res.atr14;
+    const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
+    const stopDistanceAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
+    if (entryDistanceAtr > maxEntryDistanceAtr) { rejectedEntryDistance++; continue; }
+    if (stopDistanceAtr < minStopDistanceAtr || stopDistanceAtr > maxStopDistanceAtr) { rejectedStopGeometry++; continue; }
+    const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
+    const fric = frictionR(entry, risk, spread);
+    const grossTargetR = Math.abs(tp - entry) / risk;
+    const netTargetR = grossTargetR - fric;
+    if (netTargetR < minNetTargetR) { rejectedTargetReward++; continue; }
+    if (grossTargetR > 0 && fric / grossTargetR > maxFrictionShareOfTarget) { rejectedFriction++; continue; }
     // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
         // ---- Limit fill: forward evaluation starting strictly at j = i + 1 ----------
     let fillIdx = -1;
     let runnerIdx = -1;
-    const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    const fric = frictionR(entry, risk, spread);
     const fillLimit = scobPre ? 1 : fillWindow;
     const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
 
@@ -247,69 +300,74 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let exitIdx = fillIdx;
     let tp1Touched = false;
     let currentSl = sl;
+    let remainingPct = 1;
+    let realizedGrossR = 0;
+    let tp1PartialR = 0;
+    const realize = (price: number, fraction: number) => {
+      const signedMove = dir === "LONG" ? price - entry : entry - price;
+      return (signedMove / risk) * fraction;
+    };
     const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
-    for (let j = fillIdx; j <= lastIdx; j++) {
-      const c = candles[j];
-      exitIdx = j;
+    const processExitCandle = (c: Candle): boolean => {
       const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
       const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
       const slPrint = dir === "LONG" ? c.low <= currentSl : c.high >= currentSl;
-
+      // Conservative OHLC sequencing: stop first if SL and the first TP1 occur in one bar.
       if (slPrint) {
         if (tp1Touched) {
-          // Break even at TP1: if trade reverses to SL after touching TP1, trade is STILL a WIN (banked TP1)
-          exitReason = "TP1"; exit = tp1; exitTs = c.ts; break;
+          exitReason = "TP1";
+          exit = entry;
+          realizedGrossR += realize(entry, remainingPct);
+        } else {
+          exitReason = "SL";
+          exit = sl;
+          realizedGrossR += realize(sl, remainingPct);
         }
-        if (tp1Print) tp1Touched = true;
-        exitReason = "SL"; exit = sl; exitTs = c.ts; break;
+        exitTs = c.ts;
+        return true;
       }
-      if (tp1Print) {
+      if (tp1Print && !tp1Touched) {
         tp1Touched = true;
-        currentSl = entry; // Move Stop Loss to Break Even once TP1 is hit
+        const partial = Math.min(remainingPct, tp1ScaleOutPct);
+        tp1PartialR = realize(tp1, partial);
+        realizedGrossR += tp1PartialR;
+        remainingPct -= partial;
+        currentSl = entry;
       }
-      if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
+      if (tp2Print && remainingPct > 0) {
+        exitReason = "TP2";
+        exit = tp;
+        realizedGrossR += realize(tp, remainingPct);
+        remainingPct = 0;
+        exitTs = c.ts;
+        return true;
+      }
+      return false;
+    };
+    for (let j = fillIdx; j <= lastIdx; j++) {
+      exitIdx = j;
+      if (processExitCandle(candles[j])) break;
     }
     if (!exitReason) {
-      // Neither level printed inside the holding window: release the slot but track to TP2 or BE
       const releaseIdx = Math.min(lastIdx, candles.length - 1);
       for (let j = releaseIdx + 1; j < candles.length; j++) {
-        const c = candles[j];
-        const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-        if (tp1Print && !tp1Touched) {
-          tp1Touched = true;
-          currentSl = entry; // Move Stop Loss to Break Even
-        }
-        const slPrint = dir === "LONG" ? c.low <= currentSl : c.high >= currentSl;
-        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
-        if (slPrint) {
-          if (tp1Touched) {
-            exitReason = "TP1"; exit = tp1; exitTs = c.ts; break;
-          }
-          if (tp1Print) tp1Touched = true;
-          exitReason = "SL"; exit = sl; exitTs = c.ts; break;
-        }
-        if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
+        exitIdx = j;
+        if (processExitCandle(candles[j])) break;
       }
       if (!exitReason) {
-        if (tp1Touched) {
-          exitReason = "TP1";
-          exit = tp1;
-          exitTs = candles[releaseIdx].ts;
-        } else {
-          const closeCandle = candles[candles.length - 1];
-          exit = closeCandle.close;
-          exitTs = closeCandle.ts;
-          exitReason = "TIMEOUT";
-          timedOut++;
-        }
+        const closeCandle = candles[releaseIdx];
+        exit = closeCandle.close;
+        exitTs = closeCandle.ts;
+        exitReason = "TIMEOUT";
+        realizedGrossR += realize(exit, remainingPct);
+        remainingPct = 0;
+        timedOut++;
       }
-      exitIdx = releaseIdx;
     }
-    // R is always derived from the real exit against the OB entry, never hardcoded.
-    const signed = dir === "LONG" ? exit - entry : entry - exit;
-    const r = signed / risk - fric;
+    const r = realizedGrossR - fric;
+    const outcome = r > 0 ? "WIN" : "LOSS";
     equity += r;
-        trades.push({
+    trades.push({
       ts: candles[fillIdx].ts,
       direction: dir,
       entry,
@@ -317,15 +375,28 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       tp1,
       tp,
       exit,
-      outcome: (r > 0 || tp1Touched) ? "WIN" : "LOSS",
-      exitReason,
+      outcome,
+      exitReason: exitReason!,
       tp1Touched,
-      hitTP1: exitReason === "TP1" || tp1Touched,
+      hitTP1: tp1Touched,
       timedOut: exitReason === "TIMEOUT",
       unfilledRunner: false,
       r,
       pnlR: r,
       barsHeld: exitIdx - fillIdx,
+      ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
+      htfBias: res.htfBias,
+      biasTimeframe: res.biasTimeframe,
+      poiTrack: res.poiTrack,
+      poiStatus: res.poi.status,
+      confluence: res.confluence.total,
+      atrAtEntry: atrAtSignal,
+      entryDistanceAtr,
+      stopDistanceAtr,
+      grossTargetR,
+      frictionR: fric,
+      tp1PartialR,
+      realizedGrossR,
     });
     equityCurve.push({ ts: exitTs, equity });
     busyUntil = exitIdx;
@@ -340,7 +411,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   equityCurve.sort((a, b) => a.ts - b.ts);
     return {
     trades,
-    winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
+    winRate: trades.length ? (trades.filter((t) => t.r > 0).length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
     winningTrades: wins.length,
@@ -357,5 +428,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: timedOut,
     unfilledRunners,
+    rejectedHtfBias,
+    rejectedPoi,
+    rejectedPrematureLtf,
+    rejectedEntryDistance,
+    rejectedStopGeometry,
+    rejectedTargetReward,
+    rejectedFriction,
   };
 }
