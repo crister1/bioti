@@ -133,10 +133,10 @@ async function monitor(onlyPreEntry = false) {
     if (!matrix) continue;
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
-      const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+            const [ltf, mtf, htf] = await Promise.all([
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
