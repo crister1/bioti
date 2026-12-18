@@ -4,7 +4,9 @@ import { runBacktest } from "../src/lib/smc/backtest";
 import type { Candle, Timeframe } from "../src/lib/smc/types";
 
 const DAYS = Number(process.env.BACKTEST_DAYS ?? 90);
-const MAX_EVALUATIONS = Number(process.env.BACKTEST_MAX_EVALUATIONS ?? 1200);
+const SELECTED_SYMBOL = process.env.BACKTEST_SYMBOL;
+const SELECTED_MATRIX = process.env.BACKTEST_MATRIX;
+const SELECTED_MODE = process.env.BACKTEST_MODE;
 const now = Date.now();
 
 function makeCandles(symbol: string, timeframe: Timeframe, count: number, seed: number): Candle[] {
@@ -49,7 +51,6 @@ type Row = {
   mode: string;
   candles: number;
   evaluations: number;
-  step: number;
   trades: number;
   wins: number;
   losses: number;
@@ -74,9 +75,9 @@ type Row = {
 };
 
 const rows: Row[] = [];
-for (const symbol of ["BTCUSDT", "XAUUSD"]) {
+for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"])) {
   const seedBase = symbol === "BTCUSDT" ? 20261218 : 20261219;
-  for (const matrix of ALL_MATRICES) {
+  for (const matrix of ALL_MATRICES.filter((candidate) => !SELECTED_MATRIX || candidate.name === SELECTED_MATRIX)) {
     const ltfInterval = TF_MINUTES[matrix.ltf];
     const ltfCount = Math.ceil((DAYS * 24 * 60) / ltfInterval) + 220;
     const historyDays = DAYS + 30;
@@ -85,8 +86,7 @@ for (const symbol of ["BTCUSDT", "XAUUSD"]) {
     const ltf = makeCandles(symbol, matrix.ltf, ltfCount, seedBase + ltfInterval);
     const mtf = makeCandles(symbol, matrix.mtf, mtfCount, seedBase + TF_MINUTES[matrix.mtf]);
     const htf = makeCandles(symbol, matrix.htf, htfCount, seedBase + TF_MINUTES[matrix.htf]);
-    const step = Math.max(1, Math.ceil(ltfCount / MAX_EVALUATIONS));
-    for (const mode of ["strict", "frequency"] as const) {
+    for (const mode of (SELECTED_MODE ? [SELECTED_MODE] : ["strict", "frequency"]) as ("strict" | "frequency")[]) {
       const result = runBacktest({
         symbol,
         assetType: symbol === "BTCUSDT" ? "crypto" : "commodity",
@@ -96,7 +96,7 @@ for (const symbol of ["BTCUSDT", "XAUUSD"]) {
         mtfCandles: mtf,
         htfCandles: htf,
         window: 200,
-        step,
+        step: 1,
         fillWindow: 30,
         holdWindow: 60,
         requirePoiReach: false,
@@ -110,7 +110,7 @@ for (const symbol of ["BTCUSDT", "XAUUSD"]) {
         mode,
         candles: ltf.length,
         evaluations: result.signalsScored,
-        step,
+        step: 1,
         trades: result.totalTrades,
         wins: result.winningTrades ?? 0,
         losses: result.losingTrades ?? 0,
@@ -144,7 +144,7 @@ const payload = {
   generatedAt,
   dataType: "deterministic synthetic OHLCV; not exchange history",
   periodDays: DAYS,
-  evaluationCapPerRun: MAX_EVALUATIONS,
+  evaluationMode: "every closed LTF candle (step=1)",
   confluenceThreshold: 70,
   symbols: ["BTCUSDT", "XAUUSD"],
   rows,
@@ -182,7 +182,7 @@ const report = [
   "",
   `- Evaluation horizon: ${DAYS} days per run, plus 30 days of native MTF/HTF warm-up.`,
   `- Matrices: A, B, C, D. Modes: Strict and Frequency. Symbols: BTCUSDT and XAUUSD.`,
-  `- Confluence threshold remains **70**. Sampling step is selected per matrix to cap each run at approximately ${MAX_EVALUATIONS} scored candles; see JSON for exact step.`,
+  `- Confluence threshold remains **70**. Every closed LTF candle is evaluated (step=1); no setup-skipping sampling is used.`,
   "",
   "## Results",
   "",
