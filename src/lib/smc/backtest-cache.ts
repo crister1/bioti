@@ -59,7 +59,9 @@ export function statsFromTrades(
     qualifiedSignals?: number;
   },
 ): BacktestResult {
-  const sorted = [...trades].sort((a, b) => a.ts - b.ts);
+  const sorted = [...trades]
+    .map((trade) => ({ ...trade, outcome: trade.r > 0 ? "WIN" as const : "LOSS" as const }))
+    .sort((a, b) => a.ts - b.ts);
   // Re-derive outcomes from realized net R; never trust a stale cached outcome label.
   const wins = sorted.filter((t) => Number.isFinite(t.r) && t.r > 0);
   const losses = sorted.filter((t) => !Number.isFinite(t.r) || t.r <= 0);
