@@ -53,7 +53,7 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
 
   for (let page = 0; page < maxPages && byTs.size < target; page++) {
     // Pace paginated requests; never fan out pages concurrently.
-    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 150));
+    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
     const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
     if (endTime != null) {
       params.set("startTime", String(endTime - span));
