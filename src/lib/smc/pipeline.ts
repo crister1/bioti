@@ -519,21 +519,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fakeScob = ltfExec.trapDetected === "FAKE_SCOB";
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
-  // ---- Dual-confirmation LTF race: classic CHoCH || 4-Candle SCOB || Institutional Execution ----------
+    // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
     htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
-  const chochFinal = chochQualified && !wickBreakOnly;
 
-  // Price MUST sweep inducement (setupReady) before tracking / triggering any LTF confirmation
+  // Price MUST sweep inducement (setupReady) before tracking / triggering any LTF confirmation.
+  // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (setupReady && ltfExec.triggered && htfPoiValid && priceAtPOI) {
-    ltfTrigger = ltfExec.model === "SCOB" ? "SCOB" : "CHOCH";
-  } else if (setupReady && scobFired) {
-    ltfTrigger = "SCOB";
-  } else if (setupReady && chochFinal) {
+  if (setupReady && ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
+  } else if (setupReady && (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI))) {
+    ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
 
