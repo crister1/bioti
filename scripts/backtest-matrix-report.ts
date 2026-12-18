@@ -9,10 +9,10 @@ const SELECTED_MATRIX = process.env.BACKTEST_MATRIX;
 const SELECTED_MODE = process.env.BACKTEST_MODE;
 const now = Date.now();
 
-function makeCandles(symbol: string, timeframe: Timeframe, count: number, seed: number): Candle[] {
-  const interval = TF_MINUTES[timeframe] * 60_000;
+function makeCandles(symbol: string, count: number, seed: number): Candle[] {
+  const interval = 60_000;
   const end = Math.floor(now / interval) * interval - interval;
-  const start = end - (count - 1) * interval;
+  const startTs = end - (count - 1) * interval;
   let state = seed >>> 0;
   const random = () => {
     state = (state * 1664525 + 1013904223) >>> 0;
@@ -27,19 +27,31 @@ function makeCandles(symbol: string, timeframe: Timeframe, count: number, seed: 
     const open = price;
     const close = Math.max(0.01, open * (1 + drift));
     const wick = Math.abs(random() - 0.5) * volatility * 1.8;
-    const high = Math.max(open, close) * (1 + wick);
-    const low = Math.min(open, close) * (1 - wick);
-    result.push({
-      ts: start + i * interval,
-      open,
-      high,
-      low,
-      close,
-      volume: 100 + random() * 900,
-    });
+    result.push({ ts: startTs + i * interval, open, high: Math.max(open, close) * (1 + wick), low: Math.min(open, close) * (1 - wick), close, volume: 100 + random() * 900 });
     price = close;
   }
   return result;
+}
+
+function aggregateFromM1(base: Candle[], timeframe: Timeframe): Candle[] {
+  const interval = TF_MINUTES[timeframe] * 60_000;
+  const buckets = new Map<number, Candle[]>();
+  for (const candle of base) {
+    const bucketTs = Math.floor(candle.ts / interval) * interval;
+    const bucket = buckets.get(bucketTs) ?? [];
+    bucket.push(candle);
+    buckets.set(bucketTs, bucket);
+  }
+  return [...buckets.entries()].sort((a, b) => a[0] - b[0])
+    .filter(([, bucket]) => bucket.length === interval / 60_000)
+    .map(([ts, bucket]) => ({
+      ts,
+      open: bucket[0].open,
+      high: Math.max(...bucket.map((c) => c.high)),
+      low: Math.min(...bucket.map((c) => c.low)),
+      close: bucket[bucket.length - 1].close,
+      volume: bucket.reduce((sum, c) => sum + c.volume, 0),
+    }));
 }
 
 type Row = {
@@ -79,13 +91,13 @@ for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"
   const seedBase = symbol === "BTCUSDT" ? 20261218 : 20261219;
   for (const matrix of ALL_MATRICES.filter((candidate) => !SELECTED_MATRIX || candidate.name === SELECTED_MATRIX)) {
     const ltfInterval = TF_MINUTES[matrix.ltf];
-    const ltfCount = Math.ceil((DAYS * 24 * 60) / ltfInterval) + 220;
     const historyDays = DAYS + 30;
-    const mtfCount = Math.ceil((historyDays * 24 * 60) / TF_MINUTES[matrix.mtf]);
-    const htfCount = Math.ceil((historyDays * 24 * 60) / TF_MINUTES[matrix.htf]);
-    const ltf = makeCandles(symbol, matrix.ltf, ltfCount, seedBase + ltfInterval);
-    const mtf = makeCandles(symbol, matrix.mtf, mtfCount, seedBase + TF_MINUTES[matrix.mtf]);
-    const htf = makeCandles(symbol, matrix.htf, htfCount, seedBase + TF_MINUTES[matrix.htf]);
+    const base = makeCandles(symbol, historyDays * 24 * 60, seedBase);
+    const fullLtf = aggregateFromM1(base, matrix.ltf);
+    const mtf = aggregateFromM1(base, matrix.mtf);
+    const htf = aggregateFromM1(base, matrix.htf);
+    const evalStart = Math.max(0, fullLtf.length - Math.ceil(DAYS * 24 * 60 / ltfInterval));
+    const ltf = fullLtf.slice(Math.max(0, evalStart - 200));
     for (const mode of (SELECTED_MODE ? [SELECTED_MODE] : ["strict", "frequency"]) as ("strict" | "frequency")[]) {
       const result = runBacktest({
         symbol,
@@ -96,7 +108,6 @@ for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"
         mtfCandles: mtf,
         htfCandles: htf,
         window: 200,
-        step: 1,
         fillWindow: 30,
         holdWindow: 60,
         requirePoiReach: false,
@@ -110,13 +121,12 @@ for (const symbol of (SELECTED_SYMBOL ? [SELECTED_SYMBOL] : ["BTCUSDT", "XAUUSD"
         mode,
         candles: ltf.length,
         evaluations: result.signalsScored,
-        step: 1,
         trades: result.totalTrades,
         wins: result.winningTrades ?? 0,
         losses: result.losingTrades ?? 0,
         winRate: result.totalTrades ? result.winRate : null,
         avgR: result.avgR,
-        profitFactor: Number.isFinite(result.profitFactor) ? result.profitFactor : null,
+        profitFactor: result.totalTrades > 0 && Number.isFinite(result.profitFactor) ? result.profitFactor : null,
         confluenceAverage: result.signalsScored
           ? (result.confluenceScoreSum ?? 0) / result.signalsScored
           : 0,
@@ -180,7 +190,7 @@ const report = [
   "",
   "> Synthetic deterministic OHLCV only. These results validate pipeline behavior and rejection accounting; they are not historical-market performance or evidence of a profitable edge.",
   "",
-  `- Evaluation horizon: ${DAYS} days per run, plus 30 days of native MTF/HTF warm-up.`,
+  `- Evaluation horizon: ${DAYS} days of LTF candles, preceded by 30 days of shared M1 warm-up and 200 LTF structure candles.`,
   `- Matrices: A, B, C, D. Modes: Strict and Frequency. Symbols: BTCUSDT and XAUUSD.`,
   `- Confluence threshold remains **70**. Every closed LTF candle is evaluated (step=1); no setup-skipping sampling is used.`,
   "",
@@ -198,7 +208,7 @@ const report = [
   "- **No fill**: qualified limit setups not reached within the fill window (including unfilled runners).",
   "- JSON contains per-module pass/fail/point totals and geometry, target-reward, friction and fill counters for every symbol/matrix/mode combination.",
   "",
-  "A zero-trade row is reported as N/A for win rate and profit factor, never as a fabricated 80% win rate.",
+  "All timeframes are aggregated from the same deterministic M1 path into UTC-aligned complete candles. Zero-trade rows report N/A for win rate and profit factor.",
   "",
 ].join("\n");
 writeFileSync("artifacts/backtest-matrix-diagnostic.md", report);
