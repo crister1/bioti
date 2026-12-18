@@ -460,5 +460,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     rejectedStopGeometry,
     rejectedTargetReward,
     rejectedFriction,
+    rejectedConfluence,
+    rejectedPoiTap,
+    confluenceScoreSum,
+    confluenceScoreMax,
+    confluenceModules,
   };
 }
