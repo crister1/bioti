@@ -735,12 +735,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "choch",
-      label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
+      label: `CHoCH+FVG / 4-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
       passed: ltfConfirmed,
       detail: ltfTrigger === "SCOB"
-        ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
+        ? `4-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
+        : ltfTrigger === "CHOCH"
+        ? ltfExec.detail
         : !setupReady
         ? "Waiting for Inducement sweep before tracking LTF confirmation"
+        : wickBreakOnly
+        ? ltfExec.detail
         : !choch.valid
         ? choch.message
         : opposingChochLive
