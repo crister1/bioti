@@ -276,8 +276,14 @@ function ChartPage() {
       setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
       setCumulativeAt(l?.updatedAt ?? 0);
     } catch (e) {
-      console.error("[backtest]", e);
-      window.alert(e instanceof Error ? e.message : "Backtest failed");
+      // Keep the full runtime stack visible to users on mobile, where DevTools
+      // is often unavailable. The short message alone hides the module/line
+      // needed to diagnose temporal-dead-zone and circular-import failures.
+      console.error("[backtest] full failure details", e);
+      const detail = e instanceof Error
+        ? [e.message, e.stack].filter(Boolean).join("\\n\\n")
+        : String(e);
+      window.alert("Backtest failed\\n\\n" + detail);
     } finally {
       setBacktestPhase("");
       exclusiveRef.current = false;
