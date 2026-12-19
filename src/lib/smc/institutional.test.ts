@@ -83,7 +83,7 @@ function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.1): Candle[]
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
     expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
-      "M3/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+      "M5/M15/M30", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
     ]);
   });
   it("routes IDM scans per POI track", () => {
