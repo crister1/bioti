@@ -19,18 +19,27 @@ export function alignNativeBacktestHistory(
   supporting: Candle[][],
   warmupBars = 200,
 ): NativeHistoryAlignment | undefined {
-  const streams = [ltf, ...supporting];
-  if (streams.some((items) => items.length < 2)) return undefined;
+  // Sort and deduplicate provider observations only; no missing timestamps are filled.
+  const normalize = (items: Candle[]) => {
+    const byTimestamp = new Map<number, Candle>();
+    for (const candle of items) {
+      if (Number.isFinite(candle.ts)) byTimestamp.set(candle.ts, candle);
+    }
+    return [...byTimestamp.values()].sort((a, b) => a.ts - b.ts);
+  };
+  const nativeStreams = [ltf, ...supporting].map(normalize);
+  if (nativeStreams.some((items) => items.length < 2)) return undefined;
+  const [nativeLtf, ...nativeSupporting] = nativeStreams;
 
-  const from = Math.max(...streams.map((items) => items[0].ts));
-  const to = Math.min(...streams.map((items) => items[items.length - 1].ts));
+  const from = Math.max(...nativeStreams.map((items) => items[0].ts));
+  const to = Math.min(...nativeStreams.map((items) => items[items.length - 1].ts));
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return undefined;
 
-  const firstSharedLtfIndex = ltf.findIndex((candle) => candle.ts >= from);
+  const firstSharedLtfIndex = nativeLtf.findIndex((candle) => candle.ts >= from);
   if (firstSharedLtfIndex < 0) return undefined;
   const ltfStart = Math.max(0, firstSharedLtfIndex - Math.max(0, warmupBars));
-  const candles = ltf.slice(ltfStart).filter((candle) => candle.ts <= to);
-  const alignedSupporting = supporting.map((items) => items.filter((candle) => candle.ts <= to));
+  const candles = nativeLtf.slice(ltfStart).filter((candle) => candle.ts <= to);
+  const alignedSupporting = nativeSupporting.map((items) => items.filter((candle) => candle.ts <= to));
   if (candles.length < 2 || alignedSupporting.some((items) => items.length < 2)) return undefined;
 
   return {
