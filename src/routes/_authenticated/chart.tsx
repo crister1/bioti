@@ -449,6 +449,11 @@ function ChartPage() {
               Runtime: provider {(backtestTiming.fetchMs / 1000).toFixed(1)}s · BTC {(backtestTiming.btcMs / 1000).toFixed(1)}s · alignment {(backtestTiming.alignMs / 1000).toFixed(2)}s · SMC sweep {(backtestTiming.computeMs / 1000).toFixed(1)}s.
             </p>
           ) : null}
+          {backtest?.smcProfile ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              SMC profile (aggregate): {Object.entries(backtest.smcProfile).sort((a, b) => b[1] - a[1]).map(([name, ms]) => `${name} ${(ms / 1000).toFixed(1)}s`).join(" · ")}.
+            </p>
+          ) : null}
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}

@@ -84,6 +84,8 @@ export interface BacktestResult {
   confluenceScoreSum?: number;
   confluenceScoreMax?: number;
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
+  /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
+  smcProfile?: Record<string, number>;
 }
 
 export interface BacktestOptions {
@@ -167,6 +169,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
   const structureCache = createPipelineStructureCache();
+  const smcProfile: Record<string, number> = {};
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
@@ -246,6 +249,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       requirePoiReach: opts.requirePoiReach ?? false,
       assetType: opts.assetType,
       structureCache,
+      profile: smcProfile,
     });
     confluenceScoreSum += res.confluence.total;
     confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
@@ -474,5 +478,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceScoreSum,
     confluenceScoreMax,
     confluenceModules,
+    smcProfile,
   };
 }
