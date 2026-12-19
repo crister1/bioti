@@ -104,7 +104,7 @@ export interface BacktestResult {
   confluenceScoreMax?: number;
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
-  setupDiagnostics: BacktestSetupDiagnostic[];
+  setupDiagnostics?: BacktestSetupDiagnostic[];
   /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
   smcProfile?: Record<string, number>;
 }
