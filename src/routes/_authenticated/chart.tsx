@@ -133,7 +133,8 @@ function ChartPage() {
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtfClosed,
-            mtfCandles: mtfClosed,
+            // The M5 hierarchy's native MTF is the selected M15 LTF stream.
+            mtfCandles: ltfClosed,
             htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
           }
         : undefined,
