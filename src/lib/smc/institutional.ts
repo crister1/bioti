@@ -4,7 +4,7 @@
  * Pure, headless helpers consumed by pipeline.ts. Every function only reads CLOSED candles,
  * except the SCOB evaluator, which may additionally receive the forming LTF bar (Candle 4).
  */
-import type { Candle, Direction, POI, TimeframeMatrix } from "./types";
+import type { Candle, Direction, POI, Timeframe, TimeframeMatrix } from "./types";
 import { atr } from "./atr";
 import { findSwings } from "./liquidity";
 import { detectSMCZones, type SMCZone } from "./zones";
@@ -516,10 +516,14 @@ export const spreadBuffer = (spread: number) => spread * 1.5;
 /**
  * Route 1 (A/B): 2.0 × ATR(MTF). Route 2 (C/D): 1.8 × ATR(LTF). Plus the spread buffer.
  */
-export function riskBuffer(matrix: TimeframeMatrix, ltf: Candle[], mtf: Candle[], spread: number): { atrBuffer: number; total: number; route: 1 | 2 } {
+export function riskBuffer(matrix: TimeframeMatrix, ltf: Candle[], mtf: Candle[], spread: number): { atrBuffer: number; atrReference: number; atrTimeframe: Timeframe; total: number; route: 1 | 2 } {
   const route1 = matrix.name === "A" || matrix.name === "B";
-  const atrBuffer = route1 ? 2.0 * (atr(mtf, 14) || atr(ltf, 14)) : 1.8 * atr(ltf, 14);
-  return { atrBuffer, total: atrBuffer + spreadBuffer(spread), route: route1 ? 1 : 2 };
+  const mtfAtr = route1 ? atr(mtf, 14) : 0;
+  const useMtfAtr = route1 && mtfAtr > 0;
+  const atrReference = useMtfAtr ? mtfAtr : atr(ltf, 14);
+  const atrTimeframe = useMtfAtr ? matrix.mtf : matrix.ltf;
+  const atrBuffer = (route1 ? 2.0 : 1.8) * atrReference;
+  return { atrBuffer, atrReference, atrTimeframe, total: atrBuffer + spreadBuffer(spread), route: route1 ? 1 : 2 };
 }
 
 /** Flat round-trip transaction fee in fractional terms (4 bps). */
