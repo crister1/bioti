@@ -1,4 +1,5 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
+import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
@@ -187,6 +188,7 @@ function ChartPage() {
   // that is what froze the page. It runs on demand against a snapshot of the current data.
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
+  const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -226,15 +228,8 @@ function ChartPage() {
         crossLtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } });
         crossHtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } });
       }
-      // Report the history actually received; never silently describe a partial feed as 30 days.
-      const required = [ltfRes.candles, mtfRes.candles, htfRes.candles, ...(matrix.ltf === "M15" ? [crossLtfRes.candles, crossHtfRes.candles] : [])];
-      const coverageDays = (items: Candle[]) => items.length > 1 ? (items[items.length - 1].ts - items[0].ts) / 86_400_000 : 0;
-      const coverage = required.map(coverageDays);
-      if (coverage.some((days) => days < 27)) {
-        throw new Error(`Provider returned incomplete 30-day history (coverage days: ${coverage.map((d) => d.toFixed(1)).join(", ")}). Backtest stopped rather than using misleading partial history.`);
-      }
-      // BTC modifier uses matching 30-day native timeframe history too; load it
-      // sequentially while the exclusive lock is held, never reuse a shallow live cache.
+      // Provider history is authoritative: use only native candles and the shared
+      // time window. Shorter history is valid; it must never be padded or resampled.
       const btcRequired = needsBtcFilter(symbol, asset.type);
       const btc = btcRequired
         ? await loadBtcCandles(matrix, fetchOhlcv as never, {
@@ -243,23 +238,45 @@ function ChartPage() {
             macro: historyLimit(matrix.htf),
           })
         : undefined;
-      if (btcRequired && (!btc || [btc.micro, btc.inter, btc.macro].some((items) => coverageDays(items) < 27))) {
-        throw new Error("BTC confluence feed did not provide the required 30-day native timeframe history; backtest stopped.");
+      if (btcRequired && !btc) {
+        throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
       }
-      const slice = closedUpTo(ltfRes.candles, Date.now()) ?? ltfRes.candles;
-      if (slice.length < 400) throw new Error(`Only ${slice.length} closed LTF candles received; at least 400 are required.`);
+
+      const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
+      if (matrix.ltf === "M15") supporting.push(crossLtfRes.candles, crossHtfRes.candles);
+      const btcOffset = supporting.length;
+      if (btc) supporting.push(btc.micro, btc.inter, btc.macro);
+
+      const aligned = alignNativeBacktestHistory(ltfRes.candles, supporting, 200);
+      if (!aligned) {
+        throw new Error("The providers returned no usable shared history window across the required native timeframes.");
+      }
+      const [mtfHistory, htfHistory] = aligned.supporting;
+      let supportIndex = 2;
+      const crossLtfHistory = matrix.ltf === "M15" ? aligned.supporting[supportIndex++] : [];
+      const crossHtfHistory = matrix.ltf === "M15" ? aligned.supporting[supportIndex++] : [];
+      const alignedBtc = btc ? {
+        micro: aligned.supporting[btcOffset],
+        inter: aligned.supporting[btcOffset + 1],
+        macro: aligned.supporting[btcOffset + 2],
+      } : undefined;
+      const slice = closedUpTo(aligned.candles, Date.now()) ?? aligned.candles;
+      if (slice.length < 400) {
+        throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
+      }
+      setLastBacktestCoverageDays(aligned.coverageDays);
 
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
       const result = runBacktest({
         symbol, matrix, candles: slice,
-        mtfCandles: mtfRes.candles, htfCandles: htfRes.candles,
-        crossLtfCandles: crossLtfRes.candles, crossHtfCandles: crossHtfRes.candles,
-        assetType: asset.type, btc, mode: runMode,
+        mtfCandles: mtfHistory, htfCandles: htfHistory,
+        crossLtfCandles: crossLtfHistory, crossHtfCandles: crossHtfHistory,
+        assetType: asset.type, btc: alignedBtc, mode: runMode,
       });
       setBtResult((previous) => ({ ...previous, [runMode]: result }));
-      const runCoverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
+      const runCoverage = { from: aligned.from, to: aligned.to };
       const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
       mergeIntoLedger(runKey, result, runCoverage);
       const l = loadLedger(runKey);
@@ -275,7 +292,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
@@ -283,7 +300,7 @@ function ChartPage() {
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
   const sweptCandles = lastBacktestCandles || candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
-  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
+  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up${lastBacktestCoverageDays == null ? "" : ` · ${lastBacktestCoverageDays.toFixed(1)} shared days`}`;
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
