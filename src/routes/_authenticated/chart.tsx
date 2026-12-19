@@ -198,7 +198,7 @@ function ChartPage() {
     let btcMs = 0;
     let alignMs = 0;
     let computeMs = 0;
-    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D"; limit: number }) => {
+    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: "M1" | "M3" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D"; limit: number }) => {
       const started = performance.now();
       try { return await fetchOhlcv({ data }); }
       finally { fetchMs += performance.now() - started; }
@@ -207,7 +207,7 @@ function ChartPage() {
       // Let any BTC context poll that began before the lock finish before requesting history.
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
 
-      const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
+      const minutes: Record<string, number> = { M1: 1, M3: 3, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
       const historyLimit = (tf: keyof typeof minutes) => Math.ceil((30 * 24 * 60) / minutes[tf]) + 205;
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
