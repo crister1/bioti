@@ -153,7 +153,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
   // Compute each supporting stream's bar interval once. Re-sorting the same first 49
   // timestamp deltas on every historical step was redundant CPU work, especially on M1.
-  const ltfInterval = barInterval(opts.candles);
   const mtfInterval = opts.mtfCandles ? barInterval(opts.mtfCandles) : 0;
   const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
   const crossLtfInterval = opts.crossLtfCandles ? barInterval(opts.crossLtfCandles) : 0;
