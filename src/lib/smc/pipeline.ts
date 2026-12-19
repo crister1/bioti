@@ -951,6 +951,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     protectedHigh: levels.protectedHigh?.price,
     spread,
     slRoute: rb.route,
+    stopAtr14: rb.atrReference,
+    stopAtrTimeframe: rb.atrTimeframe,
   };
 }
 
