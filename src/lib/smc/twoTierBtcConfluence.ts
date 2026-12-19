@@ -12,7 +12,7 @@ import { runPDArrayEngine } from "./pdArrayEngine";
 
 export type Direction = "LONG" | "SHORT";
 export type DirectionalVector = 1 | -1 | 0;
-export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_1H_15M_1M";
+export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_1H_15M_3M";
 export type BTCZone = "DEEP_DISCOUNT" | "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "DEEP_PREMIUM";
 
 export interface BTCMacroState {
