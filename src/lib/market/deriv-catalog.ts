@@ -50,7 +50,6 @@ export function derivSymbolId(display: string): string | null {
 /** Deriv granularity (seconds) per engine timeframe. */
 export const DERIV_GRANULARITY: Record<string, number> = {
   M1: 60,
-  M3: 180,
   M5: 300,
   M15: 900,
   M30: 1800,
