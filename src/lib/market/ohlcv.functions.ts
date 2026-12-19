@@ -44,7 +44,7 @@ const TF_MS: Record<TF, number> = {
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
   // MEXC returns at most 500 rows per request. Permit a bounded 50k-candle
-  // on-demand history pull (30 days of M3 needs ~14.4k rows / 29 pages).
+  // on-demand history pull (30 days of M3 needs ~14.6k rows / 30 pages).
   const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
