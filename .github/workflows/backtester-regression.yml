@@ -3,6 +3,7 @@ name: Backtester regression checks
 on:
   push:
     branches:
+      - main
       - fix/backtester-loss-diagnostics-2026-12-18
       - fix/zero-trade-diagnostic
       - fix/matrix-report-runtime
