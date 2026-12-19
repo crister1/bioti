@@ -339,16 +339,14 @@ export const getOhlcv = createServerFn({ method: "GET" })
       console.warn("[ohlcv] MEXC failed", data.symbol, (e as Error).message);
     }
     const native = normalizeCryptoSymbol(data.symbol);
-    const native = normalizeCryptoSymbol(data.symbol);
     try {
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "bitget", candles };
     } catch (e) {
       console.warn("[ohlcv] Bitget failed", data.symbol, (e as Error).message);
     }
-    // For other timeframes, retain the existing Bybit spot then linear fallback.
-    if (!bybitM3Attempted) {
-      for (const run of [
+    // MEXC is primary; Bybit remains a last-resort fallback if it is reachable.
+    for (const run of [
         () => fetchBybitSpot(native, data.timeframe, data.limit),
         () => fetchBybitLinear(native, data.timeframe, data.limit),
       ]) {
@@ -358,7 +356,6 @@ export const getOhlcv = createServerFn({ method: "GET" })
         } catch (e) {
           console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
         }
-      }
     }
     return { source: "none", candles: [] as Candle[] };
   });
