@@ -19,7 +19,7 @@ export interface BacktestTrade {
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
   tp1Touched: boolean;
-  /** True when the trade was closed AT TP1 (M3 / M15 fast-target rule). */
+  /** True when the trade was closed AT TP1 (M5 / M30 fast-target rule). */
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
@@ -85,7 +85,7 @@ export interface BacktestResult {
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
   slHits: number;
-  /** Trades closed AT TP1 (M3 / M15 timeframes). */
+  /** Trades closed AT TP1 (M5 / M30 timeframes). */
   tp1Hits: number;
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
@@ -174,7 +174,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
   // Compute each supporting stream's bar interval once. Re-sorting the same first 49
-  // timestamp deltas on every historical step was redundant CPU work, especially on M3.
+  // timestamp deltas on every historical step was redundant CPU work, especially on M5.
   const mtfInterval = opts.mtfCandles ? barInterval(opts.mtfCandles) : 0;
   const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
   const ltfInterval = barInterval(candles);
