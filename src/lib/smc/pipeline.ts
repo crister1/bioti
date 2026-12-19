@@ -361,6 +361,15 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
 
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
+  // Disjoint phase buckets expose work not covered by individual function timers.
+  // These buckets are cumulative across every runPipeline invocation in a backtest.
+  let phaseStarted = input.profile ? performance.now() : 0;
+  const markProfilePhase = (name: string) => {
+    if (!input.profile) return;
+    const now = performance.now();
+    input.profile[name] = (input.profile[name] ?? 0) + now - phaseStarted;
+    phaseStarted = now;
+  };
   const aggregated = profileStage(input, "timeframeViews", () => buildTimeframeViews(matrix, ltfCandles));
   // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
   // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
@@ -419,6 +428,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
+  markProfilePhase("phase.structureAndMarketPrep");
 
     // ---- STEP 2: HTF POI Execution Only (Dual-POI Decommissioned) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
@@ -491,6 +501,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
     }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
+  markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
@@ -552,6 +563,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
+  markProfilePhase("phase.ltfConfirmation");
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
@@ -712,6 +724,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tp1 = direction === "LONG"
     ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
     : Math.max(entryB - (entryB - tp2) * 0.6, entryB - riskAmount * 1.5);
+  markProfilePhase("phase.riskAndTargets");
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
@@ -874,6 +887,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     breakoutRetest: brActive,
     horizontalSR,
   }));
+  markProfilePhase("phase.checklistAndConfluence");
 
   const rrProfile = calculateRR({
     entry: entryB,
@@ -903,6 +917,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
   const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
+  markProfilePhase("phase.resultAssembly");
 
   return {
     symbol,
