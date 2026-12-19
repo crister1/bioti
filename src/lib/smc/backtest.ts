@@ -310,6 +310,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
     qualified++;
+    // Capture ATR before building the diagnostic; referencing a later const here
+    // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
+    const atrAtSignal = res.atr14;
     const diagnostic: BacktestSetupDiagnostic = {
       ts: cutoff,
       direction: res.direction,
@@ -357,7 +360,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       continue;
     }
     const dir = res.direction;
-    const atrAtSignal = res.atr14;
     const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
     const stopAtrAtSignal = res.stopAtr14 && res.stopAtr14 > 0 ? res.stopAtr14 : atrAtSignal;
     const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
