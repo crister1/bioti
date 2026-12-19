@@ -147,6 +147,9 @@ export interface AnalysisResult {
   direction: Direction;
   currentPrice: number;
   atr14: number;
+  /** ATR basis used by the matrix-routed stop buffer and stop-geometry validation. */
+  stopAtr14?: number;
+  stopAtrTimeframe?: Timeframe;
   entryAggressive: number; // Layer A — FVG 0.5
   entryConservative: number; // Layer B — OB 0.5
   stopLoss: number;
