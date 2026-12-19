@@ -725,12 +725,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const liveInReach = isPoiInReach(strikingLevel, last.close, atr14, input.requirePoiReach !== false);
 
   // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
-  const loadingZonePassed = passesLoadingZoneGate(
+  const loadingZonePassed = profileStage(input, "loadingZoneGate", () => passesLoadingZoneGate(
     setupReady,
     tapped,
     liveInReach,
     input.requirePoiReach !== false,
-  );
+  ));
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
@@ -866,7 +866,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB);
     const protectedLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
     return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tol);
-  })();
+  })());
   const confluence = profileStage(input, "confluenceScoring", () => scoreConfluence({
     coreSMCValid,
     sdVolumeBacked,
