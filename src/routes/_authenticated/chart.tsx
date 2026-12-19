@@ -10,7 +10,6 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import {
   ALL_MATRICES,
   MATRIX_C,
-  MATRIX_B,
   formatMatrix,
   processSMCStream,
   runBacktest,
@@ -48,8 +47,6 @@ function ChartPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
-  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
-  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [btRunning, setBtRunning] = useState(false);
@@ -74,15 +71,6 @@ function ChartPage() {
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
       setSource(res.source);
-      if (matrix.ltf === "M15") {
-        const m5 = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } });
-        const h4 = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } });
-        setCrossLtf(m5.candles);
-        setCrossHtf(h4.candles);
-      } else {
-        setCrossLtf([]);
-        setCrossHtf([]);
-      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -124,22 +112,12 @@ function ChartPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
-      crossHierarchy: crossLtfClosed.length >= 60
-        ? {
-            matrix: MATRIX_B,
-            ltfCandles: crossLtfClosed,
-            // The M5 hierarchy's native MTF is the selected M15 LTF stream.
-            mtfCandles: ltfClosed,
-            htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
-          }
-        : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
 
   // Render lightweight-chart
   useEffect(() => {
@@ -237,13 +215,6 @@ function ChartPage() {
       const ltfRes = await timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) });
       const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
       const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
-      let crossLtfRes: { candles: Candle[] } = { candles: [] };
-      let crossHtfRes: { candles: Candle[] } = { candles: [] };
-      if (matrix.ltf === "M15") {
-        setBacktestPhase("Downloading native cross-timeframe candles");
-        crossLtfRes = await timedFetch({ ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) });
-        crossHtfRes = await timedFetch({ ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) });
-      }
       // Provider history is authoritative: use only native candles and the shared
       // time window. Shorter history is valid; it must never be padded or resampled.
       const btcRequired = needsBtcFilter(symbol, asset.type);
@@ -262,7 +233,6 @@ function ChartPage() {
       }
 
       const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
-      if (matrix.ltf === "M15") supporting.push(crossLtfRes.candles, crossHtfRes.candles);
       const btcOffset = supporting.length;
       if (btc) supporting.push(btc.micro, btc.inter, btc.macro);
 
@@ -273,9 +243,6 @@ function ChartPage() {
         throw new Error("The providers returned no usable shared history window across the required native timeframes.");
       }
       const [mtfHistory, htfHistory] = aligned.supporting;
-      let supportIndex = 2;
-      const crossLtfHistory = matrix.ltf === "M15" ? aligned.supporting[supportIndex++] : [];
-      const crossHtfHistory = matrix.ltf === "M15" ? aligned.supporting[supportIndex++] : [];
       const alignedBtc = btc ? {
         micro: aligned.supporting[btcOffset],
         inter: aligned.supporting[btcOffset + 1],
@@ -296,7 +263,6 @@ function ChartPage() {
       const result = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
-        crossLtfCandles: crossLtfHistory, crossHtfCandles: crossHtfHistory,
         assetType: asset.type, btc: alignedBtc, mode: runMode,
       });
       computeMs = performance.now() - computeStarted;

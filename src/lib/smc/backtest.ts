@@ -1,6 +1,5 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
-import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
@@ -97,10 +96,6 @@ export interface BacktestOptions {
   mtfCandles?: Candle[];
   /** Native HTF candles so each historical step is scored with live-equivalent inputs. */
   htfCandles?: Candle[];
-  /** Real M5 stream for the M15 cross-hierarchy override (never synthesised). */
-  crossLtfCandles?: Candle[];
-  /** Real 4H stream for the M15 cross-hierarchy override. */
-  crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
   /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
@@ -157,8 +152,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // timestamp deltas on every historical step was redundant CPU work, especially on M1.
   const mtfInterval = opts.mtfCandles ? barInterval(opts.mtfCandles) : 0;
   const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
-  const crossLtfInterval = opts.crossLtfCandles ? barInterval(opts.crossLtfCandles) : 0;
-  const crossHtfInterval = opts.crossHtfCandles ? barInterval(opts.crossHtfCandles) : 0;
   const ltfInterval = barInterval(candles);
   const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
   const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
@@ -213,20 +206,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
-    // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
-    // override is exercised historically exactly as it is live. Never synthesised.
-    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff, crossLtfInterval) : undefined;
-    const crossHierarchy =
-      crossLtf && crossLtf.length >= 60
-        ? {
-            matrix: MATRIX_B,
-            ltfCandles: crossLtf,
-            // MATRIX_B is M5 · M15 · 1H. The selected M15 stream is its native MTF;
-            // opts.mtfCandles belongs to the selected M15 matrix (1H), not MATRIX_B.
-            mtfCandles: closedUpTo(candles, cutoff, ltfInterval),
-            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff, crossHtfInterval),
-          }
-        : undefined;
     scored++;
     const res = processSMCStream({
       symbol,
@@ -235,7 +214,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       ltfCandles: slice,
       mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
       htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
-      crossHierarchy,
       btc: opts.btc
         ? (() => {
             const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);

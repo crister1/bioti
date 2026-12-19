@@ -14,7 +14,6 @@ import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } fro
 import {
   ALL_MATRICES,
   MATRIX_C,
-  MATRIX_B,
   formatMatrix,
   processSMCStream,
   closedUpTo,
@@ -62,8 +61,6 @@ function AnalysisPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
-  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
-  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
@@ -74,7 +71,6 @@ function AnalysisPage() {
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      const needsCross = matrix.ltf === "M15";
       const [res, mtfRes, htfRes] = await Promise.all([
         fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
@@ -85,17 +81,6 @@ function AnalysisPage() {
       setHtfCandles(htfRes.candles);
       setSource(res.source);
       setLastUpdate(Date.now());
-      if (needsCross) {
-        const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
-        ]);
-        setCrossLtf(m5.candles);
-        setCrossHtf(h4.candles);
-      } else {
-        setCrossLtf([]);
-        setCrossHtf([]);
-      }
     } catch (e) {
       console.error("[analysis] ohlcv error", e);
     } finally {
@@ -128,16 +113,11 @@ function AnalysisPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    const crossHtfClosed = closedUpTo(crossHtf, now) ?? crossHtf;
-    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
-      crossHierarchy: crossLtfClosed.length >= 60
-        ? { matrix: MATRIX_B, ltfCandles: crossLtfClosed, mtfCandles: mtfClosed, htfCandles: crossHtfClosed }
-        : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, volumeMultiplier, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
 
   if (!analysis) {
     return (
@@ -229,15 +209,6 @@ function AnalysisPage() {
         </div>
       ) : null}
 
-      {analysis.hierarchyOverride?.active ? (
-        <div className="mx-3 mb-3 rounded-2xl border border-warn/40 bg-warn/10 p-4">
-          <div className="flex items-center gap-2 text-warn font-semibold text-sm">
-            <TriangleAlert className="h-4 w-4" /> {MATRIX_B.ltf} hierarchy override — {analysis.direction}
-          </div>
-          <p className="mt-1 text-[11px] text-warn/90">{analysis.hierarchyOverride.note}</p>
-          <p className="mt-1 text-[10px] text-warn/70">Setup sourced from {analysis.hierarchyOverride.sourceMatrix}</p>
-        </div>
-      ) : null}
 
       {analysis.criticalFilterFailed ? (
         <div className="mx-3 mb-3 rounded-2xl border border-bear/40 bg-bear/10 p-4">
