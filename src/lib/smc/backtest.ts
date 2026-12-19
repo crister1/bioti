@@ -133,9 +133,9 @@ export function barInterval(candles: Candle[]): number {
  * Timestamp-only filtering leaked the still-forming bar (a 1D bar opened this morning) into
  * the historical bias — that is look-ahead. Binary search keeps this O(log n) per step.
  */
-export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
+export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownInterval?: number): Candle[] | undefined {
   if (!candles?.length) return undefined;
-  const interval = barInterval(candles);
+  const interval = knownInterval ?? barInterval(candles);
   let lo = 0;
   let hi = candles.length;
   while (lo < hi) {
@@ -151,6 +151,16 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
+  // Compute each supporting stream's bar interval once. Re-sorting the same first 49
+  // timestamp deltas on every historical step was redundant CPU work, especially on M1.
+  const ltfInterval = barInterval(opts.candles);
+  const mtfInterval = opts.mtfCandles ? barInterval(opts.mtfCandles) : 0;
+  const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
+  const crossLtfInterval = opts.crossLtfCandles ? barInterval(opts.crossLtfCandles) : 0;
+  const crossHtfInterval = opts.crossHtfCandles ? barInterval(opts.crossHtfCandles) : 0;
+  const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
+  const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
+  const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
@@ -202,14 +212,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const cutoff = slice[slice.length - 1].ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.
-    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff) : undefined;
+    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff, crossLtfInterval) : undefined;
     const crossHierarchy =
       crossLtf && crossLtf.length >= 60
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtf,
-            mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
-            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff),
+            mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff, crossHtfInterval),
           }
         : undefined;
     scored++;
@@ -218,14 +228,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       matrix,
       mode,
       ltfCandles: slice,
-      mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
-      htfCandles: closedUpTo(opts.htfCandles, cutoff),
+      mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+      htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
       crossHierarchy,
       btc: opts.btc
         ? (() => {
-            const macro = closedUpTo(opts.btc.macro, cutoff);
-            const inter = closedUpTo(opts.btc.inter, cutoff);
-            const micro = closedUpTo(opts.btc.micro, cutoff);
+            const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
+            const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
+            const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
             return macro && micro && macro.length >= 30 && micro.length >= 30
               ? { macro, inter: inter ?? [], micro }
               : undefined;
