@@ -13,7 +13,7 @@ import { findSwings } from "./liquidity";
  *
  * Anything shallower than MIN_PULLBACK_DEPTH is a liquidity-engineering trap:
  * breaking it is NOT a change of character, it is noise. This matters most on
- * M3/M5 where micro pullbacks print constantly.
+ * M5/M15 where micro pullbacks print constantly.
  */
 export const MIN_PULLBACK_DEPTH = 0.382;
 
