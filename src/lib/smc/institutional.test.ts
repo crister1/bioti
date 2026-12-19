@@ -259,6 +259,111 @@ describe("Post-tap secondary confluence", () => {
 });
 
 describe("Protected High/Low validation", () => {
+  it("matches the original scan semantics across deterministic mixed candle histories", () => {
+    // The optimized range index is required to be behavior-identical to the former
+    // candle-by-candle scans, including strict close-through and 0.1-pip boundaries.
+    const makeHistory = (seed: number): Candle[] => {
+      let state = seed >>> 0;
+      const rand = () => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state / 0x100000000;
+      };
+      let price = 100;
+      return Array.from({ length: 90 }, (_, i) => {
+        const move = (rand() - 0.5) * 2.4;
+        const open = price;
+        const close = open + move;
+        const high = Math.max(open, close) + rand() * 0.8;
+        const low = Math.min(open, close) - rand() * 0.8;
+        price = close;
+        return mk(i * 60_000, open, high, low, close);
+      });
+    };
+    for (let seed = 1; seed <= 30; seed++) {
+      const history = makeHistory(seed);
+      // Oracle: retain the original nested-scan implementation for exact result comparison.
+      const swings = (side: "LOW" | "HIGH") => {
+        const out: number[] = [];
+        for (let i = 2; i < history.length - 2; i++) {
+          const v = side === "LOW" ? history[i].low : history[i].high;
+          const before1 = side === "LOW" ? history[i - 1].low : history[i - 1].high;
+          const before2 = side === "LOW" ? history[i - 2].low : history[i - 2].high;
+          const after1 = side === "LOW" ? history[i + 1].low : history[i + 1].high;
+          const after2 = side === "LOW" ? history[i + 2].low : history[i + 2].high;
+          if (side === "LOW" ? v < before1 && v < before2 && v < after1 && v < after2 : v > before1 && v > before2 && v > after1 && v > after2) out.push(i);
+        }
+        return out;
+      };
+      const tol = 0.1 * pipSize(history.at(-1)!.close);
+      const prevBefore = (arr: number[], idx: number) => arr.filter((v) => v < idx).at(-1) ?? -1;
+      const expected: ReturnType<typeof validateProtectedLevels> = { engineered: [] };
+      for (const side of ["LOW", "HIGH"] as const) {
+        const pivots = swings(side);
+        const opposite = swings(side === "LOW" ? "HIGH" : "LOW");
+        const ext = (candle: Candle) => side === "LOW" ? candle.low : candle.high;
+        const beyond = (a: number, b: number) => side === "LOW" ? b - a >= tol : a - b >= tol;
+        const protectedLevels: import("./institutional").StructuralLevel[] = [];
+        const bosOrigins: import("./institutional").StructuralLevel[] = [];
+        for (const pi of pivots) {
+          const tip = ext(history[pi]);
+          let swept = false;
+          for (const qi of pivots) {
+            if (qi >= pi) break;
+            const pool = ext(history[qi]);
+            if (!beyond(tip, pool) && Math.abs(tip - pool) > tol * 2) continue;
+            let taken = false;
+            for (let k = qi + 1; k < pi; k++) if (beyond(ext(history[k]), pool)) { taken = true; break; }
+            if (taken) continue;
+            for (let k = pi; k < Math.min(history.length, pi + 4); k++) {
+              if (side === "LOW" ? history[k].close > pool : history[k].close < pool) { swept = true; break; }
+            }
+            if (swept) break;
+          }
+          const oi = prevBefore(opposite, pi);
+          if (!swept && oi >= 0) {
+            for (let k = oi + 1; k < pi; k++) {
+              const pool = ext(history[k]);
+              if (!beyond(tip, pool)) continue;
+              for (let m = pi; m < Math.min(history.length, pi + 4); m++) {
+                if (side === "LOW" ? history[m].close > pool : history[m].close < pool) { swept = true; break; }
+              }
+              if (swept) break;
+            }
+          }
+          let bos = false;
+          if (oi >= 0) {
+            const level = side === "LOW" ? history[oi].high : history[oi].low;
+            for (let j = pi + 1; j < history.length; j++) {
+              if (beyond(ext(history[j]), tip)) break;
+              if (side === "LOW" ? history[j].close > level : history[j].close < level) { bos = true; break; }
+            }
+          }
+          const item: import("./institutional").StructuralLevel = {
+            price: tip, index: pi, ts: history[pi].ts, side,
+            tag: swept && bos ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
+            idmTarget: !(swept && bos),
+          };
+          if (swept && bos) protectedLevels.push(item);
+          else expected.engineered.push(item);
+          if (bos) bosOrigins.push(item);
+        }
+        const intact = (items: typeof protectedLevels) => items.filter((item) =>
+          !history.slice(item.index + 1).some((bar) => side === "LOW" ? bar.close < item.price : bar.close > item.price)
+        );
+        const p = intact(protectedLevels).at(-1);
+        const b = intact(bosOrigins).at(-1);
+        const active = p && b ? (p.index >= b.index ? p : b) : p ?? b;
+        if (active) {
+          expected.engineered = expected.engineered.filter((item) => item.index !== active.index);
+          const result = { ...active, tag: side === "LOW" ? "PROTECTED_LOW" as const : "PROTECTED_HIGH" as const, idmTarget: false };
+          if (side === "LOW") expected.protectedLow = result;
+          else expected.protectedHigh = result;
+        }
+      }
+      expect(validateProtectedLevels(history)).toEqual(expected);
+    }
+  });
+
   it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
     // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
     // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
