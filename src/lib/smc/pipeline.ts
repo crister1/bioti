@@ -85,23 +85,6 @@ export interface ProcessInput {
   htfCandles?: Candle[];
   volumeMultiplier?: number;
   /**
-   * Opposing-hierarchy feed (M5 · 1H · 4H) used only when the selected matrix is the
-   * M15 hierarchy. When the two hierarchies disagree and the M5 LTF confirms the CHoCH
-   * the M15 LTF is missing, the whole setup is sourced from this hierarchy instead.
-   */
-  crossHierarchy?: {
-    matrix: TimeframeMatrix;
-    ltfCandles: Candle[];
-    mtfCandles?: Candle[];
-    htfCandles?: Candle[];
-  };
-  /**
-   * Overrides the tradable direction while KEEPING the hierarchy's own bias read intact.
-   * Used by the M15 cross-hierarchy override: the M5 hierarchy stays (for example) bullish,
-   * but only bearish setups are generated from its candles.
-   */
-  forcedDirection?: Direction;
-  /**
    * Live cards hide a qualified setup once price has walked more than 3x ATR away from the
    * OB mean — it is no longer actionable on screen. A historical sweep must NOT apply that
    * filter: it verifies reachability directly by requiring the OB mean to be traded through
@@ -514,7 +497,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // bias itself has not flipped, cancels the CHoCH tick.
   const latestChoch = profileStage(input, "chochLatestBothDirections", () => detectLatestCHoCH(ltfCandles, mode));
   const opposingChochLive =
-    !directionForced &&
     latestChoch.valid &&
     latestChoch.direction !== direction &&
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
