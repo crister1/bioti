@@ -44,6 +44,26 @@ export interface BacktestTrade {
   realizedGrossR?: number;
 }
 
+export interface BacktestSetupDiagnostic {
+  ts: number;
+  direction: "LONG" | "SHORT";
+  trigger: "SCOB" | "CHOCH";
+  poiTs: number;
+  confluence: number;
+  entry: number;
+  sl: number;
+  tp1: number;
+  tp: number;
+  entryDistanceAtr?: number;
+  stopDistanceAtr?: number;
+  grossTargetR?: number;
+  frictionR?: number;
+  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "TRADED";
+  detail?: string;
+  fillTs?: number;
+  exitReason?: ExitReason;
+}
+
 export interface BacktestResult {
   trades: BacktestTrade[];
   winRate: number;
@@ -83,6 +103,8 @@ export interface BacktestResult {
   confluenceScoreSum?: number;
   confluenceScoreMax?: number;
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
+  /** First 50 unique qualified setups with their exact execution-stage outcome. */
+  setupDiagnostics: BacktestSetupDiagnostic[];
   /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
   smcProfile?: Record<string, number>;
 }
@@ -162,6 +184,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const fillWindow = opts.fillWindow ?? 30;
   const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
+  const setupDiagnostics: BacktestSetupDiagnostic[] = [];
   const structureCache = createPipelineStructureCache();
   const smcProfile: Record<string, number> = {};
   const equityCurve: { ts: number; equity: number }[] = [];
@@ -263,23 +286,67 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
     qualified++;
+    const diagnostic: BacktestSetupDiagnostic = {
+      ts: cutoff,
+      direction: res.direction,
+      trigger: res.ltfTrigger === "SCOB" ? "SCOB" : "CHOCH",
+      poiTs: res.poi.ob.ts,
+      confluence: res.confluence.total,
+      entry, sl, tp1, tp,
+      status: "PENDING",
+    };
+    if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
     const risk = Math.abs(entry - sl);
-    if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
+    if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) {
+      diagnostic.status = "REJECTED_INVALID_RISK";
+      diagnostic.detail = "Entry, stop, target or risk is non-finite/invalid";
+      filtered++;
+      continue;
+    }
     const dir = res.direction;
     const atrAtSignal = res.atr14;
     const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
     const stopDistanceAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
-    if (entryDistanceAtr > maxEntryDistanceAtr) { rejectedEntryDistance++; continue; }
-    if (stopDistanceAtr < minStopDistanceAtr || stopDistanceAtr > maxStopDistanceAtr) { rejectedStopGeometry++; continue; }
+    diagnostic.entryDistanceAtr = entryDistanceAtr;
+    if (entryDistanceAtr > maxEntryDistanceAtr) {
+      diagnostic.status = "REJECTED_ENTRY_DISTANCE";
+      diagnostic.detail = `Entry is ${entryDistanceAtr.toFixed(2)} ATR away (limit ${maxEntryDistanceAtr})`;
+      rejectedEntryDistance++;
+      continue;
+    }
+    diagnostic.stopDistanceAtr = stopDistanceAtr;
+    if (stopDistanceAtr < minStopDistanceAtr || stopDistanceAtr > maxStopDistanceAtr) {
+      diagnostic.status = "REJECTED_STOP_GEOMETRY";
+      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ATR (allowed ${minStopDistanceAtr}-${maxStopDistanceAtr})`;
+      rejectedStopGeometry++;
+      continue;
+    }
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
     const grossTargetR = Math.abs(tp - entry) / risk;
     const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
-    if (netTargetR < minNetTargetR || targetDistanceAtr > maxTargetDistanceAtr) { rejectedTargetReward++; continue; }
-    if (grossTargetR > 0 && fric / grossTargetR > maxFrictionShareOfTarget) { rejectedFriction++; continue; }
+    diagnostic.grossTargetR = grossTargetR;
+    if (netTargetR < minNetTargetR || targetDistanceAtr > maxTargetDistanceAtr) {
+      diagnostic.status = "REJECTED_TARGET_REWARD";
+      diagnostic.detail = `Net target ${netTargetR.toFixed(2)}R / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
+      rejectedTargetReward++;
+      continue;
+    }
+    diagnostic.frictionR = fric;
+    if (grossTargetR > 0 && fric / grossTargetR > maxFrictionShareOfTarget) {
+      diagnostic.status = "REJECTED_FRICTION";
+      diagnostic.detail = `Friction consumes ${(fric / grossTargetR * 100).toFixed(1)}% of gross target`;
+      rejectedFriction++;
+      continue;
+    }
     // Directional sanity: the stop must sit on the correct side of the entry.
-    if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
+    if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) {
+      diagnostic.status = "REJECTED_DIRECTIONAL_GEOMETRY";
+      diagnostic.detail = "Stop/target is on the wrong side of entry";
+      filtered++;
+      continue;
+    }
 
         // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
     let fillIdx = -1;
@@ -298,6 +365,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
 
     if (fillIdx < 0 && runnerIdx >= 0) {
+      diagnostic.status = "UNFILLED_RUNNER";
+      diagnostic.detail = "Price reached TP2 before the OB mean-threshold limit entry";
       noFill++;
       unfilledRunners++;
       seenSetups.add(setupKey); // the setup expired without a fill after price ran to target
@@ -305,6 +374,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       continue;
     }
     if (fillIdx < 0) {
+      diagnostic.status = "NO_FILL";
+      diagnostic.detail = "OB mean-threshold limit entry was not reached inside the fill window";
       noFill++;
       seenSetups.add(setupKey); // the configured fill window elapsed (or pre-entry invalidation fired)
       continue;
@@ -382,6 +453,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         timedOut++;
       }
     }
+    diagnostic.status = "TRADED";
+    diagnostic.fillTs = candles[fillIdx].ts;
+    diagnostic.exitReason = exitReason!;
     const r = realizedGrossR - fric;
     const outcome = r > 0 ? "WIN" : "LOSS";
     equity += r;
@@ -460,5 +534,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceScoreMax,
     confluenceModules,
     smcProfile,
+    setupDiagnostics,
   };
 }
