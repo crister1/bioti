@@ -36,7 +36,11 @@ export interface BacktestTrade {
   confluence?: number;
   atrAtEntry?: number;
   entryDistanceAtr?: number;
+  /** Stop distance in the matrix-routed ATR used to construct the stop. */
   stopDistanceAtr?: number;
+  /** Same stop distance expressed in LTF ATR for cross-timeframe diagnostics. */
+  stopDistanceLtfAtr?: number;
+  stopAtrTimeframe?: import("./types").Timeframe;
   grossTargetR?: number;
   targetDistanceAtr?: number;
   frictionR?: number;
@@ -306,7 +310,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const dir = res.direction;
     const atrAtSignal = res.atr14;
     const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
-    const stopDistanceAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
+    const stopAtrAtSignal = res.stopAtr14 && res.stopAtr14 > 0 ? res.stopAtr14 : atrAtSignal;
+    const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
+    const stopDistanceLtfAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
     diagnostic.entryDistanceAtr = entryDistanceAtr;
     if (entryDistanceAtr > maxEntryDistanceAtr) {
       diagnostic.status = "REJECTED_ENTRY_DISTANCE";
@@ -315,9 +321,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       continue;
     }
     diagnostic.stopDistanceAtr = stopDistanceAtr;
+    diagnostic.stopDistanceLtfAtr = stopDistanceLtfAtr;
+    diagnostic.stopAtrTimeframe = res.stopAtrTimeframe ?? matrix.ltf;
     if (stopDistanceAtr < minStopDistanceAtr || stopDistanceAtr > maxStopDistanceAtr) {
       diagnostic.status = "REJECTED_STOP_GEOMETRY";
-      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ATR (allowed ${minStopDistanceAtr}-${maxStopDistanceAtr})`;
+      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ${diagnostic.stopAtrTimeframe} ATR (LTF equivalent ${stopDistanceLtfAtr.toFixed(2)} ATR; allowed ${minStopDistanceAtr}-${maxStopDistanceAtr})`;
       rejectedStopGeometry++;
       continue;
     }
