@@ -23,7 +23,7 @@ export function needsBtcFilter(symbol: string, assetType?: string): boolean {
 
 async function loadTf(tf: string, limit: number, fetchOhlcv: Fetcher): Promise<Candle[]> {
   const hit = cache.get(tf);
-  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= Math.min(limit, 200)) return hit.candles;
+  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= limit) return hit.candles;
   const p0 = inflight.get(tf);
   if (p0) return p0;
   const p = fetchOhlcv({ data: { symbol: "BTC/USDT", assetType: "crypto", timeframe: tf, limit } })
@@ -43,11 +43,11 @@ export async function loadBtcCandles(
   fetchOhlcv: Fetcher,
   limits: { micro?: number; inter?: number; macro?: number } = {},
 ): Promise<BTCCandles | undefined> {
-  const [micro, inter, macro] = await Promise.all([
-    loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv),
-    loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv),
-    loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv),
-  ]);
+  // Keep provider traffic serialized. This is especially important during
+  // an exclusive historical backtest fetch window.
+  const micro = await loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv);
+  const inter = await loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv);
+  const macro = await loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv);
   if (macro.length < 30 || micro.length < 30) return undefined;
   return { macro, inter, micro };
 }

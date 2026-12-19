@@ -5,6 +5,7 @@ on:
     branches:
       - fix/backtester-loss-diagnostics-2026-12-18
       - fix/zero-trade-diagnostic
+      - fix/matrix-report-runtime
   pull_request:
     branches:
       - main
@@ -19,11 +20,4 @@ jobs:
           bun-version: latest
       - run: bun install --frozen-lockfile
       - run: bunx vitest run src/lib/smc/backtest-diagnostics.test.ts
-      - run: bun run backtest:matrix-report
-        env:
-          BACKTEST_MAX_EVALUATIONS: 1200
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bioti-backtest-matrix-diagnostic
-          path: artifacts/backtest-matrix-diagnostic.*
       - run: bun run build

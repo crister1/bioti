@@ -51,29 +51,31 @@ function ChartPage() {
   const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [backtestSize, setBacktestSize] = useState(3000);
+  const [btRunning, setBtRunning] = useState(false);
+  const exclusiveRef = useRef(false);
+  const liveLoadingRef = useRef(false);
+  const btcLoadPromiseRef = useRef<Promise<BTCCandles | undefined> | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
 
   const load = async () => {
+    // Backtest owns the provider while it is active; suppress live/manual refreshes.
+    if (exclusiveRef.current || liveLoadingRef.current) return;
+    liveLoadingRef.current = true;
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      const [res, mtfRes, htfRes] = await Promise.all([
-        // Deep LTF history so the backtester has enough qualified setups to be meaningful.
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
-      ]);
+      // Serialize every provider request rather than hitting the provider concurrently.
+      const res = await fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } });
+      const mtfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } });
+      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } });
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
       setSource(res.source);
       if (matrix.ltf === "M15") {
-        const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
-        ]);
+        const m5 = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } });
+        const h4 = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } });
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);
       } else {
@@ -83,6 +85,7 @@ function ChartPage() {
     } catch (e) {
       console.error(e);
     } finally {
+      liveLoadingRef.current = false;
       setLoading(false);
     }
   };
@@ -100,7 +103,14 @@ function ChartPage() {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    const run = () => {
+      if (!alive || exclusiveRef.current || btcLoadPromiseRef.current) return;
+      const pending = loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 });
+      btcLoadPromiseRef.current = pending;
+      void pending.then((b) => { if (alive) setBtcCtx(b); }).catch(() => {}).finally(() => {
+        if (btcLoadPromiseRef.current === pending) btcLoadPromiseRef.current = null;
+      });
+    };
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
@@ -175,8 +185,8 @@ function ChartPage() {
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
-  const [btRunning, setBtRunning] = useState(false);
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
+  const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -192,47 +202,86 @@ function ChartPage() {
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
 
-  const runBacktests = () => {
-    if (candles.length < 400 || btRunning) return;
+  const runBacktests = async () => {
+    // Do not start while a live chart load is already in progress.
+    if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
     const runMode = mode;
+    exclusiveRef.current = true;
     setBtRunning(true);
-    const slice = candles.slice(-Math.min(backtestSize, candles.length));
-    const shared = {
-      symbol, matrix, candles: slice,
-      mtfCandles, htfCandles,
-      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
-      assetType: asset.type,
-      btc: btcCtx,
-    };
-    // Yield a frame first so the spinner paints before the main thread is blocked.
-    setTimeout(() => {
-      try {
-        const result = runBacktest({ ...shared, mode: runMode });
-        setBtResult((previous) => ({ ...previous, [runMode]: result }));
-        const coverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
-        const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
-        mergeIntoLedger(runKey, result, coverage);
-        const l = loadLedger(runKey);
-        setCumulative(
-          l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
-        );
-        setCumulativeAt(l?.updatedAt ?? 0);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setBtRunning(false);
+    setLastBacktestCandles(0);
+    try {
+      // Let any BTC context poll that began before the lock finish before requesting history.
+      if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
+
+      const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
+      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((30 * 24 * 60) / minutes[tf]) + 205;
+      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
+      // Fetch 30 days plus structural warm-up, one timeframe at a time.
+      const ltfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } });
+      const mtfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } });
+      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } });
+      let crossLtfRes: { candles: Candle[] } = { candles: [] };
+      let crossHtfRes: { candles: Candle[] } = { candles: [] };
+      if (matrix.ltf === "M15") {
+        crossLtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } });
+        crossHtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } });
       }
-    }, 50);
+      // Report the history actually received; never silently describe a partial feed as 30 days.
+      const required = [ltfRes.candles, mtfRes.candles, htfRes.candles, ...(matrix.ltf === "M15" ? [crossLtfRes.candles, crossHtfRes.candles] : [])];
+      const coverageDays = (items: Candle[]) => items.length > 1 ? (items[items.length - 1].ts - items[0].ts) / 86_400_000 : 0;
+      const coverage = required.map(coverageDays);
+      if (coverage.some((days) => days < 27)) {
+        throw new Error(`Provider returned incomplete 30-day history (coverage days: ${coverage.map((d) => d.toFixed(1)).join(", ")}). Backtest stopped rather than using misleading partial history.`);
+      }
+      // BTC modifier uses matching 30-day native timeframe history too; load it
+      // sequentially while the exclusive lock is held, never reuse a shallow live cache.
+      const btcRequired = needsBtcFilter(symbol, asset.type);
+      const btc = btcRequired
+        ? await loadBtcCandles(matrix, fetchOhlcv as never, {
+            micro: historyLimit(matrix.ltf),
+            inter: historyLimit(matrix.mtf),
+            macro: historyLimit(matrix.htf),
+          })
+        : undefined;
+      if (btcRequired && (!btc || [btc.micro, btc.inter, btc.macro].some((items) => coverageDays(items) < 27))) {
+        throw new Error("BTC confluence feed did not provide the required 30-day native timeframe history; backtest stopped.");
+      }
+      const slice = closedUpTo(ltfRes.candles, Date.now()) ?? ltfRes.candles;
+      if (slice.length < 400) throw new Error(`Only ${slice.length} closed LTF candles received; at least 400 are required.`);
+
+      // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      setLastBacktestCandles(slice.length);
+      const result = runBacktest({
+        symbol, matrix, candles: slice,
+        mtfCandles: mtfRes.candles, htfCandles: htfRes.candles,
+        crossLtfCandles: crossLtfRes.candles, crossHtfCandles: crossHtfRes.candles,
+        assetType: asset.type, btc, mode: runMode,
+      });
+      setBtResult((previous) => ({ ...previous, [runMode]: result }));
+      const runCoverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
+      const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
+      mergeIntoLedger(runKey, result, runCoverage);
+      const l = loadLedger(runKey);
+      setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
+      setCumulativeAt(l?.updatedAt ?? 0);
+    } catch (e) {
+      console.error("[backtest]", e);
+      window.alert(e instanceof Error ? e.message : "Backtest failed");
+    } finally {
+      exclusiveRef.current = false;
+      setBtRunning(false);
+    }
   };
 
-  // Any change of symbol, matrix or window invalidates the previous run.
-  useEffect(() => { setBtResult({}); }, [symbol, matrix, backtestSize]);
+  // Any change of symbol or matrix invalidates the previous result.
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
   const frequencyResult = btResult.frequency;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
-  const sweptCandles = Math.min(backtestSize, candles.length);
+  const sweptCandles = lastBacktestCandles || candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
   const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
 
@@ -250,7 +299,7 @@ function ChartPage() {
             <select className="bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
               {ALL_MATRICES.map((m) => <option key={m.name} value={m.name}>{m.label} · {m.ltf}</option>)}
             </select>
-            <button onClick={load} disabled={loading} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
+            <button onClick={load} disabled={loading || btRunning} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
@@ -305,27 +354,22 @@ function ChartPage() {
           <div className="flex items-center justify-between mb-2">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Backtest</div>
             <div className="flex items-center gap-2 text-xs">
-              <label className="text-muted-foreground">Candles</label>
-              <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
-                {[500, 1000, 2000, 3000]
-                  .filter((n) => n <= Math.max(candles.length, 500))
-                  .map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
+              <span className="text-muted-foreground">30-day provider history</span>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
               </div>
               <button
                 onClick={runBacktests}
-                disabled={btRunning || candles.length < 400}
+                disabled={btRunning || loading}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
-                {btRunning ? "Running…" : backtest ? "Re-run" : "Run"}
+                {btRunning ? "Exclusive run…" : backtest ? "Re-run 30d" : "Run 30d"}
               </button>
             </div>
           </div>
           {btRunning ? (
-            <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
+            <p className="text-xs text-muted-foreground">Fetching 30-day native LTF/MTF/HTF and BTC feeds sequentially. Live refresh and BTC polling are paused.</p>
           ) : backtest ? (
             <>
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -353,7 +397,7 @@ function ChartPage() {
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
+              "Press Run 30d to fetch native provider candles and run an exclusive historical backtest."
             </p>
           )}
           {!btRunning && !backtest && candles.length >= 400 ? (
