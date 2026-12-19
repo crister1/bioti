@@ -134,7 +134,6 @@ export interface BacktestOptions {
   assetType?: string;
   maxEntryDistanceAtr?: number;
   minStopDistanceAtr?: number;
-  maxStopDistanceAtr?: number;
   minNetTargetR?: number;
   maxTargetDistanceAtr?: number;
   maxFrictionShareOfTarget?: number;
@@ -218,7 +217,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const seenSetups = new Set<string>();
   const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
-  const maxStopDistanceAtr = opts.maxStopDistanceAtr ?? 3;
   const minNetTargetR = opts.minNetTargetR ?? 1.5;
   const maxTargetDistanceAtr = opts.maxTargetDistanceAtr ?? 8;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
@@ -323,9 +321,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     diagnostic.stopDistanceAtr = stopDistanceAtr;
     diagnostic.stopDistanceLtfAtr = stopDistanceLtfAtr;
     diagnostic.stopAtrTimeframe = res.stopAtrTimeframe ?? matrix.ltf;
-    if (stopDistanceAtr < minStopDistanceAtr || stopDistanceAtr > maxStopDistanceAtr) {
+    if (stopDistanceAtr < minStopDistanceAtr) {
       diagnostic.status = "REJECTED_STOP_GEOMETRY";
-      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ${diagnostic.stopAtrTimeframe} ATR (LTF equivalent ${stopDistanceLtfAtr.toFixed(2)} ATR; allowed ${minStopDistanceAtr}-${maxStopDistanceAtr})`;
+      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ${diagnostic.stopAtrTimeframe} ATR (LTF equivalent ${stopDistanceLtfAtr.toFixed(2)} ATR; minimum ${minStopDistanceAtr})`;
       rejectedStopGeometry++;
       continue;
     }

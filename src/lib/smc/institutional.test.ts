@@ -455,6 +455,32 @@ describe("Backtester", () => {
     expect(res.setupDiagnostics[0]?.stopAtrTimeframe).toBe("M15");
   });
 
+  it("does not reject structurally valid stops solely for exceeding 3 ATR", () => {
+    vi.mocked(processSMCStream).mockReturnValue({
+      ...makeBacktestAnalysis(),
+      stopAtr14: 1,
+      stopAtrTimeframe: "M15",
+    });
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30 });
+    expect(res.rejectedStopGeometry).toBe(0);
+    expect(res.setupDiagnostics[0]?.stopDistanceAtr).toBeCloseTo(10, 6);
+    expect(res.setupDiagnostics[0]?.status).not.toBe("REJECTED_STOP_GEOMETRY");
+  });
+
+  it("still rejects stops below the 0.5 ATR minimum", () => {
+    vi.mocked(processSMCStream).mockReturnValue({
+      ...makeBacktestAnalysis(),
+      stopAtr14: 30,
+      stopAtrTimeframe: "M15",
+    });
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30 });
+    expect(res.rejectedStopGeometry).toBe(1);
+    expect(res.setupDiagnostics[0]?.status).toBe("REJECTED_STOP_GEOMETRY");
+    expect(res.setupDiagnostics[0]?.detail).toContain("minimum 0.5");
+  });
+
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
     vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
     const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
