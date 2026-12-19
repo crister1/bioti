@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_MATRICES, MATRIX_A, buildTimeframeViews, matrixFromLTF, tfRatio } from "./matrix";
+import { ALL_MATRICES, MATRIX_A, MATRIX_B, buildTimeframeViews, matrixFromLTF, tfRatio } from "./matrix";
 import type { Candle } from "./types";
 
 const mk = (ts: number): Candle => ({
@@ -12,26 +12,28 @@ const mk = (ts: number): Candle => ({
 });
 
 describe("timeframe matrix routing", () => {
-  it("sets Matrix A to native M3 / M5 / M15 and leaves the other matrices unchanged", () => {
+  it("sets Matrix A to native M5 / M15 / M30 and leaves the other matrices unchanged", () => {
     expect(ALL_MATRICES.map((matrix) => `${matrix.ltf}/${matrix.mtf}/${matrix.htf}`)).toEqual([
-      "M3/M5/M15",
+      "M5/M15/M30",
       "M5/M15/1H",
       "M15/1H/4H",
       "M15/4H/1D",
     ]);
-    expect(matrixFromLTF("M3")).toBe(MATRIX_A);
+    expect(matrixFromLTF("M5")).toBe(MATRIX_B);
   });
 
-  it("does not fabricate M5 candles by grouping M3 candles", () => {
-    expect(tfRatio("M3", "M5")).toBe(0);
-    const views = buildTimeframeViews(MATRIX_A, Array.from({ length: 10 }, (_, i) => mk(i * 180_000)));
-    expect(views.mtf).toEqual([]);
-  });
-
-  it("can form an exact 15-minute view from five consecutive native M3 candles", () => {
-    expect(tfRatio("M3", "M15")).toBe(5);
-    const views = buildTimeframeViews(MATRIX_A, Array.from({ length: 5 }, (_, i) => mk(i * 180_000)));
+  it("uses exact M5-to-M15 and M5-to-M30 ratios for Matrix A", () => {
+    expect(MATRIX_A).toMatchObject({ ltf: "M5", mtf: "M15", htf: "M30" });
+    expect(tfRatio("M5", "M15")).toBe(3);
+    expect(tfRatio("M5", "M30")).toBe(6);
+    const views = buildTimeframeViews(MATRIX_A, Array.from({ length: 6 }, (_, i) => mk(i * 300_000)));
+    expect(views.mtf).toHaveLength(2);
     expect(views.htf).toHaveLength(1);
-    expect(views.htf[0]).toMatchObject({ ts: 0, open: 100, high: 102, low: 99, close: 101, volume: 50 });
+  });
+
+  it("keeps Matrix A and B distinct even though both execute on M5", () => {
+    expect(matrixFromLTF("M5", "A")).toBe(MATRIX_A);
+    expect(matrixFromLTF("M5", "B")).toBe(MATRIX_B);
+    expect(matrixFromLTF("M5")).toBe(MATRIX_B);
   });
 });
