@@ -22,5 +22,5 @@ jobs:
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      - run: bunx vitest run src/lib/smc/backtest-diagnostics.test.ts src/lib/smc/backtest-history.test.ts src/lib/smc/matrix.test.ts
+      - run: bunx vitest run src/lib/smc/backtest-diagnostics.test.ts src/lib/smc/backtest-history.test.ts src/lib/smc/matrix.test.ts src/lib/smc/backtest-tdz.test.ts
       - run: bun run build
