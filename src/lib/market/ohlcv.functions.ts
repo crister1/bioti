@@ -44,13 +44,13 @@ const TF_MS: Record<TF, number> = {
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
   // MEXC returns at most 500 rows per request. Permit a bounded 50k-candle
-  // on-demand history pull (30 days of M1 needs ~43.2k rows / 87 pages).
+  // on-demand history pull (30 days of M3 needs ~14.4k rows / 29 pages).
   const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
   const maxPages = Math.min(100, Math.ceil(target / 500) + 2);
   // A single stalled upstream request must not hold an exclusive backtest forever.
-  // The overall deadline also bounds slow-but-successful pagination on M1 history.
+  // The overall deadline also bounds slow-but-successful pagination on M3 history.
   const historyDeadline = Date.now() + 120_000;
   const requestTimeoutMs = 12_000;
   let endTime: number | undefined;
