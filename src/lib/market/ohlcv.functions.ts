@@ -103,6 +103,11 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
     endTime = oldest - 1;
   }
 
+  if (byTs.size < target && Date.now() >= historyDeadline) {
+    console.warn("[ohlcv] MEXC history deadline reached; returning only fetched native candles", {
+      symbol, timeframe: tf, requested: target, received: byTs.size,
+    });
+  }
   return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
