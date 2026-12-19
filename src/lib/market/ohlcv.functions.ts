@@ -347,9 +347,9 @@ export const getOhlcv = createServerFn({ method: "GET" })
     }
     // MEXC is primary; Bybit remains a last-resort fallback if it is reachable.
     for (const run of [
-        () => fetchBybitSpot(native, data.timeframe, data.limit),
-        () => fetchBybitLinear(native, data.timeframe, data.limit),
-      ]) {
+      () => fetchBybitSpot(native, data.timeframe, data.limit),
+      () => fetchBybitLinear(native, data.timeframe, data.limit),
+    ]) {
         try {
           const candles = await run();
           if (candles.length > 0) return { source: "bybit", candles };
