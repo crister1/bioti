@@ -116,6 +116,8 @@ export interface ProcessInput {
   assetType?: string;
   /** Shared only within a backtest run; memoizes closed MTF/HTF structure calculations. */
   structureCache?: PipelineStructureCache | undefined;
+  /** Optional aggregate profiler; populated only by explicit backtest diagnostics. */
+  profile?: Record<string, number>;
 }
 
 export interface PipelineStructuralSnapshot {
@@ -290,9 +292,16 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   };
 }
 
+function profileStage<T>(input: ProcessInput, name: string, run: () => T): T {
+  if (!input.profile) return run();
+  const started = performance.now();
+  try { return run(); }
+  finally { input.profile[name] = (input.profile[name] ?? 0) + performance.now() - started; }
+}
+
 export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const res = processCore(input);
-  return input.btc ? applyBtcModifier(res, input) : res;
+  const res = profileStage(input, "pipelineCore", () => processCore(input));
+  return input.btc ? profileStage(input, "btcModifier", () => applyBtcModifier(res, input)) : res;
 }
 
 function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
@@ -409,7 +418,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = atr(ck, 14);
 
-  const pools = buildLiquidityPools(ck);
+  const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
 
     // ---- STEP 2: HTF POI Execution Only (Dual-POI Decommissioned) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
@@ -485,10 +494,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = detectLiquiditySweep(ck, direction);
-  const choch = detectCHoCH(ltfCandles, direction, mode);
+  const choch = profileStage(input, "chochDirectional", () => detectCHoCH(ltfCandles, direction, mode));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
-  const latestChoch = detectLatestCHoCH(ltfCandles, mode);
+  const latestChoch = profileStage(input, "chochLatestBothDirections", () => detectLatestCHoCH(ltfCandles, mode));
   const opposingChochLive =
     !directionForced &&
     latestChoch.valid &&
@@ -511,20 +520,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI && setupReady;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
-  const ltfExec = evaluateLTFExecution(
+  const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
     ltfCandles,
     direction,
     poi.ob.high,
     poi.ob.low,
     atr14
-  );
+  ));
 
   // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
   const fakeScob = ltfExec.trapDetected === "FAKE_SCOB";
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
-  const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
+  const scob = profileStage(input, "scobEvaluation", () => evaluateScob(ltfCandles, direction, input.formingCandle));
   const scobAtPoi =
     htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
@@ -858,13 +867,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const protectedLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
     return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tol);
   })();
-  const confluence = scoreConfluence({
+  const confluence = profileStage(input, "confluenceScoring", () => scoreConfluence({
     coreSMCValid,
     sdVolumeBacked,
     crtVelocity: crtActive,
     breakoutRetest: brActive,
     horizontalSR,
-  });
+  }));
 
   const rrProfile = calculateRR({
     entry: entryB,
