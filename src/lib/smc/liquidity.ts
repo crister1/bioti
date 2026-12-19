@@ -27,14 +27,27 @@ function wickSweeps(price: number, wick: number, direction: "ABOVE" | "BELOW"): 
 export function buildLiquidityPools(candles: Candle[]): LiquidityPool[] {
   const { highs, lows } = findSwings(candles);
   const pools: LiquidityPool[] = [];
+
+  // A pool is swept iff ANY later wick crosses its price by the existing pip tolerance.
+  // The maximum later high / minimum later low are sufficient statistics for that test.
+  // Precomputing suffix extremes avoids allocating and scanning a new slice for every swing.
+  const suffixHigh = new Float64Array(candles.length + 1);
+  const suffixLow = new Float64Array(candles.length + 1);
+  suffixHigh[candles.length] = -Infinity;
+  suffixLow[candles.length] = Infinity;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    suffixHigh[i] = Math.max(candles[i].high, suffixHigh[i + 1]);
+    suffixLow[i] = Math.min(candles[i].low, suffixLow[i + 1]);
+  }
+
   for (const idx of highs) {
     const price = candles[idx].high;
-    const swept = candles.slice(idx + 1).some((c) => wickSweeps(price, c.high, "ABOVE"));
+    const swept = idx + 1 < candles.length && wickSweeps(price, suffixHigh[idx + 1], "ABOVE");
     pools.push({ price, side: "BSL", ts: candles[idx].ts, swept });
   }
   for (const idx of lows) {
     const price = candles[idx].low;
-    const swept = candles.slice(idx + 1).some((c) => wickSweeps(price, c.low, "BELOW"));
+    const swept = idx + 1 < candles.length && wickSweeps(price, suffixLow[idx + 1], "BELOW");
     pools.push({ price, side: "SSL", ts: candles[idx].ts, swept });
   }
   return pools;
