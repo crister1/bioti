@@ -405,6 +405,40 @@ function ChartPage() {
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
+              <div className="mt-2 rounded-lg border border-border/60 p-2 text-[10px] text-muted-foreground">
+                <p className="font-medium text-foreground">Qualified setup execution filters</p>
+                <p>
+                  Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
+                  Target reward/distance: {backtest.rejectedTargetReward ?? 0} · Friction: {backtest.rejectedFriction ?? 0} ·
+                  Invalid geometry: {backtest.filteredSetups}
+                </p>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-foreground">
+                    Trace qualified setups ({backtest.setupDiagnostics?.length ?? 0})
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {(backtest.setupDiagnostics ?? []).map((setup, index) => (
+                      <div key={`${setup.ts}-${setup.poiTs}-${index}`} className="rounded-md bg-muted/30 p-2">
+                        <p className="font-medium text-foreground">
+                          {new Date(setup.ts).toLocaleString()} · {setup.direction} · {setup.trigger} · {setup.status.replaceAll("_", " ")}
+                        </p>
+                        <p>
+                          POI {new Date(setup.poiTs).toLocaleString()} · score {setup.confluence} ·
+                          entry {setup.entry.toPrecision(7)} · SL {setup.sl.toPrecision(7)} · TP1 {setup.tp1.toPrecision(7)} · TP2 {setup.tp.toPrecision(7)}
+                        </p>
+                        <p>
+                          Entry {setup.entryDistanceAtr == null ? "—" : `${setup.entryDistanceAtr.toFixed(2)} ATR`} ·
+                          Stop {setup.stopDistanceAtr == null ? "—" : `${setup.stopDistanceAtr.toFixed(2)} ATR`} ·
+                          Target {setup.grossTargetR == null ? "—" : `${setup.grossTargetR.toFixed(2)}R`} ·
+                          Friction {setup.frictionR == null ? "—" : `${setup.frictionR.toFixed(3)}R`}
+                        </p>
+                        {setup.detail ? <p>{setup.detail}</p> : null}
+                        {setup.fillTs ? <p>Filled: {new Date(setup.fillTs).toLocaleString()} · Exit: {setup.exitReason ?? "—"}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </div>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
