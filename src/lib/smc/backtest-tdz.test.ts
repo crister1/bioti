@@ -41,7 +41,7 @@ describe("runBacktest setup diagnostics", () => {
         ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 },
       },
       ltfTrigger: "SCOB",
-      scob: { phase: "PRE_ENTRY", candle1Ts: 12345 },
+      scob: { phase: "PRE_ENTRY", candle1Ts: candles[199].ts },
       choch: { valid: false, validationType: "NONE", message: "not used" },
       liquiditySweep: { swept: true, message: "fixture" },
       htfBias: "LONG",
