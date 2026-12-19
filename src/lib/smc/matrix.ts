@@ -1,15 +1,16 @@
 import type { Candle, Timeframe, TimeframeMatrix } from "./types";
 
 // Model 1 — Balanced Harmonic Framework + Matrix D (Institutional Macro).
-export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M3", mtf: "M5", htf: "M15" };
+export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M5", mtf: "M15", htf: "M30" };
 export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "M15", htf: "1H" };
 export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" };
 export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macro", ltf: "M15", mtf: "4H", htf: "1D" };
 
 export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
-export function matrixFromLTF(ltf: Timeframe): TimeframeMatrix {
-  if (ltf === "M3") return MATRIX_A;
+export function matrixFromLTF(ltf: Timeframe, matrixName?: TimeframeMatrix["name"]): TimeframeMatrix {
+  // Matrix A and B both execute on M5; use the explicit matrix identity when supplied.
+  if (matrixName) return ALL_MATRICES.find((matrix) => matrix.name === matrixName) ?? MATRIX_B;
   if (ltf === "M5") return MATRIX_B;
   return MATRIX_C;
 }
@@ -26,7 +27,7 @@ export function formatMatrix(m: TimeframeMatrix): string {
   return `${m.ltf} · MTF ${m.mtf} · HTF ${m.htf}`;
 }
 
-export function sessionFilterM3(ts: number, newsEvents: number[] = []): boolean {
+export function sessionFilterM5(ts: number, newsEvents: number[] = []): boolean {
   const d = new Date(ts);
   const hourUTC = d.getUTCHours();
   if (hourUTC >= 0 && hourUTC < 7) return false;
@@ -42,14 +43,14 @@ export function calculateSpreadBuffer(spread: number): number {
 
 /** Minutes per timeframe — used to aggregate an LTF candle stream up to MTF/HTF. */
 export const TF_MINUTES: Record<Timeframe, number> = {
-  M1: 1, M3: 3, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
+  M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
 };
 
 /** How many LTF candles compose one `to` candle. */
 export function tfRatio(from: Timeframe, to: Timeframe): number {
   const ratio = TF_MINUTES[to] / TF_MINUTES[from];
   // Only aggregate when the target interval is an exact integer multiple.
-  // For M3 → M5 there is no valid aggregation; callers must supply native M5 candles.
+  // Only exact integer timeframe ratios may be aggregated; otherwise callers must supply native supporting candles.
   return Number.isInteger(ratio) ? ratio : 0;
 }
 
