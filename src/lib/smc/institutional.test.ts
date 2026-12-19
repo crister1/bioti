@@ -1,7 +1,7 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
 import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, Direction, POI } from "./types";
-import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
+import { ALL_MATRICES, MATRIX_A, MATRIX_B, MATRIX_D, idmTrackingTimeframes, matrixFromLTF, tfRatio, buildTimeframeViews } from "./matrix";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, pipSize,
   riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
@@ -83,8 +83,15 @@ function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.1): Candle[]
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
     expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
-      "M1/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+      "M3/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
     ]);
+  });
+  it("routes Matrix A to native M3 and refuses non-integral M3→M5 aggregation", () => {
+    expect(matrixFromLTF("M3")).toBe(MATRIX_A);
+    expect(tfRatio("M3", "M5")).toBe(0);
+    const views = buildTimeframeViews(MATRIX_A, [mk(0, 1, 2, 0, 1), mk(180_000, 1, 2, 0, 1), mk(360_000, 1, 2, 0, 1)]);
+    expect(views.mtf).toEqual([]);
+    expect(views.htf).toEqual([]);
   });
   it("routes IDM scans per POI track", () => {
     expect(idmTrackingTimeframes(MATRIX_D, "DECISIONAL")).toEqual(["M15"]);
