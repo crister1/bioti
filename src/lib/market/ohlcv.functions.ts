@@ -20,13 +20,13 @@ export const getOandaPrices = createServerFn({ method: "GET" })
     }
   });
 
-type TF = "M1" | "M3" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 
-const MEXC_TF: Partial<Record<TF, string>> = {
+const MEXC_TF: Record<TF, string> = {
   M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "60m", "4H": "4h", "1D": "1d",
 };
 const BITGET_TF: Record<TF, string> = {
-  M1: "1min", M3: "3min", M5: "5min", M15: "15min", M30: "30min", "1H": "1h", "4H": "4h", "1D": "1day",
+  M1: "1min", M5: "5min", M15: "15min", M30: "30min", "1H": "1h", "4H": "4h", "1D": "1day",
 };
 
 function normalizeCryptoSymbol(sym: string): string {
@@ -34,7 +34,7 @@ function normalizeCryptoSymbol(sym: string): string {
 }
 
 const TF_MS: Record<TF, number> = {
-  M1: 60_000, M3: 180_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
+  M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
 };
 
 /**
@@ -44,8 +44,6 @@ const TF_MS: Record<TF, number> = {
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
   const interval = MEXC_TF[tf];
-  // MEXC has no native 3-minute spot interval; let a supporting provider serve M3.
-  if (!interval) return [];
   // MEXC returns at most 500 rows per request. Permit a bounded 50k-candle
   // on-demand history pull (30 days of M1 needs ~43.4k rows / 87 pages).
   const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
@@ -114,95 +112,7 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
   return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
-/**
- * Fetch a full native M3 history from providers with documented 3-minute candles.
- * MEXC spot/futures, OANDA and Pyth are deliberately excluded: they do not expose
- * a native M3 interval. Each page is bounded and sequential; no candle aggregation.
- */
-async function fetchNativeM3Pages(
-  provider: string,
-  limit: number,
-  urlForPage: (startTime: number, endTime: number) => string,
-  parseRows: (payload: unknown) => Candle[],
-): Promise<Candle[]> {
-  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
-  const candles = new Map<number, Candle>();
-  const deadline = Date.now() + 120_000;
-  const requestTimeoutMs = 12_000;
-  let endTime = Date.now();
-
-  for (let page = 0; page < Math.min(60, Math.ceil(target / 1000) + 2) && candles.size < target; page++) {
-    if (Date.now() >= deadline) break;
-    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
-    const startTime = Math.max(0, endTime - TF_MS.M3 * 1000);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), Math.min(requestTimeoutMs, deadline - Date.now()));
-    let response: Response;
-    try {
-      response = await fetch(urlForPage(startTime, endTime), { signal: controller.signal });
-    } catch (error) {
-      if (candles.size > 0) break;
-      throw new Error(`${provider} M3 history request timed out or failed: ${error instanceof Error ? error.message : "network error"}`);
-    } finally {
-      clearTimeout(timeout);
-    }
-    if (!response.ok) {
-      if (candles.size > 0) break;
-      throw new Error(`${provider} M3 ${response.status}`);
-    }
-    const rows = parseRows(await response.json());
-    if (!rows.length) break;
-    for (const candle of rows) {
-      if (Number.isFinite(candle.ts)) candles.set(candle.ts, candle);
-    }
-    const oldest = Math.min(...rows.map((row) => row.ts));
-    if (!Number.isFinite(oldest) || oldest >= endTime) break;
-    endTime = oldest - 1;
-  }
-
-  if (candles.size < target && Date.now() >= deadline) {
-    console.warn(`[ohlcv] ${provider} M3 history deadline reached; returning fetched native candles`, {
-      requested: target, received: candles.size,
-    });
-  }
-  return [...candles.values()].sort((a, b) => a.ts - b.ts).slice(-target);
-}
-
-function parseBitgetCandles(payload: unknown): Candle[] {
-  const rows = (payload as { data?: string[][] })?.data ?? [];
-  return rows.map((r) => ({
-    ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
-    close: Number(r[4]), volume: Number(r[5]),
-  }));
-}
-
-function parseBybitCandles(payload: unknown): Candle[] {
-  const rows = (payload as { result?: { list?: string[][] } })?.result?.list ?? [];
-  return rows.map((r) => ({
-    ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
-    close: Number(r[4]), volume: Number(r[5]),
-  }));
-}
-
-async function fetchBitgetM3(symbol: string, limit: number, market: "spot" | "mix" = "spot"): Promise<Candle[]> {
-  const s = normalizeCryptoSymbol(symbol);
-  const base = market === "spot"
-    ? `https://api.bitget.com/api/v2/spot/market/candles?symbol=${s}&granularity=3min`
-    : `https://api.bitget.com/api/v2/mix/market/candles?symbol=${s}&productType=USDT-FUTURES&granularity=3m`;
-  return fetchNativeM3Pages("Bitget", limit,
-    (start, end) => `${base}&startTime=${start}&endTime=${end}&limit=1000`,
-    parseBitgetCandles);
-}
-
-async function fetchBybitM3(symbol: string, limit: number, category: "spot" | "linear"): Promise<Candle[]> {
-  const base = `https://api.bybit.com/v5/market/kline?category=${category}&symbol=${symbol}&interval=3`;
-  return fetchNativeM3Pages("Bybit", limit,
-    (start, end) => `${base}&start=${start}&end=${end}&limit=1000`,
-    parseBybitCandles);
-}
-
 async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
-  if (tf === "M3") return fetchBitgetM3(symbol, limit);
   const s = normalizeCryptoSymbol(symbol);
   const url = `https://api.bitget.com/api/v2/spot/market/candles?symbol=${s}&granularity=${BITGET_TF[tf]}&limit=${Math.min(limit, 1000)}`;
   const res = await fetch(url);
@@ -221,10 +131,10 @@ async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candl
 }
 
 /** Pyth Benchmarks (TradingView shim) resolutions. */
-const PYTH_RES: Partial<Record<TF, string>> = {
+const PYTH_RES: Record<TF, string> = {
   M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
-const TF_SECONDS: Partial<Record<TF, number>> = {
+const TF_SECONDS: Record<TF, number> = {
   M1: 60, M5: 300, M15: 900, M30: 1800, "1H": 3600, "4H": 14400, "1D": 86400,
 };
 
@@ -245,7 +155,7 @@ async function resolvePythSymbol(symbol: string): Promise<string | null> {
 async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF, limit: number): Promise<Candle[]> {
   const resolution = PYTH_RES[tf];
   const tfSeconds = TF_SECONDS[tf];
-  // Pyth Benchmarks does not publish native 3-minute candles; never synthesize them.
+  // Only provider-native resolutions are exposed here.
   if (!resolution || !tfSeconds) return [];
   const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
   if (!feed) return [];
@@ -269,11 +179,10 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
 /* ---------------- TradFi stream providers (REST history) ---------------- */
 
 const BYBIT_TF: Record<TF, string> = {
-  M1: "1", M3: "3", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
+  M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
 
 async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
-  if (tf === "M3") return fetchBybitM3(symbol, limit, "spot");
   const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`BybitSpot ${res.status}`);
@@ -284,11 +193,10 @@ async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Ca
     .sort((a, b) => a.ts - b.ts);
 }
 const BITGET_MIX_TF: Record<TF, string> = {
-  M1: "1m", M3: "3m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
+  M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
 };
 
 async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  if (tf === "M3") return fetchBybitM3(native, limit, "linear");
   const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${native}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Bybit ${res.status}`);
@@ -300,7 +208,6 @@ async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<
 }
 
 async function fetchBitgetMix(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  if (tf === "M3") return fetchBitgetM3(native, limit, "mix");
   const url = `https://api.bitget.com/api/v2/mix/market/candles?symbol=${native}&productType=USDT-FUTURES&granularity=${BITGET_MIX_TF[tf]}&limit=${Math.min(limit, 1000)}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`BitgetMix ${res.status}`);
@@ -331,13 +238,12 @@ async function fetchTradfiStreamHistory(symbol: string, tf: TF, limit: number): 
 
 /* ---------------- Perpetual futures (REST history) ---------------- */
 
-const MEXC_CONTRACT_TF: Partial<Record<TF, string>> = {
+const MEXC_CONTRACT_TF: Record<TF, string> = {
   M1: "Min1", M5: "Min5", M15: "Min15", M30: "Min30", "1H": "Min60", "4H": "Hour4", "1D": "Day1",
 };
 
 async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
   const interval = MEXC_CONTRACT_TF[tf];
-  if (!interval) return []; // MEXC futures does not expose native 3-minute candles.
   const sym = native.replace(/USDT$/, "_USDT");
   const end = Math.floor(Date.now() / 1000);
   const start = end - (TF_MS[tf] / 1000) * Math.min(limit, 2000);
@@ -361,8 +267,8 @@ async function fetchMexcContract(native: string, tf: TF, limit: number): Promise
 async function fetchPerp(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const native = symbol.replace(".P", "").replace("/", "").toUpperCase();
   const attempts = [
-    () => fetchBybitLinear(native, tf, limit),
     () => fetchMexcContract(native, tf, limit),
+    () => fetchBybitLinear(native, tf, limit),
     () => fetchBitgetMix(native, tf, limit),
   ];
   for (const run of attempts) {
@@ -407,7 +313,7 @@ export const getOhlcv = createServerFn({ method: "GET" })
     // Non-crypto: OANDA practice first, then stream-provider REST history, then Pyth.
     if (data.assetType !== "crypto") {
       const oa = findOandaAsset(data.symbol);
-      if (oa && data.timeframe !== "M3") {
+      if (oa) {
         try {
           const { fetchOandaCandles } = await import("./oanda.server");
           const candles = await fetchOandaCandles(oa.instrument, data.timeframe, data.limit);
@@ -433,22 +339,7 @@ export const getOhlcv = createServerFn({ method: "GET" })
       console.warn("[ohlcv] MEXC failed", data.symbol, (e as Error).message);
     }
     const native = normalizeCryptoSymbol(data.symbol);
-    // MEXC has no native M3 spot candles. Prefer Bybit's native M3 history first;
-    // Bitget is the fallback. Never derive M3 from another timeframe.
-    const bybitM3Attempted = data.timeframe === "M3";
-    if (bybitM3Attempted) {
-      for (const run of [
-        () => fetchBybitSpot(native, data.timeframe, data.limit),
-        () => fetchBybitLinear(native, data.timeframe, data.limit),
-      ]) {
-        try {
-          const candles = await run();
-          if (candles.length > 0) return { source: "bybit", candles };
-        } catch (e) {
-          console.warn("[ohlcv] Bybit M3 failed", data.symbol, (e as Error).message);
-        }
-      }
-    }
+    const native = normalizeCryptoSymbol(data.symbol);
     try {
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "bitget", candles };
