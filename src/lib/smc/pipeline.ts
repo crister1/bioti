@@ -386,7 +386,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
   const bias = structure.bias;
-  // A forced direction never rewrites the bias read — it only decides which side we build.
+  // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
