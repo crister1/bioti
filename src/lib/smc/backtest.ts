@@ -19,7 +19,7 @@ export interface BacktestTrade {
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
   tp1Touched: boolean;
-  /** True when the trade was closed AT TP1 (M1 / M15 fast-target rule). */
+  /** True when the trade was closed AT TP1 (M3 / M15 fast-target rule). */
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
@@ -85,7 +85,7 @@ export interface BacktestResult {
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
   slHits: number;
-  /** Trades closed AT TP1 (M1 / M15 timeframes). */
+  /** Trades closed AT TP1 (M3 / M15 timeframes). */
   tp1Hits: number;
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
