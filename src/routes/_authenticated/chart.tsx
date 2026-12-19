@@ -189,6 +189,8 @@ function ChartPage() {
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
+  const [backtestPhase, setBacktestPhase] = useState<string>("");
+  const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -211,6 +213,17 @@ function ChartPage() {
     exclusiveRef.current = true;
     setBtRunning(true);
     setLastBacktestCandles(0);
+    setBacktestTiming(null);
+    setBacktestPhase("Waiting for pending BTC request");
+    let fetchMs = 0;
+    let btcMs = 0;
+    let alignMs = 0;
+    let computeMs = 0;
+    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: string; limit: number }) => {
+      const started = performance.now();
+      try { return await fetchOhlcv({ data }); }
+      finally { fetchMs += performance.now() - started; }
+    };
     try {
       // Let any BTC context poll that began before the lock finish before requesting history.
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
@@ -219,18 +232,22 @@ function ChartPage() {
       const historyLimit = (tf: keyof typeof minutes) => Math.ceil((30 * 24 * 60) / minutes[tf]) + 205;
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
-      const ltfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } });
-      const mtfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } });
-      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } });
+      setBacktestPhase("Downloading native LTF / MTF / HTF candles");
+      const ltfRes = await timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) });
+      const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
+      const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
       let crossLtfRes: { candles: Candle[] } = { candles: [] };
       let crossHtfRes: { candles: Candle[] } = { candles: [] };
       if (matrix.ltf === "M15") {
-        crossLtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } });
-        crossHtfRes = await fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } });
+        setBacktestPhase("Downloading native cross-timeframe candles");
+        crossLtfRes = await timedFetch({ ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) });
+        crossHtfRes = await timedFetch({ ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) });
       }
       // Provider history is authoritative: use only native candles and the shared
       // time window. Shorter history is valid; it must never be padded or resampled.
       const btcRequired = needsBtcFilter(symbol, asset.type);
+      setBacktestPhase(btcRequired ? "Downloading BTC confluence history" : "Aligning native history");
+      const btcStarted = performance.now();
       const btc = btcRequired
         ? await loadBtcCandles(matrix, fetchOhlcv as never, {
             micro: historyLimit(matrix.ltf),
@@ -238,6 +255,7 @@ function ChartPage() {
             macro: historyLimit(matrix.htf),
           })
         : undefined;
+      btcMs = performance.now() - btcStarted;
       if (btcRequired && !btc) {
         throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
       }
@@ -247,6 +265,8 @@ function ChartPage() {
       const btcOffset = supporting.length;
       if (btc) supporting.push(btc.micro, btc.inter, btc.macro);
 
+      setBacktestPhase("Aligning shared native history");
+      const alignStarted = performance.now();
       const aligned = alignNativeBacktestHistory(ltfRes.candles, supporting, 200);
       if (!aligned) {
         throw new Error("The providers returned no usable shared history window across the required native timeframes.");
@@ -260,6 +280,7 @@ function ChartPage() {
         inter: aligned.supporting[btcOffset + 1],
         macro: aligned.supporting[btcOffset + 2],
       } : undefined;
+      alignMs = performance.now() - alignStarted;
       const slice = closedUpTo(aligned.candles, Date.now()) ?? aligned.candles;
       if (slice.length < 400) {
         throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
@@ -269,12 +290,17 @@ function ChartPage() {
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
+      setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
+      const computeStarted = performance.now();
       const result = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         crossLtfCandles: crossLtfHistory, crossHtfCandles: crossHtfHistory,
         assetType: asset.type, btc: alignedBtc, mode: runMode,
       });
+      computeMs = performance.now() - computeStarted;
+      setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
+      setBacktestPhase("Saving results");
       setBtResult((previous) => ({ ...previous, [runMode]: result }));
       const runCoverage = { from: aligned.from, to: aligned.to };
       const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
@@ -386,7 +412,7 @@ function ChartPage() {
             </div>
           </div>
           {btRunning ? (
-            <p className="text-xs text-muted-foreground">Fetching 30-day native LTF/MTF/HTF and BTC feeds sequentially. Live refresh and BTC polling are paused.</p>
+            <p className="text-xs text-muted-foreground">{backtestPhase || "Backtest running"} · live refresh and BTC polling are paused.</p>
           ) : backtest ? (
             <>
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -417,6 +443,11 @@ function ChartPage() {
               "Press Run 30d to fetch native provider candles and run an exclusive historical backtest."
             </p>
           )}
+          {backtestTiming ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Runtime: provider {(backtestTiming.fetchMs / 1000).toFixed(1)}s · BTC {(backtestTiming.btcMs / 1000).toFixed(1)}s · alignment {(backtestTiming.alignMs / 1000).toFixed(2)}s · SMC sweep {(backtestTiming.computeMs / 1000).toFixed(1)}s.
+            </p>
+          ) : null}
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}
