@@ -430,25 +430,43 @@ export const getOhlcv = createServerFn({ method: "GET" })
       const candles = await fetchMexc(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "mexc", candles };
     } catch (e) {
-      console.warn("[ohlcv] MEXC failed", (e as Error).message);
+      console.warn("[ohlcv] MEXC failed", data.symbol, (e as Error).message);
+    }
+    const native = normalizeCryptoSymbol(data.symbol);
+    // MEXC has no native M3 spot candles. Prefer Bybit's native M3 history first;
+    // Bitget is the fallback. Never derive M3 from another timeframe.
+    const bybitM3Attempted = data.timeframe === "M3";
+    if (bybitM3Attempted) {
+      for (const run of [
+        () => fetchBybitSpot(native, data.timeframe, data.limit),
+        () => fetchBybitLinear(native, data.timeframe, data.limit),
+      ]) {
+        try {
+          const candles = await run();
+          if (candles.length > 0) return { source: "bybit", candles };
+        } catch (e) {
+          console.warn("[ohlcv] Bybit M3 failed", data.symbol, (e as Error).message);
+        }
+      }
     }
     try {
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "bitget", candles };
     } catch (e) {
-      console.warn("[ohlcv] Bitget failed", (e as Error).message);
+      console.warn("[ohlcv] Bitget failed", data.symbol, (e as Error).message);
     }
-    // Some listed tokens have no MEXC/Bitget market — try Bybit spot, then its perp book.
-    const native = normalizeCryptoSymbol(data.symbol);
-    for (const run of [
-      () => fetchBybitSpot(native, data.timeframe, data.limit),
-      () => fetchBybitLinear(native, data.timeframe, data.limit),
-    ]) {
-      try {
-        const candles = await run();
-        if (candles.length > 0) return { source: "bybit", candles };
-      } catch (e) {
-        console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
+    // For other timeframes, retain the existing Bybit spot then linear fallback.
+    if (!bybitM3Attempted) {
+      for (const run of [
+        () => fetchBybitSpot(native, data.timeframe, data.limit),
+        () => fetchBybitLinear(native, data.timeframe, data.limit),
+      ]) {
+        try {
+          const candles = await run();
+          if (candles.length > 0) return { source: "bybit", candles };
+        } catch (e) {
+          console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
+        }
       }
     }
     return { source: "none", candles: [] as Candle[] };
