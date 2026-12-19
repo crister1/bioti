@@ -22,7 +22,7 @@ Build everything analysis related on the analysis page and Ai agent on the inter
 
    - If LTF (Execution) = M5 -> Auto-assign MTF = 1H-> Auto-enforce HTF (Bias) = 4H.
 
-   - If LTF (Execution) = M35 -> Auto-assign MTF = 1H  -> Auto-enforce HTF (Bias) = 1D.
+   - If LTF (Execution) = M15 -> Auto-assign MTF = 1H  -> Auto-enforce HTF (Bias) = 1D.
 
    
 
@@ -330,7 +330,7 @@ Define typed configurations for these three strict hierarchies:
 
 - Matrix B (Day Trading): LTF (Execution) = M5 | MTF (Context) = 1H | HTF (Bias) = 4H
 
-- Matrix C (Swing Blend): LTF (Execution) = M35 | MTF (Context) = 1H | HTF (Bias) = 1D
+- Matrix C (Swing Blend): LTF (Execution) = M15 | MTF (Context) = 1H | HTF (Bias) = 1D
 
 
 
