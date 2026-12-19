@@ -10,7 +10,7 @@ export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
 export function matrixFromLTF(ltf: Timeframe, matrixName?: TimeframeMatrix["name"]): TimeframeMatrix {
   // Matrix A and B both execute on M5; use the explicit matrix identity when supplied.
-  if (matrixName) return ALL_MATRICES.find((matrix) => matrix.name === matrixName) ?? MATRIX_B;
+  if (matrixName) return ALL_MATRICES.find((matrix) => matrix.name === matrixName && matrix.ltf === ltf) ?? (ltf === "M5" ? MATRIX_B : MATRIX_C);
   if (ltf === "M5") return MATRIX_B;
   return MATRIX_C;
 }
@@ -49,8 +49,7 @@ export const TF_MINUTES: Record<Timeframe, number> = {
 /** How many LTF candles compose one `to` candle. */
 export function tfRatio(from: Timeframe, to: Timeframe): number {
   const ratio = TF_MINUTES[to] / TF_MINUTES[from];
-  // Only aggregate when the target interval is an exact integer multiple.
-  // Only exact integer timeframe ratios may be aggregated; otherwise callers must supply native supporting candles.
+  // Aggregate only exact integer multiples; otherwise callers must supply native supporting candles.
   return Number.isInteger(ratio) ? ratio : 0;
 }
 
