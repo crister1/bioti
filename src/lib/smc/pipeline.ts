@@ -212,7 +212,7 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
-  A: "SCALP_1H_15M_1M",
+  A: "SCALP_1H_15M_3M",
   B: "INTRADAY_4H_1H_5M",
   C: "INTRADAY_4H_1H_5M",
   D: "SWING_1D_1H_15M",
