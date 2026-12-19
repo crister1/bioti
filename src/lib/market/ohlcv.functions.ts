@@ -49,11 +49,17 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
   const maxPages = Math.min(100, Math.ceil(target / 500) + 2);
+  // A single stalled upstream request must not hold an exclusive backtest forever.
+  // The overall deadline also bounds slow-but-successful pagination on M1 history.
+  const historyDeadline = Date.now() + 120_000;
+  const requestTimeoutMs = 12_000;
   let endTime: number | undefined;
 
   for (let page = 0; page < maxPages && byTs.size < target; page++) {
+    if (Date.now() >= historyDeadline) break;
     // Pace paginated requests; never fan out pages concurrently.
     if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+    if (Date.now() >= historyDeadline) break;
     const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
     if (endTime != null) {
       params.set("startTime", String(endTime - span));
@@ -61,7 +67,18 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
     }
     let res: Response | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
-      res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`);
+      const remainingMs = historyDeadline - Date.now();
+      if (remainingMs <= 0) break;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), Math.min(requestTimeoutMs, remainingMs));
+      try {
+        res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`, { signal: controller.signal });
+      } catch (error) {
+        if (byTs.size > 0) break;
+        throw new Error(`MEXC history request timed out or failed: ${error instanceof Error ? error.message : "network error"}`);
+      } finally {
+        clearTimeout(timeout);
+      }
       if (res.ok) break;
       const retryable = res.status === 418 || res.status === 429 || res.status >= 500;
       if (!retryable || attempt === 3) break;
@@ -69,7 +86,7 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
       const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
         ? Math.min(retryAfter * 1000, 10_000)
         : Math.min(500 * (2 ** attempt), 5_000);
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, Math.max(0, historyDeadline - Date.now()))));
     }
     if (!res?.ok) {
       if (byTs.size) break;
