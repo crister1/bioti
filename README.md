@@ -18,11 +18,11 @@ Build everything analysis related on the analysis page and Ai agent on the inter
 
    Update the timeframe structure to a strict 3-tier hierarchy. A setup is only valid if it matches these exact groupings:
 
-   - If LTF (Execution) = M1  -> Auto-assign MTF = M15 -> Auto-enforce HTF (Bias) = 1H.
+   - If LTF (Execution) = M3  -> Auto-assign MTF = M15 -> Auto-enforce HTF (Bias) = 1H.
 
    - If LTF (Execution) = M5 -> Auto-assign MTF = 1H-> Auto-enforce HTF (Bias) = 4H.
 
-   - If LTF (Execution) = M15 -> Auto-assign MTF = 1H  -> Auto-enforce HTF (Bias) = 1D.
+   - If LTF (Execution) = M35 -> Auto-assign MTF = 1H  -> Auto-enforce HTF (Bias) = 1D.
 
    
 
@@ -74,7 +74,7 @@ Please refactor our "Frequency Mode" Change of Character (CHoCH) detection logic
 
 ### i. Architectural Definitions & Prerequisites
 
-- Active Execution Timeframe: Query our 3-tier hierarchy matrix (Set A: 1m/15m/1H | Set B: 5m/1H/4H | Set C: 15m/1H/1D) to track structural boundaries relative to the active trading layer.
+- Active Execution Timeframe: Query our 3-tier hierarchy matrix (Set A: 3m/5m/15m | Set B: 5m/1H/4H | Set C: 15m/1H/1D) to track structural boundaries relative to the active trading layer.
 
 - Local Swing Anchors: The algorithm must map and lock the exact minor swing high or low that immediately preceded and directly led to the extreme liquidity raid.
 
@@ -326,11 +326,11 @@ Please implement the following code structures, data interfaces, and conditional
 
 Define typed configurations for these three strict hierarchies:
 
-- Matrix A (Scalping): LTF (Execution) = M1 | MTF (Context) = M15 | HTF (Bias) = 1H
+- Matrix A (Scalping): LTF (Execution) = M3 | MTF (Context) = M15 | HTF (Bias) = 1H
 
 - Matrix B (Day Trading): LTF (Execution) = M5 | MTF (Context) = 1H | HTF (Bias) = 4H
 
-- Matrix C (Swing Blend): LTF (Execution) = M15 | MTF (Context) = 1H | HTF (Bias) = 1D
+- Matrix C (Swing Blend): LTF (Execution) = M35 | MTF (Context) = 1H | HTF (Bias) = 1D
 
 
 
