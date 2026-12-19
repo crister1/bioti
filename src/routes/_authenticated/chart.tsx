@@ -292,7 +292,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
