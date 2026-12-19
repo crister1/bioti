@@ -494,16 +494,29 @@ describe("Backtester", () => {
     expect(res.setupDiagnostics[0]?.status).not.toBe("REJECTED_TARGET_REWARD");
   });
 
-  it("still rejects targets whose net reward is below 1.5R", () => {
+  it("allows targets when net reward is at least 1R", () => {
     vi.mocked(processSMCStream).mockReturnValue({
       ...makeBacktestAnalysis(),
-      tp2: 110,
+      tp2: 112,
+    });
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30 });
+    const diagnostic = res.setupDiagnostics[0];
+    expect(res.rejectedTargetReward).toBe(0);
+    expect((diagnostic?.grossTargetR ?? 0) - (diagnostic?.frictionR ?? 0)).toBeGreaterThanOrEqual(1);
+    expect(diagnostic?.status).not.toBe("REJECTED_TARGET_REWARD");
+  });
+
+  it("still rejects targets whose net reward is below 1R", () => {
+    vi.mocked(processSMCStream).mockReturnValue({
+      ...makeBacktestAnalysis(),
+      tp2: 109,
     });
     const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
     const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30 });
     expect(res.rejectedTargetReward).toBe(1);
     expect(res.setupDiagnostics[0]?.status).toBe("REJECTED_TARGET_REWARD");
-    expect(res.setupDiagnostics[0]?.detail).toContain("minimum 1.5R");
+    expect(res.setupDiagnostics[0]?.detail).toContain("minimum 1R");
   });
 
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {

@@ -217,7 +217,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const seenSetups = new Set<string>();
   const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
-  const minNetTargetR = opts.minNetTargetR ?? 1.5;
+  const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
   const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
   /**
