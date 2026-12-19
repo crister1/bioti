@@ -61,6 +61,7 @@ export interface BacktestSetupDiagnostic {
   entryDistanceAtr?: number;
   stopDistanceAtr?: number;
   grossTargetR?: number;
+  targetDistanceAtr?: number;
   frictionR?: number;
   status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "TRADED";
   detail?: string;
@@ -135,7 +136,6 @@ export interface BacktestOptions {
   maxEntryDistanceAtr?: number;
   minStopDistanceAtr?: number;
   minNetTargetR?: number;
-  maxTargetDistanceAtr?: number;
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
@@ -218,7 +218,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1.5;
-  const maxTargetDistanceAtr = opts.maxTargetDistanceAtr ?? 8;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
   const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
   /**
@@ -333,9 +332,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
     diagnostic.grossTargetR = grossTargetR;
-    if (netTargetR < minNetTargetR || targetDistanceAtr > maxTargetDistanceAtr) {
+    diagnostic.targetDistanceAtr = targetDistanceAtr;
+    if (netTargetR < minNetTargetR) {
       diagnostic.status = "REJECTED_TARGET_REWARD";
-      diagnostic.detail = `Net target ${netTargetR.toFixed(2)}R / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
+      diagnostic.detail = `Net target ${netTargetR.toFixed(2)}R (minimum ${minNetTargetR}R) / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
       rejectedTargetReward++;
       continue;
     }
