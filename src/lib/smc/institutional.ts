@@ -70,22 +70,72 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const pip = pipSize(candles[candles.length - 1].close);
   const tol = 0.1 * pip;
   const prevBefore = (arr: number[], idx: number) => {
-    let r = -1;
-    for (const i of arr) { if (i < idx) r = i; else break; }
-    return r;
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (arr[mid] < idx) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 ? arr[lo - 1] : -1;
   };
+
+  // Static range-extrema index. The original validator repeatedly scanned every candle
+  // between two pivots to determine whether a liquidity pool had already been swept.
+  // A segment tree preserves the exact inclusive range semantics with O(log n) queries.
+  const treeSize = 1 << Math.ceil(Math.log2(Math.max(1, candles.length)));
+  const lowTree = new Float64Array(treeSize * 2);
+  const highTree = new Float64Array(treeSize * 2);
+  lowTree.fill(Infinity);
+  highTree.fill(-Infinity);
+  for (let i = 0; i < candles.length; i++) {
+    lowTree[treeSize + i] = candles[i].low;
+    highTree[treeSize + i] = candles[i].high;
+  }
+  for (let i = treeSize - 1; i > 0; i--) {
+    lowTree[i] = Math.min(lowTree[i * 2], lowTree[i * 2 + 1]);
+    highTree[i] = Math.max(highTree[i * 2], highTree[i * 2 + 1]);
+  }
+  const rangeMin = (from: number, to: number): number => {
+    let left = from + treeSize;
+    let right = to + treeSize + 1;
+    let result = Infinity;
+    while (left < right) {
+      if (left & 1) result = Math.min(result, lowTree[left++]);
+      if (right & 1) result = Math.min(result, lowTree[--right]);
+      left >>>= 1;
+      right >>>= 1;
+    }
+    return result;
+  };
+  const rangeMax = (from: number, to: number): number => {
+    let left = from + treeSize;
+    let right = to + treeSize + 1;
+    let result = -Infinity;
+    while (left < right) {
+      if (left & 1) result = Math.max(result, highTree[left++]);
+      if (right & 1) result = Math.max(result, highTree[--right]);
+      left >>>= 1;
+      right >>>= 1;
+    }
+    return result;
+  };
+  const suffixCloseMin = new Float64Array(candles.length + 1);
+  const suffixCloseMax = new Float64Array(candles.length + 1);
+  suffixCloseMin[candles.length] = Infinity;
+  suffixCloseMax[candles.length] = -Infinity;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    suffixCloseMin[i] = Math.min(candles[i].close, suffixCloseMin[i + 1]);
+    suffixCloseMax[i] = Math.max(candles[i].close, suffixCloseMax[i + 1]);
+  }
 
   const evalSide = (side: "LOW" | "HIGH") => {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
     const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol);
-    const closedThrough = (from: number, price: number) => {
-      for (let j = from; j < candles.length; j++) {
-        if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
-      }
-      return false;
-    };
+    const closedThrough = (from: number, price: number) =>
+      side === "LOW" ? suffixCloseMin[from] < price : suffixCloseMax[from] > price;
 
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
@@ -102,10 +152,11 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         const isEqLvl = Math.abs(tip - pool) <= tol * 2;
         if (!beyond(tip, pool) && !isEqLvl) continue;
 
-        let alreadyTaken = false;
-        for (let k = qi + 1; k < pi; k++) {
-          if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
-        }
+        const alreadyTaken = qi + 1 < pi && (
+          side === "LOW"
+            ? pool - rangeMin(qi + 1, pi - 1) >= tol
+            : rangeMax(qi + 1, pi - 1) - pool >= tol
+        );
         if (alreadyTaken) continue;
 
         // Wick-only breach with rapid body rejection
