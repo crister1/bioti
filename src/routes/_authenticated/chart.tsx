@@ -281,9 +281,9 @@ function ChartPage() {
       // needed to diagnose temporal-dead-zone and circular-import failures.
       console.error("[backtest] full failure details", e);
       const detail = e instanceof Error
-        ? [e.message, e.stack].filter(Boolean).join("\\n\\n")
+        ? [e.message, e.stack].filter(Boolean).join("\n\n")
         : String(e);
-      window.alert("Backtest failed\\n\\n" + detail);
+      window.alert("Backtest failed\n\n" + detail);
     } finally {
       setBacktestPhase("");
       exclusiveRef.current = false;
