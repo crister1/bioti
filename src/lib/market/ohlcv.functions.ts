@@ -43,25 +43,43 @@ const TF_MS: Record<TF, number> = {
  */
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
+  const interval = MEXC_TF[tf];
   // MEXC returns at most 500 rows per request. Permit a bounded 50k-candle
-  // on-demand history pull (30 days of M1 needs ~43.2k rows / 87 pages).
+  // on-demand history pull (30 days of M1 needs ~43.4k rows / 87 pages).
   const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
   const maxPages = Math.min(100, Math.ceil(target / 500) + 2);
+  // A single stalled upstream request must not hold an exclusive backtest forever.
+  // The overall deadline also bounds slow-but-successful pagination on M1 history.
+  const historyDeadline = Date.now() + 120_000;
+  const requestTimeoutMs = 12_000;
   let endTime: number | undefined;
 
   for (let page = 0; page < maxPages && byTs.size < target; page++) {
+    if (Date.now() >= historyDeadline) break;
     // Pace paginated requests; never fan out pages concurrently.
     if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
-    const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
+    if (Date.now() >= historyDeadline) break;
+    const params = new URLSearchParams({ symbol: s, interval: interval, limit: "500" });
     if (endTime != null) {
       params.set("startTime", String(endTime - span));
       params.set("endTime", String(endTime));
     }
     let res: Response | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
-      res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`);
+      const remainingMs = historyDeadline - Date.now();
+      if (remainingMs <= 0) break;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), Math.min(requestTimeoutMs, remainingMs));
+      try {
+        res = await fetch(`https://api.mexc.com/api/v3/klines?${params.toString()}`, { signal: controller.signal });
+      } catch (error) {
+        if (byTs.size > 0) break;
+        throw new Error(`MEXC history request timed out or failed: ${error instanceof Error ? error.message : "network error"}`);
+      } finally {
+        clearTimeout(timeout);
+      }
       if (res.ok) break;
       const retryable = res.status === 418 || res.status === 429 || res.status >= 500;
       if (!retryable || attempt === 3) break;
@@ -69,7 +87,7 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
       const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
         ? Math.min(retryAfter * 1000, 10_000)
         : Math.min(500 * (2 ** attempt), 5_000);
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, Math.max(0, historyDeadline - Date.now()))));
     }
     if (!res?.ok) {
       if (byTs.size) break;
@@ -86,6 +104,11 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
     endTime = oldest - 1;
   }
 
+  if (byTs.size < target && Date.now() >= historyDeadline) {
+    console.warn("[ohlcv] MEXC history deadline reached; returning only fetched native candles", {
+      symbol, timeframe: tf, requested: target, received: byTs.size,
+    });
+  }
   return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
@@ -130,11 +153,15 @@ async function resolvePythSymbol(symbol: string): Promise<string | null> {
  * TradingView shim — decentralised, geo-agnostic and free of Web2 rate limits.
  */
 async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF, limit: number): Promise<Candle[]> {
+  const resolution = PYTH_RES[tf];
+  const tfSeconds = TF_SECONDS[tf];
+  // Only provider-native resolutions are exposed here.
+  if (!resolution || !tfSeconds) return [];
   const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
   if (!feed) return [];
   const to = Math.floor(Date.now() / 1000);
-  const from = to - TF_SECONDS[tf] * Math.min(limit, 5000);
-  const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${PYTH_RES[tf]}&from=${from}&to=${to}`;
+  const from = to - tfSeconds * Math.min(limit, 5000);
+  const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${resolution}&from=${from}&to=${to}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Pyth ${res.status}`);
   const j = (await res.json()) as { s: string; t?: number[]; o?: number[]; h?: number[]; l?: number[]; c?: number[]; v?: number[] };
@@ -216,10 +243,11 @@ const MEXC_CONTRACT_TF: Record<TF, string> = {
 };
 
 async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
+  const interval = MEXC_CONTRACT_TF[tf];
   const sym = native.replace(/USDT$/, "_USDT");
   const end = Math.floor(Date.now() / 1000);
   const start = end - (TF_MS[tf] / 1000) * Math.min(limit, 2000);
-  const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${MEXC_CONTRACT_TF[tf]}&start=${start}&end=${end}`;
+  const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${interval}&start=${start}&end=${end}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`MEXC-perp ${res.status}`);
   const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
@@ -239,8 +267,8 @@ async function fetchMexcContract(native: string, tf: TF, limit: number): Promise
 async function fetchPerp(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const native = symbol.replace(".P", "").replace("/", "").toUpperCase();
   const attempts = [
-    () => fetchBybitLinear(native, tf, limit),
     () => fetchMexcContract(native, tf, limit),
+    () => fetchBybitLinear(native, tf, limit),
     () => fetchBitgetMix(native, tf, limit),
   ];
   for (const run of attempts) {
@@ -308,26 +336,26 @@ export const getOhlcv = createServerFn({ method: "GET" })
       const candles = await fetchMexc(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "mexc", candles };
     } catch (e) {
-      console.warn("[ohlcv] MEXC failed", (e as Error).message);
+      console.warn("[ohlcv] MEXC failed", data.symbol, (e as Error).message);
     }
+    const native = normalizeCryptoSymbol(data.symbol);
     try {
       const candles = await fetchBitget(data.symbol, data.timeframe, data.limit);
       if (candles.length > 0) return { source: "bitget", candles };
     } catch (e) {
-      console.warn("[ohlcv] Bitget failed", (e as Error).message);
+      console.warn("[ohlcv] Bitget failed", data.symbol, (e as Error).message);
     }
-    // Some listed tokens have no MEXC/Bitget market — try Bybit spot, then its perp book.
-    const native = normalizeCryptoSymbol(data.symbol);
+    // MEXC is primary; Bybit remains a last-resort fallback if it is reachable.
     for (const run of [
       () => fetchBybitSpot(native, data.timeframe, data.limit),
       () => fetchBybitLinear(native, data.timeframe, data.limit),
     ]) {
-      try {
-        const candles = await run();
-        if (candles.length > 0) return { source: "bybit", candles };
-      } catch (e) {
-        console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
-      }
+        try {
+          const candles = await run();
+          if (candles.length > 0) return { source: "bybit", candles };
+        } catch (e) {
+          console.warn("[ohlcv] Bybit failed", data.symbol, (e as Error).message);
+        }
     }
     return { source: "none", candles: [] as Candle[] };
   });
