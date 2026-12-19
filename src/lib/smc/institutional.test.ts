@@ -426,9 +426,13 @@ describe("Timeframe-adaptive risk routing", () => {
     expect(spread).toBe(0.025); // 2.5 bps of 100
     const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF TR=8 → 2.0×8
     expect(r1.route).toBe(1);
+    expect(r1.atrReference).toBeCloseTo(8, 6);
+    expect(r1.atrTimeframe).toBe("M15");
     expect(r1.total).toBeCloseTo(16 + spread * 1.5, 6);
     const r2 = riskBuffer(MATRIX_D, ltf, mtf, spread);
     expect(r2.route).toBe(2);
+    expect(r2.atrReference).toBeCloseTo(2, 6);
+    expect(r2.atrTimeframe).toBe("M15");
     expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
   });
   it("keeps the flat 4 bps round-trip fee", () => {
@@ -437,6 +441,20 @@ describe("Timeframe-adaptive risk routing", () => {
 });
 
 describe("Backtester", () => {
+  it("validates stop geometry against the matrix-routed ATR while retaining the LTF equivalent", () => {
+    vi.mocked(processSMCStream).mockReturnValue({
+      ...makeBacktestAnalysis(),
+      stopAtr14: 5,
+      stopAtrTimeframe: "M15",
+    });
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, window: 30 });
+    expect(res.rejectedStopGeometry).toBe(0);
+    expect(res.setupDiagnostics[0]?.stopDistanceAtr).toBeCloseTo(2, 6);
+    expect(res.setupDiagnostics[0]?.stopDistanceLtfAtr).toBeCloseTo(10, 6);
+    expect(res.setupDiagnostics[0]?.stopAtrTimeframe).toBe("M15");
+  });
+
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
     vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
     const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
