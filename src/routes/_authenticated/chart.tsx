@@ -432,8 +432,43 @@ function ChartPage() {
                           Target {setup.grossTargetR == null ? "—" : `${setup.grossTargetR.toFixed(2)}R`} ·
                           Friction {setup.frictionR == null ? "—" : `${setup.frictionR.toFixed(3)}R`}
                         </p>
+                        <p>
+                          Bias: HTF {setup.htfBias ?? "—"} · {setup.biasTimeframe ?? "—"} · MTF {setup.mtfBias ?? "—"} ·
+                          counter-trend {setup.counterTrendAllowed ? "UNLOCKED" : "locked"}
+                        </p>
+                        {setup.biasReason ? <p>{setup.biasReason}</p> : null}
+                        {setup.counterTrendReason ? <p>{setup.counterTrendReason}</p> : null}
+                        <p>
+                          POI: {setup.poiTrack ?? "—"} / {setup.poiOrigin ?? "—"} · {setup.poiLabel ?? "—"} ·
+                          {setup.setupModel ?? "—"} / {setup.setupState ?? "—"}
+                        </p>
+                        {setup.sweep ? <p>
+                          Sweep: {setup.sweep.swept ? "CONFIRMED" : "not confirmed"} · {setup.sweep.message}
+                          {setup.sweep.level != null ? " · level " + setup.sweep.level.toPrecision(7) : ""}
+                          {setup.sweep.price != null ? " · wick " + setup.sweep.price.toPrecision(7) : ""}
+                        </p> : null}
+                        {setup.choch ? <p>
+                          CHoCH: {setup.choch.valid ? "valid" : "not valid"} · {setup.choch.validationType} · {setup.choch.message}
+                        </p> : null}
+                        {setup.scob ? <p>SCOB: {setup.scob.phase} · {setup.scob.reason}</p> : null}
+                        {setup.checklist?.length ? <div>
+                          {setup.checklist.map((rule) => (
+                            <p key={rule.key}>
+                              {rule.passed ? "✓" : "×"} {rule.label}: {rule.detail}
+                            </p>
+                          ))}
+                        </div> : null}
+                        {setup.confluenceModules?.length ? <p>
+                          Confluence: {setup.confluenceModules.map((module) => module.key + " " + module.points + "/" + module.max).join(" · ")}
+                        </p> : null}
                         {setup.detail ? <p>{setup.detail}</p> : null}
-                        {setup.fillTs ? <p>Filled: {new Date(setup.fillTs).toLocaleString()} · Exit: {setup.exitReason ?? "—"}</p> : null}
+                        {setup.fillTs ? <p>
+                          Filled: {new Date(setup.fillTs).toLocaleString()} · Exit: {setup.exitReason ?? "—"} ·
+                          {setup.exit != null ? " price " + setup.exit.toPrecision(7) : ""} ·
+                          {setup.realizedR != null ? setup.realizedR.toFixed(2) + "R net" : ""} ·
+                          {setup.barsHeld != null ? setup.barsHeld + " bars" : ""} ·
+                          TP1 touched: {setup.tp1Touched ? "yes" : "no"}
+                        </p> : null}
                       </div>
                     ))}
                   </div>
