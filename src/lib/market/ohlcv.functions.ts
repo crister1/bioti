@@ -20,13 +20,13 @@ export const getOandaPrices = createServerFn({ method: "GET" })
     }
   });
 
-type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+type TF = "M1" | "M3" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 
 const MEXC_TF: Record<TF, string> = {
-  M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "60m", "4H": "4h", "1D": "1d",
+  M1: "1m", M3: "3m", M5: "5m", M15: "15m", M30: "30m", "1H": "60m", "4H": "4h", "1D": "1d",
 };
 const BITGET_TF: Record<TF, string> = {
-  M1: "1min", M5: "5min", M15: "15min", M30: "30min", "1H": "1h", "4H": "4h", "1D": "1day",
+  M1: "1min", M3: "3min", M5: "5min", M15: "15min", M30: "30min", "1H": "1h", "4H": "4h", "1D": "1day",
 };
 
 function normalizeCryptoSymbol(sym: string): string {
@@ -34,7 +34,7 @@ function normalizeCryptoSymbol(sym: string): string {
 }
 
 const TF_MS: Record<TF, number> = {
-  M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
+  M1: 60_000, M3: 180_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
 };
 
 /**
@@ -130,10 +130,10 @@ async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candl
 }
 
 /** Pyth Benchmarks (TradingView shim) resolutions. */
-const PYTH_RES: Record<TF, string> = {
+const PYTH_RES: Partial<Record<TF, string>> = {
   M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
-const TF_SECONDS: Record<TF, number> = {
+const TF_SECONDS: Partial<Record<TF, number>> = {
   M1: 60, M5: 300, M15: 900, M30: 1800, "1H": 3600, "4H": 14400, "1D": 86400,
 };
 
@@ -152,11 +152,15 @@ async function resolvePythSymbol(symbol: string): Promise<string | null> {
  * TradingView shim — decentralised, geo-agnostic and free of Web2 rate limits.
  */
 async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF, limit: number): Promise<Candle[]> {
+  const resolution = PYTH_RES[tf];
+  const tfSeconds = TF_SECONDS[tf];
+  // Pyth Benchmarks does not publish native 3-minute candles; never synthesize them.
+  if (!resolution || !tfSeconds) return [];
   const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
   if (!feed) return [];
   const to = Math.floor(Date.now() / 1000);
-  const from = to - TF_SECONDS[tf] * Math.min(limit, 5000);
-  const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${PYTH_RES[tf]}&from=${from}&to=${to}`;
+  const from = to - tfSeconds * Math.min(limit, 5000);
+  const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${resolution}&from=${from}&to=${to}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Pyth ${res.status}`);
   const j = (await res.json()) as { s: string; t?: number[]; o?: number[]; h?: number[]; l?: number[]; c?: number[]; v?: number[] };
@@ -174,7 +178,7 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
 /* ---------------- TradFi stream providers (REST history) ---------------- */
 
 const BYBIT_TF: Record<TF, string> = {
-  M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
+  M1: "1", M3: "3", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
 
 async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
@@ -188,7 +192,7 @@ async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Ca
     .sort((a, b) => a.ts - b.ts);
 }
 const BITGET_MIX_TF: Record<TF, string> = {
-  M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
+  M1: "1m", M3: "3m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
 };
 
 async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<Candle[]> {
@@ -234,7 +238,7 @@ async function fetchTradfiStreamHistory(symbol: string, tf: TF, limit: number): 
 /* ---------------- Perpetual futures (REST history) ---------------- */
 
 const MEXC_CONTRACT_TF: Record<TF, string> = {
-  M1: "Min1", M5: "Min5", M15: "Min15", M30: "Min30", "1H": "Min60", "4H": "Hour4", "1D": "Day1",
+  M1: "Min1", M3: "Min3", M5: "Min5", M15: "Min15", M30: "Min30", "1H": "Min60", "4H": "Hour4", "1D": "Day1",
 };
 
 async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
@@ -307,7 +311,7 @@ export const getOhlcv = createServerFn({ method: "GET" })
     // Non-crypto: OANDA practice first, then stream-provider REST history, then Pyth.
     if (data.assetType !== "crypto") {
       const oa = findOandaAsset(data.symbol);
-      if (oa) {
+      if (oa && data.timeframe !== "M3") {
         try {
           const { fetchOandaCandles } = await import("./oanda.server");
           const candles = await fetchOandaCandles(oa.instrument, data.timeframe, data.limit);
