@@ -192,6 +192,19 @@ export interface AnalysisResult {
   setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
   ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
+  /** Exact selected POI source used for this signal. */
+  poiOrigin?: "HTF" | "MTF";
+  /** Actual directional liquidity sweep used by the pipeline. */
+  liquiditySweep?: {
+    swept: boolean;
+    price?: number;
+    level?: number;
+    index?: number;
+    preRaidMinor?: number;
+    message: string;
+  };
+  /** Raw MTF structure read, retained separately from the final tradable direction. */
+  mtfBias?: BiasDirection;
   scob?: { phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED"; reason: string; entry?: number; anchor?: number; candle1Ts?: number };
   protectedLow?: number;
   protectedHigh?: number;
