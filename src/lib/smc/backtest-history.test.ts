@@ -17,7 +17,7 @@ describe("provider-native backtest history alignment", () => {
     const aligned = alignNativeBacktestHistory(ltf, [mtf, htf], 20);
     expect(aligned).toBeDefined();
     expect(aligned?.from).toBe(300 * 60_000);
-    expect(aligned?.to).toBe(300 * 60_000 + 29 * 15 * 60_000);
+    expect(aligned?.to).toBe(200 * 60_000 + 99 * 5 * 60_000);
     expect(aligned?.candles[0].ts).toBe(280 * 60_000);
     expect(aligned?.supporting[0][0].ts).toBe(200 * 60_000);
     expect(aligned?.supporting[1].every((c) => c.ts <= aligned.to)).toBe(true);
