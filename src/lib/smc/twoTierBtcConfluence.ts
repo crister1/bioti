@@ -47,7 +47,7 @@ export interface ModifierOutput {
 export const HIERARCHY_TFS: Record<HierarchyType, { macro: string; inter: string; micro: string }> = {
   SWING_1D_1H_15M: { macro: "1D", inter: "1H", micro: "M15" },
   INTRADAY_4H_1H_5M: { macro: "4H", inter: "1H", micro: "M5" },
-  SCALP_1H_15M_1M: { macro: "1H", inter: "M15", micro: "M1" },
+  SCALP_1H_15M_3M: { macro: "1H", inter: "M15", micro: "M3" },
 };
 
 const EPS = 1e-9;
