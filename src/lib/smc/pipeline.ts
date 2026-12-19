@@ -1003,8 +1003,9 @@ function processCore(input: ProcessInput): AnalysisResult {
     matrix: cross.matrix,
     mode: input.mode,
     ltfCandles: cross.ltfCandles,
-    // Only reuse a supplied MTF buffer when it is the cross matrix's own MTF.
-    mtfCandles: cross.matrix.mtf === input.matrix.mtf ? cross.mtfCandles : undefined,
+    // cross.mtfCandles is supplied by the caller for cross.matrix.mtf.
+    // Do not compare it with the selected matrix's MTF: these hierarchies differ by design.
+    mtfCandles: cross.mtfCandles,
     htfCandles: cross.htfCandles,
     volumeMultiplier: input.volumeMultiplier,
     assetType: input.assetType,
