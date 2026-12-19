@@ -8,6 +8,7 @@ on:
       - fix/zero-trade-diagnostic
       - fix/matrix-report-runtime
       - fix/provider-native-backtest-coverage
+      - feat/matrix-a-m3-ltf
       - main
   pull_request:
     branches:
