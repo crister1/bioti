@@ -18,7 +18,7 @@ Build everything analysis related on the analysis page and Ai agent on the inter
 
    Update the timeframe structure to a strict 3-tier hierarchy. A setup is only valid if it matches these exact groupings:
 
-   - If LTF (Execution) = M3  -> Auto-assign MTF = M5 -> Auto-enforce HTF (Bias) = M15.
+   - If LTF (Execution) = M5  -> Auto-assign MTF = M15 -> Auto-enforce HTF (Bias) = M30.
 
    - If LTF (Execution) = M5 -> Auto-assign MTF = 1H-> Auto-enforce HTF (Bias) = 4H.
 
@@ -74,7 +74,7 @@ Please refactor our "Frequency Mode" Change of Character (CHoCH) detection logic
 
 ### i. Architectural Definitions & Prerequisites
 
-- Active Execution Timeframe: Query our 3-tier hierarchy matrix (Set A: 3m/5m/15m | Set B: 5m/1H/4H | Set C: 15m/1H/1D) to track structural boundaries relative to the active trading layer.
+- Active Execution Timeframe: Query our 3-tier hierarchy matrix (Set A: 5m/15m/30m | Set B: 5m/1H/4H | Set C: 15m/1H/1D) to track structural boundaries relative to the active trading layer.
 
 - Local Swing Anchors: The algorithm must map and lock the exact minor swing high or low that immediately preceded and directly led to the extreme liquidity raid.
 
@@ -326,7 +326,7 @@ Please implement the following code structures, data interfaces, and conditional
 
 Define typed configurations for these three strict hierarchies:
 
-- Matrix A (Scalping): LTF (Execution) = M3 | MTF (Context) = M5 | HTF (Bias) = M15
+- Matrix A (Scalping): LTF (Execution) = M5 | MTF (Context) = M15 | HTF (Bias) = M30
 
 - Matrix B (Day Trading): LTF (Execution) = M5 | MTF (Context) = 1H | HTF (Bias) = 4H
 
@@ -338,7 +338,7 @@ Define typed configurations for these three strict hierarchies:
 
 Implement conditional validation checks for incoming candle/tick streams:
 
-- Rule for M3 (Matrix A): Add a `sessionFilter` function that returns false for M3 execution if the current timestamp falls within the Asian session or within a 10-minute window (before/after) of a high-impact news event timestamp. Add a `calculateSpreadBuffer` function to dynamically add 1.5x the current broker asset spread to the LTF stop-loss distance.
+- Rule for M5 (Matrix A): Add a `sessionFilter` function that returns false for M5 execution if the current timestamp falls within the Asian session or within a 10-minute window (before/after) of a high-impact news event timestamp. Add a `calculateSpreadBuffer` function to dynamically add 1.5x the current broker asset spread to the LTF stop-loss distance.
 
 - Rule for M5 (Matrix B): Bridge the M5-to-1H structural gap. Create a boolean rule `isPOIMitigated`. The M5 LTF engine MUST remain completely dormant and is blocked from tracking execution setups unless the 1H price action has actively touched a designated 1H Point of Interest (POI), swept 1H liquidity, or tapped a 1H Fair Value Gap (FVG).
 
@@ -632,7 +632,7 @@ Implement the 5 engine modules with these exact point allocations:
 
 3. CANDLE RECOVERY TECH / CRT MODULE (Velocity Layer) - Max 15 Points
 
-   - Logic: Monitors the LTF (M3/M5) for rapid manipulation. Validates when a high-velocity candle pierces past a liquidity pool or zone, immediately followed by an immediate reversal candle (engulfing/railroad tracks) within 1-2 bars. Requires Volume Delta on the recovery candle to spike >= 1.5x above the 20-period volume moving average.
+   - Logic: Monitors the LTF (M5/M15) for rapid manipulation. Validates when a high-velocity candle pierces past a liquidity pool or zone, immediately followed by an immediate reversal candle (engulfing/railroad tracks) within 1-2 bars. Requires Volume Delta on the recovery candle to spike >= 1.5x above the 20-period volume moving average.
 
 
 
