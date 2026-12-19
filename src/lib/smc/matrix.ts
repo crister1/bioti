@@ -26,7 +26,7 @@ export function formatMatrix(m: TimeframeMatrix): string {
   return `${m.ltf} · MTF ${m.mtf} · HTF ${m.htf}`;
 }
 
-export function sessionFilterM1(ts: number, newsEvents: number[] = []): boolean {
+export function sessionFilterM3(ts: number, newsEvents: number[] = []): boolean {
   const d = new Date(ts);
   const hourUTC = d.getUTCHours();
   if (hourUTC >= 0 && hourUTC < 7) return false;
