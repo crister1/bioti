@@ -67,6 +67,29 @@ export interface BacktestSetupDiagnostic {
   detail?: string;
   fillTs?: number;
   exitReason?: ExitReason;
+  /** Signal-generation context captured at the exact historical evaluation cutoff. */
+  htfBias?: string;
+  mtfBias?: string;
+  biasTimeframe?: string;
+  biasReason?: string;
+  counterTrendAllowed?: boolean;
+  counterTrendReason?: string;
+  poiTrack?: string;
+  poiOrigin?: string;
+  poiLabel?: string;
+  setupModel?: string;
+  setupState?: string;
+  sweep?: { swept: boolean; level?: number; price?: number; ts?: number; message: string };
+  choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
+  scob?: { phase: string; reason: string; candle1Ts?: number };
+  checklist?: { key: string; label: string; passed: boolean; detail: string }[];
+  confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
+  stopAtrTimeframe?: string;
+  atrAtSignal?: number;
+  exit?: number;
+  realizedR?: number;
+  barsHeld?: number;
+  tp1Touched?: boolean;
 }
 
 export interface BacktestResult {
@@ -295,6 +318,35 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluence: res.confluence.total,
       entry, sl, tp1, tp,
       status: "PENDING",
+      htfBias: res.htfBias,
+      mtfBias: res.mtfBias,
+      biasTimeframe: res.biasTimeframe,
+      biasReason: res.biasReason,
+      counterTrendAllowed: res.counterTrendAllowed,
+      counterTrendReason: res.counterTrendReason,
+      poiTrack: res.poiTrack,
+      poiOrigin: res.poiOrigin,
+      poiLabel: res.poi.label,
+      setupModel: res.setupModel,
+      setupState: res.setupState,
+      sweep: res.liquiditySweep,
+      choch: {
+        valid: res.choch.valid,
+        direction: res.choch.direction,
+        ts: res.choch.ts,
+        preRaidLevel: res.choch.preRaidLevel,
+        validationType: res.choch.validationType,
+        message: res.choch.message,
+      },
+      scob: res.scob ? {
+        phase: res.scob.phase,
+        reason: res.scob.reason,
+        candle1Ts: res.scob.candle1Ts,
+      } : undefined,
+      checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
+      confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
+      stopAtrTimeframe: res.stopAtrTimeframe,
+      atrAtSignal,
     };
     if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
     const risk = Math.abs(entry - sl);
@@ -463,6 +515,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     diagnostic.fillTs = candles[fillIdx].ts;
     diagnostic.exitReason = exitReason!;
     const r = realizedGrossR - fric;
+    diagnostic.exit = exit;
+    diagnostic.realizedR = r;
+    diagnostic.barsHeld = exitIdx - fillIdx;
+    diagnostic.tp1Touched = tp1Touched;
     const outcome = r > 0 ? "WIN" : "LOSS";
     equity += r;
     trades.push({
