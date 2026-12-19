@@ -1,7 +1,7 @@
 import type { Candle, Timeframe, TimeframeMatrix } from "./types";
 
 // Model 1 — Balanced Harmonic Framework + Matrix D (Institutional Macro).
-export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M1", mtf: "M5", htf: "M15" };
+export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M3", mtf: "M5", htf: "M15" };
 export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "M15", htf: "1H" };
 export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" };
 export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macro", ltf: "M15", mtf: "4H", htf: "1D" };
@@ -9,7 +9,7 @@ export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macr
 export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
 export function matrixFromLTF(ltf: Timeframe): TimeframeMatrix {
-  if (ltf === "M1") return MATRIX_A;
+  if (ltf === "M3") return MATRIX_A;
   if (ltf === "M5") return MATRIX_B;
   return MATRIX_C;
 }
@@ -42,17 +42,21 @@ export function calculateSpreadBuffer(spread: number): number {
 
 /** Minutes per timeframe — used to aggregate an LTF candle stream up to MTF/HTF. */
 export const TF_MINUTES: Record<Timeframe, number> = {
-  M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
+  M1: 1, M3: 3, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
 };
 
 /** How many LTF candles compose one `to` candle. */
 export function tfRatio(from: Timeframe, to: Timeframe): number {
-  return Math.max(1, Math.round(TF_MINUTES[to] / TF_MINUTES[from]));
+  const ratio = TF_MINUTES[to] / TF_MINUTES[from];
+  // Only aggregate when the target interval is an exact integer multiple.
+  // For M3 → M5 there is no valid aggregation; callers must supply native M5 candles.
+  return Number.isInteger(ratio) ? ratio : 0;
 }
 
 /** Aggregate an LTF candle array into higher-timeframe candles (chunked from the most recent bar). */
 export function aggregateCandles(candles: Candle[], factor: number): Candle[] {
-  if (factor <= 1 || candles.length === 0) return candles;
+  if (factor <= 0 || candles.length === 0) return [];
+  if (factor === 1) return candles;
   const out: Candle[] = [];
   // Align chunks to the END of the array so the newest HTF candle closes with live price.
   const start = candles.length % factor;
