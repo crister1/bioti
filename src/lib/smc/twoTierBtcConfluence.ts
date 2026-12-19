@@ -12,7 +12,7 @@ import { runPDArrayEngine } from "./pdArrayEngine";
 
 export type Direction = "LONG" | "SHORT";
 export type DirectionalVector = 1 | -1 | 0;
-export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_1H_15M_3M";
+export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_30M_15M_5M";
 export type BTCZone = "DEEP_DISCOUNT" | "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "DEEP_PREMIUM";
 
 export interface BTCMacroState {
@@ -47,7 +47,7 @@ export interface ModifierOutput {
 export const HIERARCHY_TFS: Record<HierarchyType, { macro: string; inter: string; micro: string }> = {
   SWING_1D_1H_15M: { macro: "1D", inter: "1H", micro: "M15" },
   INTRADAY_4H_1H_5M: { macro: "4H", inter: "1H", micro: "M5" },
-  SCALP_1H_15M_3M: { macro: "1H", inter: "M15", micro: "M3" },
+  SCALP_30M_15M_5M: { macro: "M30", inter: "M15", micro: "M5" },
 };
 
 const EPS = 1e-9;
