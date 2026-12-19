@@ -312,6 +312,7 @@ function ChartPage() {
       console.error("[backtest]", e);
       window.alert(e instanceof Error ? e.message : "Backtest failed");
     } finally {
+      setBacktestPhase("");
       exclusiveRef.current = false;
       setBtRunning(false);
     }
