@@ -159,6 +159,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
   const crossLtfInterval = opts.crossLtfCandles ? barInterval(opts.crossLtfCandles) : 0;
   const crossHtfInterval = opts.crossHtfCandles ? barInterval(opts.crossHtfCandles) : 0;
+  const ltfInterval = barInterval(candles);
   const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
   const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
   const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
@@ -220,7 +221,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtf,
-            mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+            // MATRIX_B is M5 · M15 · 1H. The selected M15 stream is its native MTF;
+            // opts.mtfCandles belongs to the selected M15 matrix (1H), not MATRIX_B.
+            mtfCandles: closedUpTo(candles, cutoff, ltfInterval),
             htfCandles: closedUpTo(opts.crossHtfCandles, cutoff, crossHtfInterval),
           }
         : undefined;
