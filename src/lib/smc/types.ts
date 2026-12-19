@@ -1,5 +1,5 @@
 // BIÓTI SMC engine — core types
-export type Timeframe = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+export type Timeframe = "M1" | "M3" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 export type Direction = "LONG" | "SHORT";
 /** HTF read can legitimately be non-directional. */
 export type BiasDirection = Direction | "RANGING";
