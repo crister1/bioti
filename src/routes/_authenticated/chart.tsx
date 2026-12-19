@@ -219,7 +219,7 @@ function ChartPage() {
     let btcMs = 0;
     let alignMs = 0;
     let computeMs = 0;
-    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: string; limit: number }) => {
+    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D"; limit: number }) => {
       const started = performance.now();
       try { return await fetchOhlcv({ data }); }
       finally { fetchMs += performance.now() - started; }
