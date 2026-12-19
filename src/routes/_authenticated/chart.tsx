@@ -451,7 +451,7 @@ function ChartPage() {
           ) : null}
           {backtest?.smcProfile ? (
             <p className="mt-1 text-[10px] text-muted-foreground">
-              SMC profile (aggregate): {Object.entries(backtest.smcProfile).sort((a, b) => b[1] - a[1]).map(([name, ms]) => `${name} ${(ms / 1000).toFixed(1)}s`).join(" · ")}.
+              SMC profile (aggregate): {Object.entries(backtest.smcProfile).sort((a, b) => b[1] - a[1]).map(([name, ms]) => name.endsWith("Calls") ? `${name} ${ms} calls` : `${name} ${(ms / 1000).toFixed(1)}s`).join(" · ")}.
             </p>
           ) : null}
           {!btRunning && !backtest && candles.length >= 400 ? (

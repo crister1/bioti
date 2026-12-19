@@ -985,8 +985,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
  * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
  * bullish and is reported as such.
  */
+function addProfileCount(input: ProcessInput, name: string): void {
+  if (input.profile) input.profile[name] = (input.profile[name] ?? 0) + 1;
+}
+
 function processCore(input: ProcessInput): AnalysisResult {
-  const base = runPipeline({ ...input, crossHierarchy: undefined });
+  addProfileCount(input, "hierarchy.processCoreCalls");
+  addProfileCount(input, "hierarchy.baseM15Calls");
+  const base = profileStage(input, "hierarchy.baseM15Ms", () =>
+    runPipeline({ ...input, crossHierarchy: undefined })
+  );
   const cross = input.crossHierarchy;
   if (!cross || input.matrix.ltf !== "M15" || cross.ltfCandles.length < 60) return base;
 
@@ -1002,24 +1010,33 @@ function processCore(input: ProcessInput): AnalysisResult {
     assetType: input.assetType,
     requirePoiReach: input.requirePoiReach,
     structureCache: input.structureCache,
+    // Share the same collector so cross-hierarchy work is visible in the backtest profile.
+    profile: input.profile,
   };
   // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
-  const crossNative = runPipeline(crossBase);
+  addProfileCount(input, "hierarchy.crossNativeM5Calls");
+  const crossNative = profileStage(input, "hierarchy.crossNativeM5Ms", () => runPipeline(crossBase));
 
   const opposite = crossNative.direction !== base.direction;
   const baseTolerance = base.atr14 * 0.5;
-  const atBasePOI =
+  const atBasePOI = profileStage(input, "hierarchy.crossPoiTapCheckMs", () =>
     base.poi.status === "VALID_PROTECTED" &&
-    tappedPOI(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60));
+    tappedPOI(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60))
+  );
   // The CHoCH that unlocks the override must be in the M15 hierarchy's direction:
   // bearish CHoCH for a bearish override, bullish CHoCH for a bullish override.
-  const overrideChoch = detectCHoCH(cross.ltfCandles, base.direction, input.mode);
+  const overrideChoch = profileStage(input, "hierarchy.overrideChochMs", () =>
+    detectCHoCH(cross.ltfCandles, base.direction, input.mode)
+  );
 
   if (!(opposite && atBasePOI && overrideChoch.valid)) return base;
 
   // Rebuild the M5 hierarchy forced to the M15 direction: bearish OB / supply (or bullish
   // OB / demand) around the CHoCH, with the M5 bias itself left untouched.
-  const crossRes = runPipeline({ ...crossBase, forcedDirection: base.direction });
+  addProfileCount(input, "hierarchy.forcedOverrideM5Calls");
+  const crossRes = profileStage(input, "hierarchy.forcedOverrideM5Ms", () =>
+    runPipeline({ ...crossBase, forcedDirection: base.direction })
+  );
   if (crossRes.poi.status !== "VALID_PROTECTED") return base;
 
   const note = `M15 hierarchy is ${base.direction} while the ${cross.matrix.ltf} hierarchy is ${crossNative.direction}; a ${base.direction} CHoCH confirmed on ${cross.matrix.ltf} at the M15 POI — ${base.direction} setup sourced from the ${cross.matrix.ltf} hierarchy (its ${crossNative.direction} bias ignored for execution).`;
