@@ -378,8 +378,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
     structure = {
             bias: resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
-      decisionalPois: { LONG: buildInstitutionalPOI(views.mtf, "LONG"), SHORT: buildInstitutionalPOI(views.mtf, "SHORT") },
-      extremePois: { LONG: buildInstitutionalPOI(extremeSrc, "LONG"), SHORT: buildInstitutionalPOI(extremeSrc, "SHORT") },
+      decisionalPois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "SHORT")) },
+      extremePois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "SHORT")) },
       extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
       decLevels: validateProtectedLevels(views.mtf),
       extLevels: validateProtectedLevels(extremeSrc),
@@ -401,7 +401,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const pdArrayFor = (timeframe: string, candles: Candle[]): PDEngineResult | null => {
     const key = `${structureKey}|${timeframe}`;
     if (input.structureCache?.pdArrays.has(key)) return input.structureCache.pdArrays.get(key) ?? null;
-    const result = runPDArrayEngine(candles.slice(-500));
+    const result = profileStage(input, "pdArrayEngine", () => runPDArrayEngine(candles.slice(-500)));
     if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result);
     return result;
   };
@@ -430,9 +430,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Exclusively track and execute from the HTF Protected POI
   const extLevels = structure.extLevels;
-  const extS1 = evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction);
+  const extS1 = profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
   const extZone = latestZone(extremeSrc, direction);
-  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
+  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
 
   let poiTrack: POITrack = "EXTREME";
   let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
@@ -493,7 +493,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = detectLiquiditySweep(ck, direction);
+  const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
   const choch = profileStage(input, "chochDirectional", () => detectCHoCH(ltfCandles, direction, mode));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
