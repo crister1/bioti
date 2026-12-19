@@ -361,7 +361,7 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
 
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
-  const aggregated = buildTimeframeViews(matrix, ltfCandles);
+  const aggregated = profileStage(input, "timeframeViews", () => buildTimeframeViews(matrix, ltfCandles));
   // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
   // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
   const views = {
@@ -370,19 +370,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     htf: (input.htfCandles?.length ?? 0) >= 30 ? input.htfCandles! : aggregated.htf,
   };
   const last = ltfCandles.at(-1)!;
-  const atr14 = atr(ltfCandles, 14);
+  const atr14 = profileStage(input, "ltfATR", () => atr(ltfCandles, 14));
 
   const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
   let structure = input.structureCache?.structures.get(structureKey);
   if (!structure) {
     const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
     structure = {
-            bias: resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
+            bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
       decisionalPois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "SHORT")) },
       extremePois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "SHORT")) },
       extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
-      decLevels: validateProtectedLevels(views.mtf),
-      extLevels: validateProtectedLevels(extremeSrc),
+      decLevels: profileStage(input, "protectedLevelValidation", () => validateProtectedLevels(views.mtf)),
+      extLevels: profileStage(input, "protectedLevelValidation", () => validateProtectedLevels(extremeSrc)),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
@@ -405,18 +405,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result);
     return result;
   };
-  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor);
+  const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
     const r = pdArrayFor(matrix.htf, c);
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
-  const checklistTf = getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) });
+  const checklistTf = profileStage(input, "checklistTimeframeSelection", () => getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) }));
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
-  const ckAtr = atr(ck, 14);
+  const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
 
@@ -431,7 +431,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Exclusively track and execute from the HTF Protected POI
   const extLevels = structure.extLevels;
   const extS1 = profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
-  const extZone = latestZone(extremeSrc, direction);
+  const extZone = profileStage(input, "latestZone", () => latestZone(extremeSrc, direction));
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
 
   let poiTrack: POITrack = "EXTREME";
@@ -445,11 +445,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const decPoi = structure.decisionalPois[direction];
   const extReach = Math.abs(extremePoi.ob.mid - last.close);
   const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, true);
-  const extTapped = tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
+  const extTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
 
   if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
     const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, true);
-    const decTapped = tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30)) >= 0;
+    const decTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
     if (decInReach || decTapped) {
       poiTrack = "DECISIONAL";
       poi = { ...decPoi, ob: { ...decPoi.ob } };
@@ -463,7 +463,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Setup 1 — Induced OB mitigation (respected POI).
   // Keep setup-state evaluation on the same POI track that was selected above.
   const setup1 = poiTrack === "DECISIONAL"
-    ? evaluateSetup1(feedsFor("DECISIONAL"), poi, direction)
+    ? profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("DECISIONAL"), poi, direction))
     : extS1;
   let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
@@ -509,12 +509,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
   const tapFrom = Math.max(0, ltfCandles.length - 30);
-  const poiTapIndex = tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom);
+  const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
   const tapped = poiTapIndex >= 0;
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
-  const poiInReach = isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false);
+  const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI && setupReady;
@@ -555,7 +555,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
-  const ltfDisplacementZone = (setupReady && ltfConfirmed) ? latestZone(ltfCandles.slice(tapFrom), direction) : undefined;
+  const ltfDisplacementZone = (setupReady && ltfConfirmed) ? profileStage(input, "latestZone", () => latestZone(ltfCandles.slice(tapFrom), direction)) : undefined;
     const ltfEntries = resolveLtfEntryLevels({
     trigger: ltfTrigger,
     poi,
@@ -570,7 +570,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   const spread = estimatedSpread(last.close, symbol, input.assetType);
-  const rb = riskBuffer(matrix, ltfCandles, views.mtf, spread);
+  const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
     // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
@@ -600,7 +600,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (direction === "SHORT") {
     safeAnchor = Math.max(safeAnchor, maxEntry);
     // Diagram 12: If anchor sits at an Equal Highs pool, shift anchor above the trap
-    if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
+    if (profileStage(input, "equalLevelTrapCheck", () => isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction))) {
       safeAnchor += rb.atrBuffer;
     }
   } else {
@@ -637,7 +637,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
-  const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
+  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
@@ -693,7 +693,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (structTarget > minTarget + minTargetR * 0.5) {
       tp2 = Math.max(structTarget, entryB + minTargetR);
     } else {
-      const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
+      const swingTarget = profileStage(input, "majorSwingTarget", () => majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
       tp2 = swingTarget && swingTarget > entryB + minTargetR ? swingTarget : entryB + Math.max(riskAmount * 2, atr14 * 3);
     }
   } else {
@@ -704,7 +704,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (structTarget < maxTarget - minTargetR * 0.5) {
       tp2 = Math.min(structTarget, entryB - minTargetR);
     } else {
-      const swingTarget = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction);
+      const swingTarget = profileStage(input, "majorSwingTarget", () => majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
       tp2 = swingTarget && swingTarget < entryB - minTargetR ? swingTarget : entryB - Math.max(riskAmount * 2, atr14 * 3);
     }
   }
@@ -725,12 +725,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const liveInReach = isPoiInReach(strikingLevel, last.close, atr14, input.requirePoiReach !== false);
 
   // Every rule below is IDENTICAL in strict and frequency mode — only CHoCH differs.
-  const loadingZonePassed = passesLoadingZoneGate(
+  const loadingZonePassed = profileStage(input, "loadingZoneGate", () => passesLoadingZoneGate(
     setupReady,
     tapped,
     liveInReach,
     input.requirePoiReach !== false,
-  );
+  ));
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
@@ -802,7 +802,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
-    hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5);
+    profileStage(input, "crtRecovery", () => hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5));
   // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
   // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
   const brActive = (() => {
@@ -858,7 +858,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
   // resistance ABOVE a short entry — the POI leg extreme or the nearest un-swept pool) that
   // price has actually respected ≥2 times within ±0.25·ATR.
-  const horizontalSR = (() => {
+  const horizontalSR = profileStage(input, "horizontalSR", () => (() => {
     if (!(ckAtr > 0)) return false;
     const tol = ckAtr * 0.25;
     const candidates = direction === "LONG"
@@ -866,7 +866,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB);
     const protectedLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
     return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tol);
-  })();
+  })());
   const confluence = profileStage(input, "confluenceScoring", () => scoreConfluence({
     coreSMCValid,
     sdVolumeBacked,
