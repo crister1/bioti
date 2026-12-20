@@ -386,25 +386,38 @@ export function evaluateSetup2(
   levels: ProtectedLevels,
   direction: Direction,
 ): Setup2Result {
-  const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+  const protectedLevel = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const prot = protectedLevel?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
   const pip = pipSize(ltf.at(-1)?.close ?? prot);
   let firstRaid: Candle | undefined;
   let raidExtreme: number | undefined;
+
   for (const c of ltf) {
+    // A raid is only eligible after the active protected swing has been established.
+    if (protectedLevel.ts != null && c.ts <= protectedLevel.ts) continue;
+
     const swept = direction === "LONG"
       ? idmSwept(prot, c.low, "LONG", pip) && c.close > prot
       : idmSwept(prot, c.high, "SHORT", pip) && c.close < prot;
     if (swept) {
-      firstRaid ??= c;
-      const extreme = direction === "LONG" ? c.low : c.high;
-      raidExtreme = raidExtreme == null
-        ? extreme
-        : direction === "LONG" ? Math.min(raidExtreme, extreme) : Math.max(raidExtreme, extreme);
+      // Keep the timestamp and extreme bound to the same raid candle. Later raids
+      // must not silently move the stop anchor while retaining the first raid time.
+      firstRaid = c;
+      raidExtreme = direction === "LONG" ? c.low : c.high;
+      break;
     }
   }
-  if (!firstRaid || raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: `waiting for ≥0.1-pip wick sweep and close back inside` };
-  const htfBreak = htf.some((c) => c.ts > firstRaid.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
+
+  if (!firstRaid || raidExtreme == null) {
+    return {
+      state: "TRACKING",
+      protectedLevel: prot,
+      detail: "waiting for a post-protected-level ≥0.1-pip wick sweep and close back inside",
+    };
+  }
+
+  const htfBreak = htf.some((c) => c.ts > firstRaid!.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
   if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "HTF body closed beyond protected level · dealing range reset" };
   return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
