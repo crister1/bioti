@@ -950,6 +950,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     ltfTrigger,
     scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
+    setup2: setupModel === "SETUP_2_LIQUIDITY_RAID" ? {
+      protectedLevel: direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price,
+      protectedLevelTs: direction === "LONG" ? levels.protectedLow?.ts : levels.protectedHigh?.ts,
+      raidTs,
+      raidExtreme,
+    } : undefined,
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,

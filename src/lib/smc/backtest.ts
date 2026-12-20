@@ -82,6 +82,8 @@ export interface BacktestSetupDiagnostic {
   sweep?: { swept: boolean; level?: number; price?: number; ts?: number; message: string };
   choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
   scob?: { phase: string; reason: string; candle1Ts?: number };
+  /** Exact protected-level/raid chronology used by Setup 2 at this signal cutoff. */
+  setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number };
   checklist?: { key: string; label: string; passed: boolean; detail: string }[];
   confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
   stopAtrTimeframe?: string;
@@ -346,6 +348,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         reason: res.scob.reason,
         candle1Ts: res.scob.candle1Ts,
       } : undefined,
+      setup2: res.setup2 ? { ...res.setup2 } : undefined,
       checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
