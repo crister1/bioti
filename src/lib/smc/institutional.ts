@@ -86,9 +86,21 @@ export function wasPoolAlreadySwept(
   laterMaximum: number,
   tolerance: number,
 ): boolean {
+  if (
+    !Number.isFinite(poolPrice) ||
+    !Number.isFinite(laterMinimum) ||
+    !Number.isFinite(laterMaximum) ||
+    !Number.isFinite(tolerance) ||
+    tolerance < 0
+  ) return false;
+
+  // Price subtraction can land a few ULPs below an exact decimal boundary
+  // (for example 100 - 99.9). Preserve the inclusive ≥ tolerance rule.
+  const scale = Math.max(1, Math.abs(poolPrice), Math.abs(laterMinimum), Math.abs(laterMaximum), tolerance);
+  const epsilon = Number.EPSILON * scale * 4;
   return side === "LOW"
-    ? poolPrice - laterMinimum >= tolerance
-    : laterMaximum - poolPrice >= tolerance;
+    ? poolPrice - laterMinimum >= tolerance - epsilon
+    : laterMaximum - poolPrice >= tolerance - epsilon;
 }
 
 /**
