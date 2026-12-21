@@ -1,9 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { assessObLifecycle, detectInstitutionalOBs } from "./institutional-zones";
+import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
   ts, open: close, high, low, close, volume: 1,
+});
+
+describe("institutional OB displacement FVG lifecycle", () => {
+  it("treats a later touch into a bullish FVG as mitigation", () => {
+    const candles = [
+      ohlc(1, 100, 106, 99, 104),
+      ohlc(2, 107, 110, 106, 108),
+    ];
+    expect(isFvgMitigated(candles, 1, 107, 106)).toBe(true);
+  });
+
+  it("treats a later touch into a bearish FVG as mitigation", () => {
+    const candles = [
+      ohlc(1, 100, 101, 94, 96),
+      ohlc(2, 93, 94, 90, 92),
+    ];
+    expect(isFvgMitigated(candles, 1, 96, 94)).toBe(true);
+  });
+
+  it("does not mark an untouched bullish FVG as mitigated", () => {
+    const candles = [ohlc(1, 108, 110, 107, 109)];
+    expect(isFvgMitigated(candles, 0, 106, 105)).toBe(false);
+  });
 });
 
 describe("institutional POI lifecycle", () => {
@@ -105,6 +128,20 @@ describe("institutional OB directional anatomy and validity", () => {
   it("rejects bearish OB candidates whose origin candle is bearish or a doji", () => {
     expect(detectInstitutionalOBs(bearishSequence(103, 101), "SHORT")).toHaveLength(0);
     expect(detectInstitutionalOBs(bearishSequence(102, 102), "SHORT")).toHaveLength(0);
+  });
+
+  it("rejects a bullish OB when its displacement FVG is later mitigated", () => {
+    const candles = bullishSequence();
+    candles.push(ohlc(11, 107, 108, 105.5, 107));
+    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
+  });
+
+  it("rejects a bearish OB when its displacement FVG is later mitigated", () => {
+    const candles = bearishSequence();
+    // Avoid touching the FVG in the baseline continuation; this new candle returns into it.
+    candles[9] = ohlc(10, 88, 93, 85, 88);
+    candles.push(ohlc(11, 94, 94.5, 92, 93));
+    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
   it("rejects a bearish OB after a body close through its Rule 6 midpoint", () => {
