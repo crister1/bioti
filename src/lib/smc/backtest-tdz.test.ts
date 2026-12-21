@@ -8,7 +8,7 @@ vi.mock("./pipeline", async (importOriginal) => {
   return { ...actual, processSMCStream: processSMCStreamMock };
 });
 
-import { MATRIX_A } from "./matrix";
+import { MATRIX_A, MATRIX_C } from "./matrix";
 import { runBacktest } from "./backtest";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
@@ -223,7 +223,7 @@ describe("runBacktest setup diagnostics", () => {
 
     const result = runBacktest({
       symbol: "BTCUSDT",
-      matrix: MATRIX_A,
+      matrix: MATRIX_C,
       mode: "strict",
       candles,
       holdWindow: 5,

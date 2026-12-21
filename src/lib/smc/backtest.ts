@@ -308,6 +308,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
   const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
+  // Matrix A/B execute on M5: the fast tier banks the full position at TP1.
+  // M15 matrices retain the configured TP1 partial and manage the runner to TP2/SL/timeout.
+  const bankAtTp1 = matrix.ltf === "M5";
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
    * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
@@ -617,6 +620,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       }
       if (tp1Print && !tp1Touched) {
         tp1Touched = true;
+        if (bankAtTp1) {
+          // Fast M5 tier closes the entire remaining position at TP1.
+          exitReason = "TP1";
+          exit = tp1;
+          realizedGrossR += realize(tp1, remainingPct);
+          remainingPct = 0;
+          exitTs = c.ts;
+          return true;
+        }
         const partial = Math.min(remainingPct, tp1ScaleOutPct);
         tp1PartialR = realize(tp1, partial);
         realizedGrossR += tp1PartialR;

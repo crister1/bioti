@@ -568,6 +568,35 @@ describe("Backtester", () => {
     expect(res.totalTrades).toBe(res.trades.length);
   });
 
+  it("banks the full position at TP1 on both M5 fast matrices", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    for (const matrix of [MATRIX_B, { ...MATRIX_B, name: "A" as const, htf: "M30" as const }]) {
+      const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+      candles[30] = mk(30, 100, 106, 99, 105); // fills and reaches TP1
+      const res = runBacktest({ symbol: "TEST/USD", matrix, mode: "strict", candles, window: 30, fillWindow: 1 });
+      expect(res.totalTrades).toBe(1);
+      expect(res.trades[0]?.exitReason).toBe("TP1");
+      expect(res.trades[0]?.hitTP1).toBe(true);
+      expect(res.trades[0]?.tp1Touched).toBe(true);
+      expect(res.trades[0]?.tp1PartialR).toBe(0);
+      expect(res.trades[0]?.exit).toBe(105);
+      expect(res.trades[0]?.r).toBeCloseTo(0.5 - (res.trades[0]?.frictionR ?? 0), 6);
+    }
+  });
+
+  it("keeps partial TP1 scale-out and breakeven runner management on M15 matrices", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
+    candles[30] = mk(30, 100, 106, 99, 105); // fill + TP1
+    candles[31] = mk(31, 100.5, 101, 99.5, 100); // remaining half reaches breakeven
+    const res = runBacktest({ symbol: "TEST/USD", matrix: { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" }, mode: "strict", candles, window: 30, fillWindow: 1 });
+    expect(res.totalTrades).toBe(1);
+    expect(res.trades[0]?.exitReason).toBe("BE_AFTER_TP1");
+    expect(res.trades[0]?.tp1PartialR).toBeCloseTo(0.25, 6);
+    expect(res.trades[0]?.realizedGrossR).toBeCloseTo(0.25, 6);
+    expect(res.trades[0]?.hitTP1).toBe(false);
+  });
+
   it("does not book a target reached before the limit order fills", () => {
     vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
     const candles = Array.from({ length: 40 }, (_, i) => mk(i, 101, 102, 101, 101));
