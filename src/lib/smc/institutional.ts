@@ -413,28 +413,23 @@ export function evaluateSetup1(
         let idm = poi.inducementPrice;
     let idmIdx = -1;
         if (idm == null || !Number.isFinite(idm)) {
-      // Inducement: any swing that touched or almost touched the aggressive Layer A OB (FVG / outer edge)
-      const layerA = poi.fvg
-        ? (direction === "LONG" ? poi.fvg.high : poi.fvg.low)
-        : (direction === "LONG" ? poi.ob.high : poi.ob.low);
+      // Standard instructional IDM: first genuine internal pullback pivot
+      // after the POI origin, bounded by the POI structure. Do not anchor it
+      // to Entry A / the FVG outer boundary.
       const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
       for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
         const prev = c[i - 1];
         const cur = c[i];
         const next = c[i + 1];
         if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
-          if (cur.low <= layerA + pip * 10) {
-            idm = cur.low;
-            idmIdx = i;
-            break;
-          }
+          idm = cur.low;
+          idmIdx = i;
+          break;
         }
         if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
-          if (cur.high >= layerA - pip * 10) {
-            idm = cur.high;
-            idmIdx = i;
-            break;
-          }
+          idm = cur.high;
+          idmIdx = i;
+          break;
         }
       }
         }
