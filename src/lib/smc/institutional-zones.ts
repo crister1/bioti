@@ -1,7 +1,12 @@
 import { Candle, Direction } from "./types";
+import { findSwings } from "./liquidity";
 import { InstitutionalOB, BreakerBlock, InversionFVG, UnicornZone } from "./institutional-types";
 
-const MIN_SWEEP_PIPS = 0.0001; // ≥0.1 pip buffer
+function sweepTolerance(price: number): number {
+  if (!(price > 0) || !Number.isFinite(price)) return 0.00001;
+  const pipSize = Math.pow(10, Math.floor(Math.log10(price)) - 4);
+  return pipSize * 0.1;
+}
 
 export interface ObLifecycleAssessment {
   tapCount: number;
@@ -50,40 +55,51 @@ export function assessObLifecycle(
  */
 export function detectInstitutionalOBs(candles: Candle[], direction: Direction): InstitutionalOB[] {
   const obs: InstitutionalOB[] = [];
-  if (candles.length < 5) return obs;
+  if (candles.length < 8) return obs;
+
+  // Use confirmed fractal pivots, not the immediately preceding candle, as liquidity
+  // and BOS references. A pivot is only available after its two right-hand candles close.
+  const { highs, lows } = findSwings(candles);
+  let highCursor = 0;
+  let lowCursor = 0;
+  let confirmedHigh = -1;
+  let confirmedLow = -1;
 
   for (let i = 2; i < candles.length - 2; i++) {
+    const confirmationLimit = i - 3;
+    while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
+      confirmedHigh = highs[highCursor++];
+    }
+    while (lowCursor < lows.length && lows[lowCursor] <= confirmationLimit) {
+      confirmedLow = lows[lowCursor++];
+    }
+
     const obCandle = candles[i];
-    const prevCandle = candles[i - 1];
-
     if (direction === "LONG") {
-      // 1. SSL Sweep Check: OB candle wicks below previous swing low by ≥0.1 pip
-      const swept = obCandle.low < prevCandle.low - MIN_SWEEP_PIPS;
-      if (!swept) continue;
+      // A bullish OB must be the final bearish candle before bullish displacement.
+      if (obCandle.close >= obCandle.open || confirmedLow < 0 || confirmedHigh < 0) continue;
 
-      // 2. FVG Imbalance: 3-candle displacement [i, i+1, i+2]
+      const sweptLevel = candles[confirmedLow].low;
+      if (obCandle.low >= sweptLevel - sweepTolerance(sweptLevel)) continue;
+
       const candleAfter = candles[i + 2];
-      const hasFVG = candleAfter.low > obCandle.high;
-      if (!hasFVG) continue;
+      if (candleAfter.low <= obCandle.high) continue;
 
-      // 3. Body Close BOS: Next candles must body-close above prior swing
-      let hasBodyBOS = false;
+      // BOS must body-close beyond the last confirmed opposing swing high.
       let bosIdx = -1;
+      const bosLevel = candles[confirmedHigh].high;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close > prevCandle.high) {
-          hasBodyBOS = true;
+        if (candles[k].close > bosLevel) {
           bosIdx = k;
           break;
         }
       }
-      if (!hasBodyBOS) continue;
+      if (bosIdx < 0) continue;
 
-      // 4. Tap and Mitigation Tracking
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow, (obCandle.open + obCandle.close) / 2);
-      const { tapCount, isMitigated } = lifecycle;
-
+      const bodyMean = (obCandle.open + obCandle.close) / 2;
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -101,36 +117,36 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
           midpoint: (candleAfter.low + obCandle.high) / 2,
         },
         bosCandleIndex: bosIdx,
-        tapCount,
-        isMitigated,
-        isSpent: tapCount > 1,
-        isValid: !lifecycle.isInvalidated && tapCount <= 1,
+        tapCount: lifecycle.tapCount,
+        isMitigated: lifecycle.isMitigated,
+        isSpent: lifecycle.isSpent,
+        isValid: !lifecycle.isSpent,
       });
     } else {
-      // BEARISH ORDER BLOCK ANATOMY
-      const swept = obCandle.high > prevCandle.high + MIN_SWEEP_PIPS;
-      if (!swept) continue;
+      // A bearish OB must be the final bullish candle before bearish displacement.
+      if (obCandle.close <= obCandle.open || confirmedHigh < 0 || confirmedLow < 0) continue;
+
+      const sweptLevel = candles[confirmedHigh].high;
+      if (obCandle.high <= sweptLevel + sweepTolerance(sweptLevel)) continue;
 
       const candleAfter = candles[i + 2];
-      const hasFVG = candleAfter.high < obCandle.low;
-      if (!hasFVG) continue;
+      if (candleAfter.high >= obCandle.low) continue;
 
-      let hasBodyBOS = false;
+      // BOS must body-close beyond the last confirmed opposing swing low.
       let bosIdx = -1;
+      const bosLevel = candles[confirmedLow].low;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close < prevCandle.low) {
-          hasBodyBOS = true;
+        if (candles[k].close < bosLevel) {
           bosIdx = k;
           break;
         }
       }
-      if (!hasBodyBOS) continue;
+      if (bosIdx < 0) continue;
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow, (obCandle.open + obCandle.close) / 2);
-      const { tapCount, isMitigated } = lifecycle;
-
+      const bodyMean = (obCandle.open + obCandle.close) / 2;
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",
@@ -148,10 +164,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
           midpoint: (obCandle.low + candleAfter.high) / 2,
         },
         bosCandleIndex: bosIdx,
-        tapCount,
-        isMitigated,
-        isSpent: tapCount > 1,
-        isValid: tapCount <= 1,
+        tapCount: lifecycle.tapCount,
+        isMitigated: lifecycle.isMitigated,
+        isSpent: lifecycle.isSpent,
+        isValid: !lifecycle.isSpent,
       });
     }
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessObLifecycle } from "./institutional-zones";
+import { assessObLifecycle, detectInstitutionalOBs } from "./institutional-zones";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -49,3 +49,67 @@ describe("institutional POI lifecycle", () => {
     expect(result.isInvalidated).toBe(true);
   });
 });
+
+const ohlc = (ts: number, open: number, high: number, low: number, close: number): Candle => ({
+  ts, open, high, low, close, volume: 1,
+});
+
+describe("institutional OB directional anatomy and validity", () => {
+  const bullishSequence = (obOpen = 104, obClose = 100, postBosClose = 113): Candle[] => [
+    ohlc(1, 100, 102, 98, 100),
+    ohlc(2, 100, 104, 97, 101),
+    ohlc(3, 99, 103, 95, 100),
+    ohlc(4, 103, 110, 98, 105),
+    ohlc(5, 101, 105, 99, 102),
+    ohlc(6, 102, 104, 98, 101),
+    ohlc(7, obOpen, 105, 94, obClose),
+    ohlc(8, 100, 113, 99, 112),
+    ohlc(9, 112, 114, 106, 112),
+    ohlc(10, 112, 115, 108, postBosClose),
+  ];
+
+  const bearishSequence = (obOpen = 96, obClose = 100, postBosClose = 87): Candle[] => [
+    ohlc(1, 100, 102, 98, 100),
+    ohlc(2, 100, 104, 97, 101),
+    ohlc(3, 101, 105, 97, 100),
+    ohlc(4, 97, 102, 90, 95),
+    ohlc(5, 99, 101, 95, 98),
+    ohlc(6, 98, 102, 96, 99),
+    ohlc(7, obOpen, 106, 95, obClose),
+    ohlc(8, 90, 94, 86, 88),
+    ohlc(9, 88, 94, 86, 88),
+    ohlc(10, 88, Math.max(89, postBosClose + 0.5), 85, postBosClose),
+  ];
+
+  it("accepts a bullish OB only when its origin candle is bearish", () => {
+    const result = detectInstitutionalOBs(bullishSequence(), "LONG");
+    expect(result).toHaveLength(1);
+    expect(result[0].direction).toBe("LONG");
+    expect(result[0].candle.close).toBeLessThan(result[0].candle.open);
+    expect(result[0].isValid).toBe(true);
+  });
+
+  it("rejects bullish OB candidates whose origin candle is bullish or a doji", () => {
+    expect(detectInstitutionalOBs(bullishSequence(101, 103), "LONG")).toHaveLength(0);
+    expect(detectInstitutionalOBs(bullishSequence(102, 102), "LONG")).toHaveLength(0);
+  });
+
+  it("accepts a bearish OB only when its origin candle is bullish", () => {
+    const result = detectInstitutionalOBs(bearishSequence(), "SHORT");
+    expect(result).toHaveLength(1);
+    expect(result[0].direction).toBe("SHORT");
+    expect(result[0].candle.close).toBeGreaterThan(result[0].candle.open);
+    expect(result[0].isValid).toBe(true);
+  });
+
+  it("rejects bearish OB candidates whose origin candle is bearish or a doji", () => {
+    expect(detectInstitutionalOBs(bearishSequence(103, 101), "SHORT")).toHaveLength(0);
+    expect(detectInstitutionalOBs(bearishSequence(102, 102), "SHORT")).toHaveLength(0);
+  });
+
+  it("rejects a bearish OB after a body close through its Rule 6 midpoint", () => {
+    const result = detectInstitutionalOBs(bearishSequence(101, 103, 103), "SHORT");
+    expect(result).toHaveLength(0);
+  });
+});
+
