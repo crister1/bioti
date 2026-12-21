@@ -205,7 +205,14 @@ export interface AnalysisResult {
   };
   /** Raw MTF structure read, retained separately from the final tradable direction. */
   mtfBias?: BiasDirection;
-  scob?: { phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED"; reason: string; entry?: number; anchor?: number; candle1Ts?: number };
+  scob?: {
+    phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED";
+    reason: string;
+    entry?: number;
+    anchor?: number;
+    candle1Ts?: number;
+    candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
+  };
   /** Setup 2 chronology captured from the active HTF protected level and its eligible raid. */
   setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number };
   protectedLow?: number;

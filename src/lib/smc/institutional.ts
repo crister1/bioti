@@ -441,6 +441,9 @@ export interface ScobResult {
   candle1?: Candle;
   /** C2 sweep candle and SCOB zone. */
   candle2?: Candle;
+  /** C3 body-close confirmation and C4 mitigation/invalidation candles. */
+  candle3?: Candle;
+  candle4?: Candle;
   /** Limit entry = C2.low (bearish) / C2.high (bullish). */
   entry?: number;
   /** Stop anchor = C2.high (bearish) / C2.low (bullish). */
@@ -485,15 +488,15 @@ export function evaluateScob(closed: Candle[], direction: Direction, forming?: C
     return { phase: "NONE", reason: "no valid C1/C2 sweep and C3 close sequence" };
   }
   const base = scobBase(c1, c2, direction);
-  if (!c4 || c4.ts <= c3.ts) return { ...base, phase: "PRE_ENTRY", reason: "C3 closed beyond the C2 body; awaiting C4 mitigation" };
+  if (!c4 || c4.ts <= c3.ts) return { ...base, candle3: c3, candle4: c4, phase: "PRE_ENTRY", reason: "C3 closed beyond the C2 body; awaiting C4 mitigation" };
   const c4Mitigates = c4.high >= c2.low && c4.low <= c2.high;
   const c4BreachesC3 = direction === "LONG" ? c4.high > c3.high : c4.low < c3.low;
 
   // Diagram 5 & 6: Invalidation takes precedence if C4 breaches C3's extreme before confirmed mitigation
-  if (c4BreachesC3) return { ...base, phase: "CANCELLED", reason: "C4 breached the C3 extreme before confirmed mitigation" };
-  if (c4Mitigates) return { ...base, phase: "TRIGGERED", reason: "C4 wick mitigated the C2 SCOB zone" };
-  if (hasClosedC4) return { ...base, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
-  return { ...base, phase: "PRE_ENTRY", reason: "C4 is live; awaiting mitigation or invalidation" };
+  if (c4BreachesC3) return { ...base, candle3: c3, candle4: c4, phase: "CANCELLED", reason: "C4 breached the C3 extreme before confirmed mitigation" };
+  if (c4Mitigates) return { ...base, candle3: c3, candle4: c4, phase: "TRIGGERED", reason: "C4 wick mitigated the C2 SCOB zone" };
+  if (hasClosedC4) return { ...base, candle3: c3, candle4: c4, phase: "CANCELLED", reason: "C4 closed without mitigating C2; setup expired" };
+  return { ...base, candle3: c3, candle4: c4, phase: "PRE_ENTRY", reason: "C4 is live; awaiting mitigation or invalidation" };
 }
 
 // ---------------------------------------------------------------------------------------
