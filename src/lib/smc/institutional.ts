@@ -416,7 +416,10 @@ export function evaluateSetup1(
     let idm: number | undefined;
     let idmTs: number | undefined;
     let idmIdx = -1;
-    const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
+    // Search the complete post-origin lifecycle on this native feed. A fixed 12-bar
+    // horizon misses legitimate instructional IDM pivots on slower markets/timeframes.
+    // The final candle cannot be a pivot because it has no right-hand confirmation bar.
+    const maxPivotBars = c.length - 1;
     for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
       const prev = c[i - 1];
       const cur = c[i];
