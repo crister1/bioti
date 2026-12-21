@@ -44,7 +44,6 @@ export interface BacktestTrade {
   stopAtrTimeframe?: import("./types").Timeframe;
   grossTargetR?: number;
   targetDistanceAtr?: number;
-  targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
   tp1PartialR?: number;
   realizedGrossR?: number;
@@ -94,6 +93,7 @@ export interface BacktestSetupDiagnostic {
   stopDistanceAtr?: number;
   grossTargetR?: number;
   targetDistanceAtr?: number;
+  targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
   status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "SETUP2_INVALIDATED" | "TRADED";
   detail?: string;
