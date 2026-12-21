@@ -124,6 +124,25 @@ describe("POI zone tap and Rule 6 lifecycle", () => {
   });
 });
 
+describe("Setup lifecycle identity", () => {
+  it("distinguishes a genuinely new inducement sweep on the same POI", async () => {
+    const { setupLifecycleKey } = await import("./backtest");
+    const base = {
+      direction: "LONG" as const,
+      setup2: false,
+      poiTs: 100,
+      poiHigh: 102,
+      poiLow: 101,
+      setup1IdmTf: "M5",
+      setup1IdmTs: 200,
+      setup1SweepTs: 210,
+      sweepLevel: 100,
+    };
+    expect(setupLifecycleKey(base)).not.toBe(setupLifecycleKey({ ...base, setup1IdmTs: 220, setup1SweepTs: 230 }));
+    expect(setupLifecycleKey(base)).toBe(setupLifecycleKey(base));
+  });
+});
+
 describe("Setup 1 and protected-level Setup 2", () => {
   const poi: POI = {
     ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
@@ -134,10 +153,26 @@ describe("Setup 1 and protected-level Setup 2", () => {
   };
 
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
-    const validFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.999, 102.2)];
-    expect(evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG").state).toBe("AWAITING_LTF_CONFIRMATION");
+    const validFeed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 101.5, 102, 100, 101.7),      // inducement pivot
+      mk(2, 101.8, 102.5, 100.5, 102.2),
+      mk(3, 101.8, 102.5, 99.999, 102.2), // inducement sweep
+      mk(4, 101.8, 102.2, 101.5, 101.9),  // later POI interaction
+    ];
+    const valid = evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG");
+    expect(valid.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(valid.idmTs).toBe(1);
+    expect(valid.sweepTs).toBe(3);
+    expect(valid.poiTapTs).toBe(4);
 
-    const shallowFeed = [mk(0, 101.5, 102, 101, 101.5), mk(1, 101.5, 102, 101.2, 101.7), mk(2, 101.8, 102.5, 99.9995, 102.2)];
+    const shallowFeed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 101.5, 102, 100, 101.7),
+      mk(2, 101.8, 102, 100.5, 101.7),
+      mk(3, 101.8, 102.5, 99.9995, 102.2),
+      mk(4, 101.8, 102.2, 101.5, 101.9),
+    ];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
   });
 

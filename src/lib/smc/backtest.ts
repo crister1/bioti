@@ -60,6 +60,9 @@ export function setupLifecycleKey(input: {
   sweepLevel?: number;
   setup2ProtectedLevelTs?: number;
   setup2RaidTs?: number;
+  setup1IdmTs?: number;
+  setup1SweepTs?: number;
+  setup1IdmTf?: string;
 }): string {
   const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
   if (input.setup2) {
@@ -68,7 +71,10 @@ export function setupLifecycleKey(input: {
   return [
     input.direction, "SETUP1",
     input.poiTs, price(input.poiHigh), price(input.poiLow),
-    input.sweepTimeframe ?? "na", input.sweepTs ?? "na", price(input.sweepLevel),
+    input.setup1IdmTf ?? input.sweepTimeframe ?? "na",
+    input.setup1IdmTs ?? "na",
+    input.setup1SweepTs ?? input.sweepTs ?? "na",
+    price(input.sweepLevel),
   ].join("|");
 }
 
@@ -115,7 +121,10 @@ export interface BacktestSetupDiagnostic {
   setup1Lifecycle?: {
     poiAgeBars: number;
     poiKey: string;
+    inducementTs?: number;
+    inducementLevel?: number;
     sweepTs?: number;
+    poiTapTs?: number;
     sweepTimeframe?: string;
     sweepKey?: string;
     stopBeyondProtectedLevel?: boolean;
@@ -288,6 +297,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
+  // An HTF POI/OB can authorize one completed setup lifecycle only.
+  const consumedPoiKeys = new Set<string>();
   const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
@@ -373,11 +384,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       poiLow: res.poi.ob.low,
       sweepTs: res.liquiditySweep?.ts,
       sweepTimeframe: res.liquiditySweep?.timeframe,
-      sweepLevel: res.liquiditySweep?.level,
+      sweepLevel: setup2Active ? res.liquiditySweep?.level : res.setup1Lifecycle?.idm,
+      setup1IdmTs: res.setup1Lifecycle?.idmTs,
+      setup1SweepTs: res.setup1Lifecycle?.sweepTs,
+      setup1IdmTf: res.setup1Lifecycle?.idmTf,
       setup2ProtectedLevelTs: res.setup2?.protectedLevelTs,
       setup2RaidTs,
     });
-    if (seenSetups.has(setupKey)) continue;
+    const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
+    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) continue;
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
@@ -421,10 +436,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setup1Lifecycle: !setup2Active ? {
         poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
         poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
-        sweepTs: res.liquiditySweep?.ts,
-        sweepTimeframe: res.liquiditySweep?.timeframe,
-        sweepKey: res.liquiditySweep?.swept && res.liquiditySweep.ts != null
-          ? `${res.direction}|${res.liquiditySweep.timeframe}|${res.liquiditySweep.ts}|${res.liquiditySweep.level?.toPrecision(8)}`
+        inducementTs: res.setup1Lifecycle?.idmTs,
+        inducementLevel: res.setup1Lifecycle?.idm,
+        sweepTs: res.setup1Lifecycle?.sweepTs,
+        poiTapTs: res.setup1Lifecycle?.poiTapTs,
+        sweepTimeframe: res.setup1Lifecycle?.idmTf,
+        sweepKey: res.setup1Lifecycle?.sweepTs != null
+          ? `${res.direction}|${res.setup1Lifecycle.idmTf}|${res.setup1Lifecycle.idmTs}|${res.setup1Lifecycle.sweepTs}|${res.setup1Lifecycle.idm?.toPrecision(8)}`
           : undefined,
         stopBeyondProtectedLevel: dir === "LONG"
           ? res.protectedLow != null && sl < res.protectedLow
@@ -524,6 +542,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       diagnostic.detail = "Setup 2 POI invalidated: a candle body closed beyond the POI before the limit entry filled";
       noFill++;
       seenSetups.add(setupKey);
+      consumedPoiKeys.add(poiLifecycleKey);
       busyUntil = setup2InvalidatedIdx;
       continue;
     }
@@ -533,6 +552,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       noFill++;
       unfilledRunners++;
       seenSetups.add(setupKey); // the setup expired without a fill after price ran to target
+      consumedPoiKeys.add(poiLifecycleKey);
       busyUntil = runnerIdx;
       continue;
     }
@@ -541,6 +561,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       diagnostic.detail = "OB mean-threshold limit entry was not reached inside the fill window";
       noFill++;
       seenSetups.add(setupKey); // the configured fill window elapsed (or pre-entry invalidation fired)
+      consumedPoiKeys.add(poiLifecycleKey);
       continue;
     }
 
@@ -616,6 +637,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         timedOut++;
       }
     }
+    consumedPoiKeys.add(poiLifecycleKey);
     diagnostic.status = "TRADED";
     diagnostic.fillTs = candles[fillIdx].ts;
     diagnostic.exitReason = exitReason!;

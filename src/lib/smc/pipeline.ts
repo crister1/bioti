@@ -1000,6 +1000,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     mtfBias: bias.mtfBias,
     setupModel,
     setupState,
+    setup1Lifecycle: setupModel === "SETUP_1_INDUCED_OB" ? {
+      idm: setup1.idm,
+      idmTf: setup1.idmTf,
+      idmTs: setup1.idmTs,
+      sweepTs: setup1.sweepTs,
+      poiTapTs: setup1.poiTapTs,
+    } : undefined,
     ltfTrigger,
     scob: {
       phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE",

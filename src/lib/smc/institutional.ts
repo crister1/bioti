@@ -276,6 +276,12 @@ export interface Setup1Result {
   state: SetupState;
   idm?: number;
   idmTf?: string;
+  /** Timestamp of the pivot that created this inducement. */
+  idmTs?: number;
+  /** First candle that swept this exact inducement. */
+  sweepTs?: number;
+  /** First subsequent candle that interacted with the active POI. */
+  poiTapTs?: number;
   detail: string;
 }
 
@@ -344,26 +350,33 @@ export function evaluateSetup1(
     }
     if (idm == null || !Number.isFinite(idm)) continue;
 
-    // A sweep and POI tap can only happen AFTER the IDM pivot was created
+    // Bind this setup to ONE inducement instance. Its first qualifying sweep is
+    // consumed by the first subsequent POI interaction; later candles cannot keep
+    // reusing the old sweep as a fresh setup.
     const sweepStart = idmIdx >= 0 ? idmIdx + 1 : Math.max(startIdx + 1, 1);
-    let idmHasBeenSwept = false;
+    let sweepTs: number | undefined;
+    let poiTapTs: number | undefined;
     for (let i = sweepStart; i < c.length; i++) {
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
-      if (idmSwept(idm, wick, direction, pip)) {
-        idmHasBeenSwept = true;
+      if (sweepTs == null && idmSwept(idm, wick, direction, pip)) {
+        sweepTs = k.ts;
+        continue;
       }
-            if (idmHasBeenSwept) {
-        // Price MUST touch the conservative Order Block (poi.ob) before looking for LTF confirmation
+      if (sweepTs != null && k.ts > sweepTs) {
         const tapsConservativeOb = direction === "LONG"
           ? k.low <= poi.ob.high + pip * 0.5
           : k.high >= poi.ob.low - pip * 0.5;
         if (tapsConservativeOb) {
+          poiTapTs = k.ts;
           return {
             state: "AWAITING_LTF_CONFIRMATION",
             idm,
             idmTf: feed.tf,
-            detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · Conservative OB tapped`,
+            idmTs: idmIdx >= 0 ? c[idmIdx].ts : undefined,
+            sweepTs,
+            poiTapTs,
+            detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${poiTapTs}`,
           };
         }
       }
@@ -372,9 +385,11 @@ export function evaluateSetup1(
       state: "TRACKING",
       idm,
       idmTf: feed.tf,
-      detail: idmHasBeenSwept
-        ? `${feed.tf} IDM @ ${idm} swept · waiting for POI tap`
-        : `${feed.tf} IDM @ ${idm} · not swept with a POI tap`,
+      idmTs: idmIdx >= 0 ? c[idmIdx].ts : undefined,
+      sweepTs,
+      detail: sweepTs != null
+        ? `${feed.tf} IDM @ ${idm} swept · waiting for a later POI tap`
+        : `${feed.tf} IDM @ ${idm} · not swept`,
     };
   }
   return best;

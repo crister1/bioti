@@ -218,6 +218,13 @@ export interface AnalysisResult {
     candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
   };
   /** Setup 2 chronology captured from the active HTF protected level and its eligible raid. */
+  setup1Lifecycle?: {
+    idm?: number;
+    idmTf?: string;
+    idmTs?: number;
+    sweepTs?: number;
+    poiTapTs?: number;
+  };
   setup2?: {
     protectedLevel?: number;
     protectedLevelTs?: number;
