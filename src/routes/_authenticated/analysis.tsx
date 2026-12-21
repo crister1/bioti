@@ -296,6 +296,23 @@ function AnalysisPage() {
         </div>
       </div>
 
+      <div className="mx-3 mb-3 rounded-2xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between text-sm font-semibold">
+          <span>Setup quality evidence</span>
+          <span>{analysis.setupQuality.grade.replace("_", " ")} · {analysis.setupQuality.status}</span>
+        </div>
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          {analysis.setupQuality.passedModules}/{analysis.setupQuality.totalModules} confluence modules passed · {analysis.setupQuality.score}/100 heuristic points. This is rule completeness, not win probability.
+        </p>
+        {analysis.setupQuality.reasons.length > 0 ? (
+          <ul className="mt-2 list-disc space-y-1 pl-4 text-[10px] text-muted-foreground">
+            {analysis.setupQuality.reasons.slice(0, 4).map((reason) => <li key={reason}>{reason}</li>)}
+          </ul>
+        ) : (
+          <p className="mt-2 text-[10px] text-bull">All confluence modules and required setup evidence are present.</p>
+        )}
+      </div>
+
       <div className="mx-3 mb-3 grid grid-cols-2 gap-3">
         <StatCard label="Setup quality" value={analysis.setupQuality.grade.replace("_", " ")} sub={analysis.setupQuality.status} />
         <StatCard
