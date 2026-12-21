@@ -1,4 +1,4 @@
-import type { Candle, Mode, TimeframeMatrix } from "./types";
+import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
