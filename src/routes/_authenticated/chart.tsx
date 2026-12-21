@@ -497,6 +497,22 @@ function ChartPage() {
                   Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH/SCOB: {backtest.rejectedPrematureLtf ?? 0} ·
                   POI tap/chronology: {backtest.rejectedPoiTap ?? 0} · Duplicate/consumed setup: {backtest.rejectedDuplicateSetup ?? 0}
                 </p>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-foreground">Confluence diagnosis ({backtest.confluenceDiagnostics?.evaluations ?? 0} evaluations)</summary>
+                  {backtest.confluenceDiagnostics ? (() => {
+                    const d = backtest.confluenceDiagnostics;
+                    const moduleRows = Object.entries(d.modules).sort((a, b) => a[0].localeCompare(b[0]));
+                    const checklistRows = Object.entries(d.checklistFailures).sort((a, b) => b[1].failed - a[1].failed);
+                    return <div className="mt-2 space-y-1">
+                      <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed but score below 70: {d.coreSMCPassedBelowThreshold} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
+                      <p>Score distribution: {Object.entries(d.scoreBuckets).map(([range, count]) => `${range}: ${count}`).join(" · ")}</p>
+                      <p className="font-medium text-foreground">Module pass/fail</p>
+                      {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
+                      <p className="font-medium text-foreground">Most common failed checklist rules</p>
+                      {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
+                    </div>;
+                  })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
+                </details>
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
                   Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·

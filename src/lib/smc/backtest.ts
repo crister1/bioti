@@ -1,6 +1,7 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
+import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
@@ -203,6 +204,8 @@ export interface BacktestResult {
   confluenceScoreSum?: number;
   confluenceScoreMax?: number;
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
+  /** Per-module, score-distribution and checklist failure counts across every scored candle. */
+  confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
   /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
@@ -311,6 +314,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let confluenceScoreSum = 0;
   let confluenceScoreMax = 0;
   const confluenceModules: Record<string, { passed: number; failed: number; points: number }> = {};
+  const confluenceDiagnostics = createConfluenceDiagnostics();
   // One position at a time: the slot is released after an exit or the configured hold window.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
@@ -383,6 +387,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       stat.points += module.points;
       confluenceModules[module.key] = stat;
     }
+    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
     if (res.confluence.total < CONFLUENCE_THRESHOLD) { rejectedConfluence++; continue; }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
@@ -780,6 +785,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceScoreSum,
     confluenceScoreMax,
     confluenceModules,
+    confluenceDiagnostics,
     smcProfile,
     setupDiagnostics,
     empiricalCalibration: buildEmpiricalCalibrationReport(trades),
