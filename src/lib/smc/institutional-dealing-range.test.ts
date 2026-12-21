@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, resolveMatrixHtfDealingRange, validateInducementBridge } from "./institutional-dealing-range";
 
 describe("resolveDealingRangeBounds", () => {
   const high = { price: 120, index: 20, ts: 2000 };
@@ -34,6 +34,37 @@ describe("resolveDealingRangeBounds", () => {
   });
 });
 
+
+describe("matrix-native HTF dealing range", () => {
+  const mk = (ts: number, high: number, low: number) => ({
+    ts, open: (high + low) / 2, high, low, close: (high + low) / 2, volume: 1,
+  });
+
+  it("resolves each matrix from its own HTF protected pair, not a shared MTF range", () => {
+    const matrixA30m = Array.from({ length: 40 }, (_, i) => mk(i + 1, 115, 85));
+    const matrixB1h = Array.from({ length: 40 }, (_, i) => mk(i + 1, 215, 185));
+    const rangeA = resolveMatrixHtfDealingRange(
+      "LONG", 100, matrixA30m,
+      { price: 110, index: 20, ts: 21 }, { price: 90, index: 10, ts: 11 },
+      130, 70,
+    );
+    const rangeB = resolveMatrixHtfDealingRange(
+      "LONG", 200, matrixB1h,
+      { price: 210, index: 20, ts: 21 }, { price: 190, index: 10, ts: 11 },
+      230, 170,
+    );
+    expect(rangeA).toEqual({ high: 110, low: 90, source: "protected structural range" });
+    expect(rangeB).toEqual({ high: 210, low: 190, source: "protected structural range" });
+  });
+
+  it("falls back only to the supplied matrix HTF candles when no protected pair exists", () => {
+    const matrixC4h = Array.from({ length: 40 }, (_, i) => mk(i + 1, 420, 380));
+    const range = resolveMatrixHtfDealingRange(
+      "LONG", 400, matrixC4h, undefined, undefined, NaN, NaN,
+    );
+    expect(range).toEqual({ high: 420, low: 380, source: "observed candle range" });
+  });
+});
 
 describe("resolveObservedDealingRangeBounds", () => {
   const candles = [
