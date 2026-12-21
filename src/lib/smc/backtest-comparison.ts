@@ -13,11 +13,14 @@ export function buildBacktestSnapshotId(input: {
   matrix: string;
   streams: BacktestSnapshotStream[];
 }): string {
-  let hash = 0x811c9dc5;
+  let hashA = 0x811c9dc5;
+  let hashB = 0x9e3779b9;
   const feed = (value: string) => {
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193);
+    const framed = value.length + ":" + value + "|";
+    for (let i = 0; i < framed.length; i++) {
+      const code = framed.charCodeAt(i);
+      hashA = Math.imul(hashA ^ code, 0x01000193);
+      hashB = Math.imul(hashB ^ code, 0x85ebca6b);
     }
   };
   feed(input.symbol);
@@ -27,10 +30,9 @@ export function buildBacktestSnapshotId(input: {
     feed(stream.provider);
     for (const candle of stream.candles) {
       feed([candle.ts, candle.open, candle.high, candle.low, candle.close, candle.volume ?? 0].join(","));
-      feed(";");
     }
   }
-  return (hash >>> 0).toString(16).padStart(8, "0");
+  return (hashA >>> 0).toString(16).padStart(8, "0") + (hashB >>> 0).toString(16).padStart(8, "0");
 }
 
 export interface ControlledComparisonReport {
