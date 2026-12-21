@@ -448,6 +448,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let raidExtreme: number | undefined;
   let raidTs: number | undefined;
   let raidCandle: Candle | undefined;
+  // Keep the selected Setup 1 evaluation available for result assembly below.
+  // Setup 2 may take precedence, but Setup 1 remains the fallback diagnostic source.
+  let setup1 = extS1;
 
   if (extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
       extS2.raidExtreme != null && extS2.raidTs != null) {
@@ -488,7 +491,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         poiOrigin = "MTF";
       }
     }
-    const setup1 = poiTrack === "DECISIONAL"
+    setup1 = poiTrack === "DECISIONAL"
       ? profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("DECISIONAL"), poi, direction))
       : extS1;
     setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
