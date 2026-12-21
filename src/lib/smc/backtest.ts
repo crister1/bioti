@@ -379,7 +379,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       poiLow: res.poi.ob.low,
       sweepTs: res.liquiditySweep?.ts,
       sweepTimeframe: res.liquiditySweep?.timeframe,
-      sweepLevel: res.liquiditySweep?.level,
+      sweepLevel: setup2Active ? res.liquiditySweep?.level : res.setup1Lifecycle?.idm,
       setup1IdmTs: res.setup1Lifecycle?.idmTs,
       setup1SweepTs: res.setup1Lifecycle?.sweepTs,
       setup1IdmTf: res.setup1Lifecycle?.idmTf,
@@ -430,10 +430,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setup1Lifecycle: !setup2Active ? {
         poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
         poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
-        sweepTs: res.liquiditySweep?.ts,
-        sweepTimeframe: res.liquiditySweep?.timeframe,
-        sweepKey: res.liquiditySweep?.swept && res.liquiditySweep.ts != null
-          ? `${res.direction}|${res.liquiditySweep.timeframe}|${res.liquiditySweep.ts}|${res.liquiditySweep.level?.toPrecision(8)}`
+        inducementTs: res.setup1Lifecycle?.idmTs,
+        inducementLevel: res.setup1Lifecycle?.idm,
+        sweepTs: res.setup1Lifecycle?.sweepTs,
+        poiTapTs: res.setup1Lifecycle?.poiTapTs,
+        sweepTimeframe: res.setup1Lifecycle?.idmTf,
+        sweepKey: res.setup1Lifecycle?.sweepTs != null
+          ? `${res.direction}|${res.setup1Lifecycle.idmTf}|${res.setup1Lifecycle.idmTs}|${res.setup1Lifecycle.sweepTs}|${res.setup1Lifecycle.idm?.toPrecision(8)}`
           : undefined,
         stopBeyondProtectedLevel: dir === "LONG"
           ? res.protectedLow != null && sl < res.protectedLow
