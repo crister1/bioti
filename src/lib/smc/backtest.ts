@@ -87,6 +87,15 @@ export interface BacktestSetupDiagnostic {
     candle1Ts?: number;
     candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
   };
+  /** Setup 1 lifecycle evidence; diagnostic only, never used to gate an order. */
+  setup1Lifecycle?: {
+    poiAgeBars: number;
+    poiKey: string;
+    sweepTs?: number;
+    sweepTimeframe?: string;
+    sweepKey?: string;
+    stopBeyondProtectedLevel?: boolean;
+  };
   /** Exact protected-level/raid chronology used by Setup 2 at this signal cutoff. */
   setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number; raidCandle?: { ts: number; open: number; high: number; low: number; close: number } };
   checklist?: { key: string; label: string; passed: boolean; detail: string }[];
@@ -332,6 +341,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
     const atrAtSignal = res.atr14;
+    const dir = res.direction;
     const diagnostic: BacktestSetupDiagnostic = {
       ts: cutoff,
       direction: res.direction,
@@ -367,6 +377,18 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         candles: res.scob.candles?.map((c) => ({ ...c })),
       } : undefined,
       setup2: res.setup2 ? { ...res.setup2, raidCandle: res.setup2.raidCandle ? { ...res.setup2.raidCandle } : undefined } : undefined,
+      setup1Lifecycle: !setup2Active ? {
+        poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
+        poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
+        sweepTs: res.liquiditySweep?.ts,
+        sweepTimeframe: res.liquiditySweep?.timeframe,
+        sweepKey: res.liquiditySweep?.swept && res.liquiditySweep.ts != null
+          ? `${res.direction}|${res.liquiditySweep.timeframe}|${res.liquiditySweep.ts}|${res.liquiditySweep.level?.toPrecision(8)}`
+          : undefined,
+        stopBeyondProtectedLevel: dir === "LONG"
+          ? res.protectedLow != null && sl < res.protectedLow
+          : res.protectedHigh != null && sl > res.protectedHigh,
+      } : undefined,
       checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
@@ -380,7 +402,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       filtered++;
       continue;
     }
-    const dir = res.direction;
     const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
     const stopAtrAtSignal = res.stopAtr14 && res.stopAtr14 > 0 ? res.stopAtr14 : atrAtSignal;
     const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
