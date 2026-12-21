@@ -78,3 +78,14 @@ export function recordConfluenceEvaluation(
     }
   }
 }
+
+/** True only for below-threshold evaluations whose Core SMC anchor passed. */
+export function isCoreSMCShadowCandidate(
+  score: number,
+  modules: ConfluenceModuleInput[],
+  threshold = 70,
+): boolean {
+  return Number.isFinite(score) &&
+    score < threshold &&
+    modules.some((module) => module.key === "CORE_SMC" && module.passed);
+}
