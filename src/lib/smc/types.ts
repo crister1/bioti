@@ -160,6 +160,7 @@ export interface AnalysisResult {
   targetAudit?: {
     tp1Source: "INTERNAL_SCALE";
     tp2Source: "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK";
+    targetTimeframe: Timeframe;
     targetLiquidityTs?: number;
     targetLiquidityPrice?: number;
     availableOpposingPools: number;
