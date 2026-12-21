@@ -40,6 +40,20 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedLow?.price).toBe(88);
   });
 
+  it("accepts a confirmed HTF high that sweeps an established equal-high pool and then breaks structure", () => {
+    const mirrored = makeExternalSweepFixture(true).map(c => ({
+      ...c,
+      open: 200 - c.open,
+      high: 200 - c.low,
+      low: 200 - c.high,
+      close: 200 - c.close,
+    }));
+    const result = validateExternalProtectedLevels(mirrored);
+    expect(result.protectedHigh?.tag).toBe("PROTECTED_HIGH");
+    expect(result.protectedHigh?.index).toBe(16);
+    expect(result.protectedHigh?.price).toBe(112);
+  });
+
   it("requires a close back inside the swept pool within three HTF candles", () => {
     const result = validateExternalProtectedLevels(makeExternalSweepFixture(true, false));
     expect(result.protectedLow).toBeUndefined();
