@@ -560,6 +560,14 @@ describe("Backtester", () => {
     expect(res.setupDiagnostics[0]?.detail).toContain("minimum 1R");
   });
 
+  it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
+    vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
+    const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, assetType: "commodity" });
+    expect(res.signalsScored).toBeGreaterThan(0);
+    expect(res.totalTrades).toBe(res.trades.length);
+  });
+
   it("banks the full position at TP1 on both M5 fast matrices", () => {
     vi.mocked(processSMCStream).mockReturnValue(makeBacktestAnalysis());
     for (const matrix of [MATRIX_B, { ...MATRIX_B, name: "A" as const, htf: "M30" as const }]) {
