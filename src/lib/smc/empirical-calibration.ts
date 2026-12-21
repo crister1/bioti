@@ -40,6 +40,7 @@ const Z_95 = 1.959963984540054;
 
 export function scoreBand(score: number | undefined): string {
   if (!Number.isFinite(score)) return "UNKNOWN";
+  if (score! < 70) return "BELOW_70";
   if (score! < 80) return "70-79";
   if (score! < 90) return "80-89";
   return "90+";
