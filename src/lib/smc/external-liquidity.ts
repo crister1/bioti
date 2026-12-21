@@ -1,5 +1,5 @@
 import type { Candle } from "./types";
-import { findProtectedBosIndex, type ProtectedLevels, type StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, sweepsLiquidityPool, type ProtectedLevels, type StructuralLevel } from "./institutional";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
@@ -54,7 +54,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         const isRangeExtreme = side === "LOW"
           ? pool <= externalExtreme(start, index - 1) + tolerance
           : pool >= externalExtreme(start, index - 1) - tolerance;
-        const breached = side === "LOW" ? tip < pool - tolerance : tip > pool + tolerance;
+        const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
         if (isRangeExtreme && breached) { sweptExternal = true; sweptPoolPrice = pool; break; }
       }
 
@@ -69,7 +69,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
           const poolB = priceAt(pivots[r]);
           if (Math.abs(poolA - poolB) > tolerance) continue;
           const pool = (poolA + poolB) / 2;
-          const breached = side === "LOW" ? tip < pool - tolerance : tip > pool + tolerance;
+          const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
           if (breached) { sweptEqualPool = true; sweptPoolPrice = pool; break; }
         }
       }
