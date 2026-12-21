@@ -43,7 +43,7 @@ export interface ControlledComparisonReport {
   to: number;
   baseline: { mode: "strict"; trades: number; winRate: number; profitFactor: number | null; avgR: number; netR: number; maxDrawdownR: number };
   candidate: { mode: "frequency"; trades: number; winRate: number; profitFactor: number | null; avgR: number; netR: number; maxDrawdownR: number };
-  delta: { trades: number; winRate: number; profitFactor: number; avgR: number; netR: number; maxDrawdownR: number };
+  delta: { trades: number; winRate: number; profitFactor: number | null; avgR: number; netR: number; maxDrawdownR: number };
   caveat: string;
 }
 
