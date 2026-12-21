@@ -40,4 +40,17 @@ describe("net backtest accounting", () => {
     expect(diagnostics.byExitReason.find((item) => item.key === "SL")?.losses).toBe(1);
     expect(diagnostics.negativeNetTrades).toHaveLength(1);
   });
+
+  it("segments net outcomes by the regime captured at signal time", () => {
+    const trending = { regime: "TRENDING" as const, direction: "LONG" as const, volatility: "NORMAL" as const, confidence: "HIGH" as const, efficiencyRatio: 0.7, volatilityRatio: 1, htfBias: "LONG" as const, mtfBias: "LONG" as const, htfSamples: 80, mtfSamples: 80, reason: "Aligned" };
+    const ranging = { ...trending, regime: "RANGING" as const, direction: null, htfBias: "RANGING" as const, mtfBias: "RANGING" as const };
+    const diagnostics = diagnoseBacktestTrades([
+      trade({ marketRegime: trending, r: 0.8, outcome: "WIN" }),
+      trade({ ts: 2, marketRegime: ranging, r: -1, outcome: "LOSS" }),
+      trade({ ts: 3, marketRegime: undefined, r: 0.2, outcome: "WIN" }),
+    ]);
+    expect(diagnostics.byMarketRegime.find((item) => item.key === "TRENDING")?.avgR).toBeCloseTo(0.8);
+    expect(diagnostics.byMarketRegime.find((item) => item.key === "RANGING")?.losses).toBe(1);
+    expect(diagnostics.byMarketRegime.find((item) => item.key === "UNKNOWN")?.trades).toBe(1);
+  });
 });
