@@ -544,15 +544,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
-  const scob = profileStage(input, "scobEvaluation", () => evaluateScob(ltfCandles, direction, input.formingCandle));
+  const scob = profileStage(input, "scobEvaluation", () => evaluateScob(
+    ltfCandles, direction, input.formingCandle, { high: poi.ob.high, low: poi.ob.low },
+  ));
   const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle1 == null || c.ts <= scob.candle1.ts))
+    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle3 == null || c.ts <= scob.candle3.ts))
     : ltfCandles;
   const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
   const scobPoiTapIndex = tappedPOIIndex(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
   const scobPoiTapTs = scobPoiTapIndex >= 0 ? scobPoiCandles[scobPoiTapIndex].ts : undefined;
   const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, scob.candle1?.ts, scobPoiTapTs);
+    setup2ConfirmationFollowsRaid(raidTs, scob.candle3?.ts, scobPoiTapTs);
   const scobAtPoi =
     htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
     scobPoiTapIndex >= 0;

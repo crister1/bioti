@@ -47,7 +47,7 @@ export function evaluateLTFExecution(
   }
 
       // MODEL 2: STRICT 4-BAR SINGLE CANDLE ORDER BLOCK (SCOB)
-  const scobRes = evaluateScob(ltfCandles, direction);
+  const scobRes = evaluateScob(ltfCandles, direction, undefined, { high: htfPoiHigh, low: htfPoiLow });
   if (scobRes.phase === "TRIGGERED" && scobRes.entry != null && scobRes.anchor != null) {
     const refinedSL = direction === "LONG"
       ? Math.min(scobRes.anchor, htfPoiLow) - atr14 * 0.5

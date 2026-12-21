@@ -513,8 +513,13 @@ function scobBase(c1: Candle, c2: Candle, direction: Direction) {
   };
 }
 
-/** C1 reference, C2 strict sweep, C3 body-close confirmation, C4 mitigation or cancellation. */
-export function evaluateScob(closed: Candle[], direction: Direction, forming?: Candle): ScobResult {
+/** C1 reference, C2 strict sweep + POI tap, C3 body-close confirmation, C4 mitigation or cancellation. */
+export function evaluateScob(
+  closed: Candle[],
+  direction: Direction,
+  forming?: Candle,
+  poiBounds?: { high: number; low: number },
+): ScobResult {
   const n = closed.length;
   if (n < 3) return { phase: "NONE", reason: "waiting for C1, C2 sweep, and C3 confirmation" };
   const formingIsC4 = forming != null && forming.ts > closed[n - 1].ts;
@@ -525,6 +530,11 @@ export function evaluateScob(closed: Candle[], direction: Direction, forming?: C
   const c4 = formingIsC4 ? forming : hasClosedC4 ? closed[n - 1] : undefined;
   if (!scobC2Valid(c1, c2, direction) || !scobC3Confirms(c2, c3, direction)) {
     return { phase: "NONE", reason: "no valid C1/C2 sweep and C3 close sequence" };
+  }
+  // The sweep candle itself (C2) must trade into the active HTF POI.
+  // A separate earlier/later POI tap cannot qualify this SCOB.
+  if (poiBounds && !(c2.high >= poiBounds.low && c2.low <= poiBounds.high)) {
+    return { phase: "NONE", reason: "C2 did not tap the active HTF POI" };
   }
   const base = scobBase(c1, c2, direction);
   if (!c4 || c4.ts <= c3.ts) return { ...base, candle3: c3, candle4: c4, phase: "PRE_ENTRY", reason: "C3 closed beyond the C2 body; awaiting C4 mitigation" };
