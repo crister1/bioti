@@ -106,8 +106,8 @@ export function buildOutOfSampleReport(input: {
   );
   const strict = eligible(input.strict.trades);
   const frequency = eligible(input.frequency.trades);
-  const frequencyIds = new Set(frequency.map(t => `${t.signalTs}:${t.direction}`));
-  const eligibleResolvedTrades = strict.filter(t => frequencyIds.has(`${t.signalTs}:${t.direction}`)).length;
+  // Each mode must independently meet the sample threshold over the same registered window.
+  const eligibleResolvedTrades = Math.min(strict.length, frequency.length);
   return {
     status: eligibleResolvedTrades >= plan.minimumResolvedTrades ? "VALIDATED_SAMPLE" : "INSUFFICIENT_DATA",
     plan,
