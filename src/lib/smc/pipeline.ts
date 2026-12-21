@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  validateProtectedLevels, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
