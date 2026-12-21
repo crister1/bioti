@@ -198,6 +198,7 @@ export interface AnalysisResult {
   liquiditySweep?: {
     swept: boolean;
     timeframe?: Timeframe;
+    ts?: number;
     price?: number;
     level?: number;
     index?: number;
