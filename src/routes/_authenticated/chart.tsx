@@ -20,6 +20,7 @@ import {
   clearLedger,
   mergeIntoLedger,
   statsFromTrades,
+  estimateEmpiricalWinProbability,
   type Candle,
   type Mode,
   type TimeframeMatrix,
@@ -187,6 +188,14 @@ function ChartPage() {
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
 
+  const empiricalEstimate = useMemo(() => {
+    if (!analysis) return null;
+    return estimateEmpiricalWinProbability(cumulative?.trades ?? [], {
+      confluence: analysis.confluence.total,
+      regime: analysis.marketRegime.regime,
+    });
+  }, [analysis, cumulative]);
+
   const runBacktests = async () => {
     // Do not start while a live chart load is already in progress.
     if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
@@ -322,6 +331,23 @@ function ChartPage() {
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
       <div className="px-3 space-y-3">
+        {analysis ? (
+          <div className="rounded-2xl border border-border bg-card p-3 text-xs space-y-1">
+            <div className="font-semibold">Empirical win probability</div>
+            {analysis.setupQuality.status !== "READY" ? (
+              <p className="text-muted-foreground">Unavailable until this setup is READY. Rule grade and confluence score are not probabilities.</p>
+            ) : empiricalEstimate?.probability == null ? (
+              <p className="text-muted-foreground">Insufficient prior resolved trades: {empiricalEstimate?.sampleSize ?? 0}/{empiricalEstimate?.minimumSamples ?? 30} required. No percentage is published.</p>
+            ) : (
+              <>
+                <div className="text-xl font-semibold">{(empiricalEstimate.probability * 100).toFixed(1)}%</div>
+                <p className="text-muted-foreground">95% Wilson interval {(empiricalEstimate.lowerBound! * 100).toFixed(1)}–{(empiricalEstimate.upperBound! * 100).toFixed(1)}% · {empiricalEstimate.wins}/{empiricalEstimate.sampleSize} wins · {empiricalEstimate.source.replaceAll("_", " ").toLowerCase()} cohort.</p>
+              </>
+            )}
+            <p className="text-[10px] text-muted-foreground">Based only on completed outcomes before now, matched to this setup confluence band and market regime. Per symbol, matrix and mode; 30 resolved outcomes minimum. Legacy ledger rows without signal/exit chronology are excluded.</p>
+          </div>
+        ) : null}
+
         {analysis?.counterTrendAllowed ? (
           <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-400">
             Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason} Bias source: {analysis.biasTimeframe} MTF.
@@ -582,6 +608,17 @@ function ChartPage() {
               <div className="text-muted-foreground">
                 Accumulated across runs{cumulativeAt ? ` · last ${new Date(cumulativeAt).toLocaleString()}` : ""} — beats the exchange history cap.
               </div>
+              {cumulative.empiricalCalibration ? (
+                <div className="mt-2 border-t border-border/60 pt-2 space-y-1">
+                  <p className="font-medium text-foreground">Walk-forward calibration · no look-ahead</p>
+                  <p>{cumulative.empiricalCalibration.scoredPredictions} predictions scored / {cumulative.empiricalCalibration.eligibleTrades} chronologically valid trades · {cumulative.empiricalCalibration.insufficientPredictions} lacked the minimum prior sample.</p>
+                  <p>Brier score {cumulative.empiricalCalibration.brierScore == null ? "—" : cumulative.empiricalCalibration.brierScore.toFixed(4)} · log loss {cumulative.empiricalCalibration.logLoss == null ? "—" : cumulative.empiricalCalibration.logLoss.toFixed(4)} · lower is better.</p>
+                  <p>{cumulative.empiricalCalibration.excludedTradesWithoutChronology} legacy trades excluded because signal and resolution timestamps are unavailable.</p>
+                  {cumulative.empiricalCalibration.reliability.map((bin) => (
+                    <p key={bin.bucket}>{bin.bucket}: {bin.predictions} predictions · mean forecast {(bin.meanPredicted * 100).toFixed(1)}% · observed {(bin.observedWinRate * 100).toFixed(1)}%</p>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

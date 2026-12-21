@@ -43,6 +43,24 @@ The analysis page reports a contextual regime using completed HTF and MTF candle
 
 Volatility is reported independently by comparing 14-bar average true range with its 20-bar baseline: `EXPANDING` at 1.35 or higher, `CONTRACTING` at 0.75 or lower, otherwise `NORMAL`. The efficiency and volatility ratios are diagnostics, not calibrated probabilities. Historical trades retain the regime observed at signal time and the diagnostics group net outcomes by regime. This classification is informational only: it does not change HTF bias, direction, the countertrend exception, confluence, or execution eligibility.
 
+## Empirical win-probability calibration
+
+A displayed probability is derived only from completed, net-R trade outcomes in the local per-symbol / matrix / mode backtest ledger. Confluence points and setup-quality grades are not converted directly into percentages.
+
+- Each new trade records its signal cutoff (`signalTs`) and actual outcome resolution time (`resolvedTs`), separately from its entry timestamp.
+- Historical predictions use an expanding walk-forward: a trade can only use outcomes whose `resolvedTs` is strictly earlier than its `signalTs`. The trade's own result and unresolved positions are never training observations.
+- Cohorts are selected hierarchically: matching confluence-score band plus market regime, then matching score band, then all prior trades. The first cohort with at least 30 resolved observations is used.
+- A Beta(1,1) smoothing prior prevents a small sample from reporting 0% or 100%. The estimate is accompanied by a 95% Wilson interval and exact wins / sample count.
+- If no eligible cohort has 30 resolved observations, the engine displays no probability; it reports the available sample count instead.
+- Walk-forward predictions are evaluated with Brier score, log loss and reliability bins (mean predicted probability versus observed net win rate). Lower Brier / log loss is better; reliability bins reveal over- or under-confidence.
+- A net win is strictly realized net R > 0 after modeled spread and fees. A TP touch is not a win if net R is non-positive.
+- Old cached ledger entries without provable signal and resolution timestamps are excluded from calibration. Re-running overlapping historical windows refreshes those trades with the required chronology; no timestamps are inferred.
+- The estimate shown beside a live READY setup uses only previously resolved outcomes from the same symbol, matrix and mode. It is historical evidence, not a guarantee and not an independently validated forward forecast.
+
+This phase is a calibration implementation and walk-forward diagnostic, not proof of predictive edge. Phase 8 compares the model under controlled historical conditions; Phase 9 must validate it on untouched out-of-sample periods before any claim of predictive performance.
+
+All calibration runs in the browser from the existing localStorage trade ledger. It creates no database tables, server functions, scheduled jobs, background workers, or additional Lovable Cloud workload.
+
 ## Outcome accounting
 
 - TP1 realizes the configured partial size (default 50%) on M15 tiers; M5 fast tiers close the full position at TP1.

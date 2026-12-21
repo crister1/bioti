@@ -3,11 +3,15 @@ import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
+import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1" | "TIMEOUT";
 
 export interface BacktestTrade {
   ts: number;
+  /** Signal cutoff and actual outcome-resolution timestamps for leakage-safe calibration. */
+  signalTs?: number;
+  resolvedTs?: number;
   direction: "LONG" | "SHORT";
   /** Always the order-block mean threshold — the engine never fills anywhere else. */
   entry: number;
@@ -198,6 +202,8 @@ export interface BacktestResult {
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
+  /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
+  empiricalCalibration?: EmpiricalCalibrationReport;
   /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
   smcProfile?: Record<string, number>;
 }
@@ -687,6 +693,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
+      signalTs: cutoff,
+      resolvedTs: exitTs,
       direction: dir,
       entry,
       sl,
@@ -763,5 +771,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceModules,
     smcProfile,
     setupDiagnostics,
+    empiricalCalibration: buildEmpiricalCalibrationReport(trades),
   };
 }
