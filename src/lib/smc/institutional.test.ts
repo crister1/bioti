@@ -7,7 +7,7 @@ import {
   riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { runBacktest } from "./backtest";
-import { buildLiquidityPools } from "./liquidity";
+import { buildLiquidityPools, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { bestZone, detectSMCZones } from "./zones";
 import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
@@ -122,6 +122,21 @@ describe("POI zone tap and Rule 6 lifecycle", () => {
     const freshZones = detectSMCZones(zoneFixture(false)).zones;
     expect(freshZones.some((zone) => !zone.tapped && !zone.invalidated)).toBe(true);
     expect(bestZone(zoneFixture(false), "LONG")?.tapped).toBe(false);
+  });
+});
+
+describe("HTF-only protective liquidity beyond stop", () => {
+  it("detects an unswept HTF swing pool beyond the stop", () => {
+    const htf = [
+      mk(0, 96, 98, 94, 96),
+      mk(1, 96, 97, 92, 95),
+      mk(2, 95, 96, 89, 94), // confirmed HTF SSL pivot below LONG stop
+      mk(3, 94, 97, 93, 96),
+      mk(4, 96, 98, 94, 97),
+      mk(5, 97, 99, 95, 98),
+    ];
+    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG");
+    expect(beyond.some((pool) => pool.side === "SSL" && pool.price === 89 && !pool.swept)).toBe(true);
   });
 });
 
