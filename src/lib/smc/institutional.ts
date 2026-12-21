@@ -373,6 +373,8 @@ export interface Setup2Result {
   protectedLevel?: number;
   raidExtreme?: number;
   raidTs?: number;
+  /** Exact native LTF candle that produced the selected first eligible raid. */
+  raidCandle?: Candle;
   detail: string;
 }
 
@@ -418,8 +420,8 @@ export function evaluateSetup2(
   }
 
   const htfBreak = htf.some((c) => c.ts > firstRaid!.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
-  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "HTF body closed beyond protected level · dealing range reset" };
-  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
+  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, raidCandle: firstRaid, detail: "HTF body closed beyond protected level · dealing range reset" };
+  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, raidCandle: firstRaid, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
