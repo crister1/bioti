@@ -58,9 +58,60 @@ export function isFvgMitigated(
 ): boolean {
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
   for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    if (candles[i].low <= top && candles[i].high >= bottom) return true;
+    // A wick must penetrate the open interval. Merely touching either FVG
+    // boundary is not a mitigation.
+    if (candles[i].low < top && candles[i].high > bottom) return true;
   }
   return false;
+}
+
+/** Return the newest confirmed swing that has not been swept before this candidate origin. */
+function latestFreshSweepPivot(
+  candles: Candle[],
+  pivots: number[],
+  confirmationLimit: number,
+  direction: Direction,
+): { index: number; level: number } | null {
+  for (let p = pivots.length - 1; p >= 0; p--) {
+    const index = pivots[p];
+    if (index > confirmationLimit) continue;
+    const level = direction === "LONG" ? candles[index].low : candles[index].high;
+    const tolerance = sweepTolerance(level);
+    let sweptEarlier = false;
+    for (let k = index + 1; k < confirmationLimit + 3; k++) {
+      if (direction === "LONG"
+        ? candles[k].low <= level - tolerance
+        : candles[k].high >= level + tolerance) {
+        sweptEarlier = true;
+        break;
+      }
+    }
+    if (!sweptEarlier) return { index, level };
+  }
+  return null;
+}
+
+/** Return the newest confirmed opposing swing whose body-close BOS has not happened yet. */
+function latestUnbrokenBosPivot(
+  candles: Candle[],
+  pivots: number[],
+  confirmationLimit: number,
+  direction: Direction,
+): { index: number; level: number } | null {
+  for (let p = pivots.length - 1; p >= 0; p--) {
+    const index = pivots[p];
+    if (index > confirmationLimit) continue;
+    const level = direction === "LONG" ? candles[index].high : candles[index].low;
+    let brokenEarlier = false;
+    for (let k = index + 1; k < confirmationLimit + 3; k++) {
+      if (direction === "LONG" ? candles[k].close > level : candles[k].close < level) {
+        brokenEarlier = true;
+        break;
+      }
+    }
+    if (!brokenEarlier) return { index, level };
+  }
+  return null;
 }
 
 /**
@@ -77,20 +128,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
   // Use confirmed fractal pivots, not the immediately preceding candle, as liquidity
   // and BOS references. A pivot is only available after its two right-hand candles close.
   const { highs, lows } = findSwings(candles);
-  let highCursor = 0;
-  let lowCursor = 0;
-  let confirmedHigh = -1;
-  let confirmedLow = -1;
-
   for (let i = 2; i < candles.length - 2; i++) {
     const confirmationLimit = i - 3;
-    while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
-      confirmedHigh = highs[highCursor++];
-    }
-    while (lowCursor < lows.length && lows[lowCursor] <= confirmationLimit) {
-      confirmedLow = lows[lowCursor++];
-    }
-
     const obCandle = candles[i];
     if (direction === "LONG") {
       // A bullish OB must be the final bearish candle before bullish displacement.
@@ -98,13 +137,14 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       // opposing candle and the candidate OB is not the final bearish origin.
       if (
         obCandle.close >= obCandle.open ||
-        candles[i + 1].close <= candles[i + 1].open ||
-        confirmedLow < 0 ||
-        confirmedHigh < 0
+        candles[i + 1].close <= candles[i + 1].open
       ) continue;
 
-      const sweptLevel = candles[confirmedLow].low;
-      if (obCandle.low >= sweptLevel - sweepTolerance(sweptLevel)) continue;
+      // The origin candle itself must be the first wick sweep of a still-fresh
+      // confirmed sell-side pool. A previously raided pivot cannot be reused.
+      const sweepPivot = latestFreshSweepPivot(candles, lows, confirmationLimit, "LONG");
+      const bosPivot = latestUnbrokenBosPivot(candles, highs, confirmationLimit, "LONG");
+      if (!sweepPivot || !bosPivot || obCandle.low > sweepPivot.level - sweepTolerance(sweepPivot.level)) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
@@ -114,7 +154,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // BOS must body-close beyond the last confirmed opposing swing high.
       let bosIdx = -1;
-      const bosLevel = candles[confirmedHigh].high;
+      const bosLevel = bosPivot.level;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
         if (candles[k].close > bosLevel) {
           bosIdx = k;
@@ -158,13 +198,14 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       // opposing candle and the candidate OB is not the final bullish origin.
       if (
         obCandle.close <= obCandle.open ||
-        candles[i + 1].close >= candles[i + 1].open ||
-        confirmedHigh < 0 ||
-        confirmedLow < 0
+        candles[i + 1].close >= candles[i + 1].open
       ) continue;
 
-      const sweptLevel = candles[confirmedHigh].high;
-      if (obCandle.high <= sweptLevel + sweepTolerance(sweptLevel)) continue;
+      // Mirror the bullish rule: only the first raid of a fresh buy-side pool
+      // can establish this bearish OB, and BOS must target an unbroken swing low.
+      const sweepPivot = latestFreshSweepPivot(candles, highs, confirmationLimit, "SHORT");
+      const bosPivot = latestUnbrokenBosPivot(candles, lows, confirmationLimit, "SHORT");
+      if (!sweepPivot || !bosPivot || obCandle.high < sweepPivot.level + sweepTolerance(sweepPivot.level)) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
@@ -174,7 +215,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // BOS must body-close beyond the last confirmed opposing swing low.
       let bosIdx = -1;
-      const bosLevel = candles[confirmedLow].low;
+      const bosLevel = bosPivot.level;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
         if (candles[k].close < bosLevel) {
           bosIdx = k;
