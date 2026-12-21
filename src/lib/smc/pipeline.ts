@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, resolveDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -709,28 +709,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     macroHigh,
     macroLow,
   );
-  const fallbackHigh = Math.max(macroHigh, ...fibWindow.map((c) => c.high));
-  const fallbackLow = Math.min(macroLow, ...fibWindow.map((c) => c.low));
-  const activeHigh = resolvedRange?.high ?? fallbackHigh;
-  const activeLow = resolvedRange?.low ?? fallbackLow;
-  let swingHigh = activeHigh;
-  let swingLow = activeLow;
-  let pdSource = resolvedRange?.source ?? "validated fallback range";
+  // If protected/macro bounds are unusable, derive the fallback strictly from
+  // real candle highs/lows. Prefer the MTF window only when it contains price;
+  // otherwise use the LTF window, which includes the current closed candle.
+  const observedRange =
+    resolveObservedDealingRangeBounds(last.close, fibWindow, macroHigh, macroLow) ??
+    resolveObservedDealingRangeBounds(last.close, ltfCandles.slice(-50), NaN, NaN);
+  const activeRange = resolvedRange ?? observedRange;
+  if (!activeRange) {
+    throw new RangeError("Cannot calculate premium/discount: no valid observed candle range contains current price");
+  }
+  let swingHigh = activeRange.high;
+  let swingLow = activeRange.low;
+  let pdSource = activeRange.source;
 
   if ((poiTrack as POITrack) === "DECISIONAL") {
-    const decHigh = Math.max(...fibWindow.map((c) => c.high));
-    const decLow = Math.min(...fibWindow.map((c) => c.low));
-    if (decHigh > decLow && last.close >= decLow && last.close <= decHigh) {
-      swingHigh = decHigh;
-      swingLow = decLow;
+    const decisionalRange = resolveObservedDealingRangeBounds(last.close, fibWindow, NaN, NaN);
+    if (decisionalRange) {
+      swingHigh = decisionalRange.high;
+      swingLow = decisionalRange.low;
       pdSource = "MTF decisional dealing range";
     }
-  }
-
-  // Fallback protection against identical or invalid bounds
-  if (swingHigh <= swingLow) {
-    swingHigh = Math.max(macroHigh, last.close * 1.01);
-    swingLow = Math.min(macroLow, last.close * 0.99);
   }
 
   // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate
