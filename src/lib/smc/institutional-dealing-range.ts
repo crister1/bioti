@@ -1,4 +1,5 @@
 import { Candle, Direction } from "./types";
+import { pipSize } from "./institutional";
 import { DealingRangeState, InducementState } from "./institutional-types";
 
 /**
@@ -10,7 +11,14 @@ export function calculateDealingRange(
   currentPrice: number,
   direction: Direction
 ): DealingRangeState {
-  const range = Math.max(0.00001, high - low);
+  if (
+    !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(currentPrice) ||
+    high <= 0 || low <= 0 || currentPrice <= 0 || high <= low ||
+    currentPrice < low || currentPrice > high
+  ) {
+    throw new DealingRangeUnavailableError();
+  }
+  const range = high - low;
   const eq = low + range * 0.5;
 
   let oteLow: number;
@@ -56,59 +64,48 @@ export function validateInducementBridge(
   poiLevel: number,
   direction: Direction
 ): InducementState {
-  if (candles.length < 10) {
-    return { hasInducement: false, level: 0, swept: false, isRetailTrap: true };
-  }
+  const unavailable: InducementState = {
+    hasInducement: false, level: 0, swept: false, isRetailTrap: true,
+  };
+  if (
+    candles.length < 10 || !Number.isFinite(poiLevel) || poiLevel <= 0 ||
+    candles.some((c) => !Number.isFinite(c.high) || !Number.isFinite(c.low) || c.high < c.low)
+  ) return unavailable;
 
   const recent = candles.slice(-25);
-  let idmLevel = 0;
-  let hasIDM = false;
+  let idmLevel: number | undefined;
+  let idmIndex = -1;
 
+  // Bind the bridge to the first valid internal pivot and only accept a later
+  // wick that clears it by the instrument-scaled 0.1-pip tolerance.
   if (direction === "LONG") {
     for (let i = 1; i < recent.length - 1; i++) {
-      if (recent[i].low < recent[i - 1].low && recent[i].low < recent[i + 1].low) {
-        if (recent[i].low > poiLevel) {
-          idmLevel = recent[i].low;
-          hasIDM = true;
-          break;
-        }
+      if (recent[i].low < recent[i - 1].low && recent[i].low < recent[i + 1].low &&
+          recent[i].low > poiLevel) {
+        idmLevel = recent[i].low;
+        idmIndex = i;
+        break;
       }
     }
-
-    if (!hasIDM) {
-      return { hasInducement: false, level: 0, swept: false, isRetailTrap: true };
-    }
-
-        const swept = recent.some((c) => c.low < idmLevel - 0.0001);
-    return {
-      hasInducement: true,
-      level: idmLevel,
-      swept,
-      isRetailTrap: !swept,
-    };
   } else {
     for (let i = 1; i < recent.length - 1; i++) {
-      if (recent[i].high > recent[i - 1].high && recent[i].high > recent[i + 1].high) {
-        if (recent[i].high < poiLevel) {
-          idmLevel = recent[i].high;
-          hasIDM = true;
-          break;
-        }
+      if (recent[i].high > recent[i - 1].high && recent[i].high > recent[i + 1].high &&
+          recent[i].high < poiLevel) {
+        idmLevel = recent[i].high;
+        idmIndex = i;
+        break;
       }
     }
-
-    if (!hasIDM) {
-      return { hasInducement: false, level: 0, swept: false, isRetailTrap: true };
-    }
-
-      const swept = recent.some((c) => c.high > idmLevel + 0.0001);
-    return {
-      hasInducement: true,
-      level: idmLevel,
-      swept,
-      isRetailTrap: !swept,
-    };
   }
+
+  if (idmLevel == null) return unavailable;
+  const tolerance = 0.1 * pipSize(idmLevel);
+  const swept = recent.slice(idmIndex + 1).some((c) =>
+    direction === "LONG"
+      ? idmLevel! - c.low >= tolerance
+      : c.high - idmLevel! >= tolerance
+  );
+  return { hasInducement: true, level: idmLevel, swept, isRetailTrap: !swept };
 }
 
 /** Raised when real candle history cannot establish a usable premium/discount range. */
@@ -141,7 +138,7 @@ export function resolveDealingRangeBounds(
 ): DealingRangeBounds | null {
   const validPair = protectedHigh != null && protectedLow != null &&
     Number.isFinite(protectedHigh.price) && Number.isFinite(protectedLow.price) &&
-    protectedHigh.price > protectedLow.price &&
+    protectedHigh.price > protectedLow.price && protectedLow.price > 0 &&
     Number.isInteger(protectedHigh.index) && Number.isInteger(protectedLow.index) &&
     protectedHigh.index >= 0 && protectedLow.index >= 0 &&
     Number.isFinite(protectedHigh.ts) && Number.isFinite(protectedLow.ts) &&
@@ -149,13 +146,14 @@ export function resolveDealingRangeBounds(
     (direction === "LONG"
       ? protectedLow.index < protectedHigh.index && protectedLow.ts < protectedHigh.ts
       : protectedHigh.index < protectedLow.index && protectedHigh.ts < protectedLow.ts) &&
-    Number.isFinite(currentPrice) && currentPrice >= protectedLow.price && currentPrice <= protectedHigh.price;
+    Number.isFinite(currentPrice) && currentPrice > 0 &&
+    currentPrice >= protectedLow.price && currentPrice <= protectedHigh.price;
   if (validPair) {
     return { high: protectedHigh!.price, low: protectedLow!.price, source: "protected structural range" };
   }
   if (Number.isFinite(macroHigh) && Number.isFinite(macroLow) &&
-      macroHigh > macroLow && Number.isFinite(currentPrice) &&
-      currentPrice >= macroLow && currentPrice <= macroHigh) {
+      macroHigh > macroLow && macroLow > 0 && Number.isFinite(currentPrice) &&
+      currentPrice > 0 && currentPrice >= macroLow && currentPrice <= macroHigh) {
     return { high: macroHigh, low: macroLow, source: "macro dealing range" };
   }
   return null;
