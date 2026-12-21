@@ -618,6 +618,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
+    const safeAnchorSource =
+    setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
+      ? "SETUP_2_RAID_WICK"
+      : ltfTrigger === "SCOB" && scob.anchor != null
+      ? "SCOB_C2_WICK"
+      : ltfExec.triggered && ltfExec.refinedStopLoss > 0
+      ? "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI"
+      : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
+      ? "LTF_POI_REACTION_EXTREME"
+      : "POI_BOUNDARY";
     let safeAnchor =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? raidExtreme
