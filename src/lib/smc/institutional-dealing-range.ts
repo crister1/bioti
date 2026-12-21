@@ -110,3 +110,45 @@ export function validateInducementBridge(
     };
   }
 }
+
+export interface DealingRangeBounds {
+  high: number;
+  low: number;
+  source: "protected structural range" | "macro dealing range";
+}
+
+/**
+ * Resolve a directionally coherent dealing range.
+ * Protected pivots must be confirmed, correctly ordered for the setup direction,
+ * contain current price, and have finite positive prices. Otherwise use the
+ * validated matrix/macro range; never manufacture bounds around current price.
+ */
+export function resolveDealingRangeBounds(
+  direction: Direction,
+  currentPrice: number,
+  protectedHigh: { price: number; index: number; ts: number } | undefined,
+  protectedLow: { price: number; index: number; ts: number } | undefined,
+  macroHigh: number,
+  macroLow: number,
+): DealingRangeBounds | null {
+  const validPair = protectedHigh != null && protectedLow != null &&
+    Number.isFinite(protectedHigh.price) && Number.isFinite(protectedLow.price) &&
+    protectedHigh.price > protectedLow.price &&
+    Number.isInteger(protectedHigh.index) && Number.isInteger(protectedLow.index) &&
+    protectedHigh.index >= 0 && protectedLow.index >= 0 &&
+    Number.isFinite(protectedHigh.ts) && Number.isFinite(protectedLow.ts) &&
+    protectedHigh.ts > 0 && protectedLow.ts > 0 &&
+    (direction === "LONG"
+      ? protectedLow.index < protectedHigh.index && protectedLow.ts < protectedHigh.ts
+      : protectedHigh.index < protectedLow.index && protectedHigh.ts < protectedLow.ts) &&
+    Number.isFinite(currentPrice) && currentPrice >= protectedLow.price && currentPrice <= protectedHigh.price;
+  if (validPair) {
+    return { high: protectedHigh!.price, low: protectedLow!.price, source: "protected structural range" };
+  }
+  if (Number.isFinite(macroHigh) && Number.isFinite(macroLow) &&
+      macroHigh > macroLow && Number.isFinite(currentPrice) &&
+      currentPrice >= macroLow && currentPrice <= macroHigh) {
+    return { high: macroHigh, low: macroLow, source: "macro dealing range" };
+  }
+  return null;
+}
