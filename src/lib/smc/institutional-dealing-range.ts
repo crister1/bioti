@@ -111,6 +111,14 @@ export function validateInducementBridge(
   }
 }
 
+/** Raised when real candle history cannot establish a usable premium/discount range. */
+export class DealingRangeUnavailableError extends RangeError {
+  constructor() {
+    super("Cannot calculate premium/discount: no valid observed candle range contains current price");
+    this.name = "DealingRangeUnavailableError";
+  }
+}
+
 export interface DealingRangeBounds {
   high: number;
   low: number;
