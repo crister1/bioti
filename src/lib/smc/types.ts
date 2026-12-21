@@ -237,7 +237,7 @@ export interface AnalysisResult {
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY";
+    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY" | "PROTECTED_SWING";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;
