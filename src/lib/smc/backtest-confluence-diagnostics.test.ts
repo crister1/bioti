@@ -7,7 +7,7 @@ describe("backtest confluence diagnostics", () => {
     recordConfluenceEvaluation(d, 65, [
       { key: "CORE_SMC", label: "Core SMC", points: 35, max: 35, passed: true },
       { key: "CRT", label: "CRT", points: 0, max: 15, passed: false },
-    ], [{ key: "choch", label: "CHoCH", passed: false }]);
+    ], [{ key: "choch", label: "CHoCH", passed: false, detail: "No valid CHoCH" }]);
     recordConfluenceEvaluation(d, 75, [
       { key: "CORE_SMC", label: "Core SMC", points: 35, max: 35, passed: true },
       { key: "CRT", label: "CRT", points: 15, max: 15, passed: true },
@@ -20,6 +20,7 @@ describe("backtest confluence diagnostics", () => {
     expect(d.modules.CORE_SMC.passed).toBe(2);
     expect(d.modules.CRT.failed).toBe(1);
     expect(d.checklistFailures.choch.failed).toBe(1);
+    expect(d.checklistFailureDetails["choch::No valid CHoCH"].failed).toBe(1);
     expect(d.coreSMCPassed).toBe(2);
     expect(d.coreSMCPassedBelowThreshold).toBe(1);
     expect(d.coreSMCPassedNoSupplementalModules).toBe(1);
