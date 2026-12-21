@@ -1,0 +1,14 @@
+import { describe, expect, it } from "vitest";
+import { wasPoolAlreadySwept } from "./institutional";
+
+describe("fallback protected-level pool reuse", () => {
+  it("rejects a LOW pool already swept by a later wick before the candidate", () => {
+    expect(wasPoolAlreadySwept("LOW", 100, 99.9, 101, 0.1)).toBe(true);
+    expect(wasPoolAlreadySwept("LOW", 100, 99.91, 101, 0.1)).toBe(false);
+  });
+
+  it("rejects a HIGH pool already swept by a later wick before the candidate", () => {
+    expect(wasPoolAlreadySwept("HIGH", 100, 99, 100.1, 0.1)).toBe(true);
+    expect(wasPoolAlreadySwept("HIGH", 100, 99, 100.09, 0.1)).toBe(false);
+  });
+});
