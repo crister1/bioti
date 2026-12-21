@@ -108,6 +108,29 @@ export function validateInducementBridge(
   return { hasInducement: true, level: idmLevel, swept, isRetailTrap: !swept };
 }
 
+/**
+ * Resolve the active range exclusively from one matrix's native HTF stream.
+ * Protected pivots take precedence; validated HTF PD bounds and observed HTF
+ * candles are the only fallbacks. Callers must not pass MTF/LTF candles here.
+ */
+export function resolveMatrixHtfDealingRange(
+  direction: Direction,
+  currentPrice: number,
+  htfCandles: Candle[],
+  protectedHigh: { price: number; index: number; ts: number } | undefined,
+  protectedLow: { price: number; index: number; ts: number } | undefined,
+  macroHigh: number,
+  macroLow: number,
+): DealingRangeBounds | null {
+  const protectedRange = resolveDealingRangeBounds(
+    direction, currentPrice, protectedHigh, protectedLow, macroHigh, macroLow,
+  );
+  if (protectedRange) return protectedRange;
+  return resolveObservedDealingRangeBounds(
+    currentPrice, htfCandles.slice(-50), macroHigh, macroLow,
+  );
+}
+
 /** Raised when real candle history cannot establish a usable premium/discount range. */
 export class DealingRangeUnavailableError extends RangeError {
   constructor() {
