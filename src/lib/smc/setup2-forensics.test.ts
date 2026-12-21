@@ -1,9 +1,50 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { evaluateScob, evaluateSetup2, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated } from "./institutional";
+import { evaluateScob, evaluateSetup2, selectZoneBeforeRaid, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated } from "./institutional";
+import type { SMCZone } from "./zones";
 
 const candle = (ts: number, low: number, close: number): Candle => ({
   ts, open: 100.2, high: 101, low, close, volume: 1,
+});
+
+describe("Setup 2 pre-raid order-block selection", () => {
+  it("selects the latest valid directional HTF OB confirmed before the raid, not a newer post-raid zone", () => {
+    const candles: Candle[] = Array.from({ length: 5 }, (_, i) => ({
+      ts: (i + 1) * 100, open: 100, high: 101, low: 99, close: 100, volume: 1,
+    }));
+    const zone = (displacementIndex: number, invalidated = false): SMCZone => ({
+      direction: "LONG", kind: "DEMAND", high: 101, low: 99, mid: 100,
+      startIndex: displacementIndex - 1, endIndex: displacementIndex - 1,
+      ts: candles[displacementIndex - 1].ts, displacementIndex, brokenLevel: 100,
+      structure: "BOS", fvg: { high: 101, low: 100, index: displacementIndex },
+      tapped: false, invalidated, mitigated: false, sweptLiquidity: true,
+      sweptCount: 1, score: 80,
+    });
+    const earlier = zone(1);
+    const latestBeforeRaid = zone(2);
+    const postRaid = zone(4);
+    const invalidatedBeforeRaid = zone(3, true);
+
+    expect(selectZoneBeforeRaid(
+      [earlier, latestBeforeRaid, postRaid, invalidatedBeforeRaid],
+      candles, "LONG", 300,
+    )).toBe(latestBeforeRaid);
+  });
+
+  it("does not select an opposing-direction OB or a zone confirmed after the raid", () => {
+    const candles: Candle[] = Array.from({ length: 3 }, (_, i) => ({
+      ts: (i + 1) * 100, open: 100, high: 101, low: 99, close: 100, volume: 1,
+    }));
+    const shortZone: SMCZone = {
+      direction: "SHORT", kind: "SUPPLY", high: 101, low: 99, mid: 100,
+      startIndex: 0, endIndex: 0, ts: 100, displacementIndex: 1, brokenLevel: 100,
+      structure: "BOS", fvg: { high: 101, low: 100, index: 1 },
+      tapped: false, invalidated: false, mitigated: false, sweptLiquidity: true,
+      sweptCount: 1, score: 80,
+    };
+    expect(selectZoneBeforeRaid([shortZone], candles, "LONG", 200)).toBeNull();
+    expect(selectZoneBeforeRaid([shortZone], candles, "SHORT", 100)).toBeNull();
+  });
 });
 
 describe("Setup 2 raid chronology", () => {
