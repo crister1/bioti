@@ -10,10 +10,6 @@ on:
       - fix/provider-native-backtest-coverage
       - feat/matrix-a-m3-ltf
       - test/include-setup2-forensics-ci
-      - phase5/setup-quality-classification
-      - phase6/market-regime-classification
-      - phase7/empirical-win-probability
-      - phase8/controlled-historical-comparison
   pull_request:
     branches:
       - main
@@ -27,5 +23,5 @@ jobs:
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      - run: bunx vitest run src/lib/smc/backtest-confluence-diagnostics.test.ts src/lib/smc/backtest-diagnostics.test.ts src/lib/smc/backtest-history.test.ts src/lib/smc/matrix.test.ts src/lib/smc/backtest-tdz.test.ts src/lib/smc/setup2-forensics.test.ts src/lib/smc/external-liquidity.test.ts src/lib/smc/setup1-lifecycle.test.ts src/lib/smc/institutional-zones-lifecycle.test.ts src/lib/smc/institutional-dealing-range.test.ts src/lib/smc/protected-level-validation.test.ts src/lib/smc/protected-level-pool-reuse.test.ts src/lib/smc/protected-level-strict-sweep.test.ts src/lib/smc/protected-rejection-origin-order.test.ts src/lib/smc/external-protected-pool-reuse.test.ts src/lib/smc/protected-origin-body-close.test.ts src/lib/smc/structural-stop-validation.test.ts src/lib/scanner/orchestrator-poi-identity.test.ts src/lib/scanner/async-run-guard.test.ts src/lib/scanner/poi-claim-owner.test.ts src/lib/smc/liquidity-target-selection.test.ts src/lib/smc/setup-quality.test.ts src/lib/smc/market-regime.test.ts src/lib/smc/empirical-calibration.test.ts src/lib/smc/backtest-comparison.test.ts src/lib/smc/institutional-idm-native.test.ts
+      - run: bunx vitest run src/lib/smc/backtest-diagnostics.test.ts src/lib/smc/backtest-history.test.ts src/lib/smc/matrix.test.ts src/lib/smc/backtest-tdz.test.ts src/lib/smc/setup2-forensics.test.ts src/lib/smc/external-liquidity.test.ts src/lib/smc/setup1-lifecycle.test.ts src/lib/smc/institutional-zones-lifecycle.test.ts
       - run: bun run build

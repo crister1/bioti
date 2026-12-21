@@ -25,8 +25,6 @@ export type Database = {
           matrix: string
           mode: string
           pyth_symbol: string | null
-          phase: string
-          cancelled_at: string | null
           rr: number
           score: number
           setup_key: string
@@ -48,8 +46,6 @@ export type Database = {
           matrix: string
           mode: string
           pyth_symbol?: string | null
-          phase?: string
-          cancelled_at?: string | null
           rr?: number
           score: number
           setup_key: string
@@ -71,8 +67,6 @@ export type Database = {
           matrix?: string
           mode?: string
           pyth_symbol?: string | null
-          phase?: string
-          cancelled_at?: string | null
           rr?: number
           score?: number
           setup_key?: string

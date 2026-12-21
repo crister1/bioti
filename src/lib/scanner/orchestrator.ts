@@ -13,31 +13,8 @@ export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
-/** Stable identity of the physical OB, deliberately independent of matrix and mode.
- * The same HTF order block must not be consumed again by another matrix/mode.
- */
-export function buildPoiConsumptionKey(input: {
-  symbol: string;
-  direction: string;
-  poiOrigin?: string;
-  poiTs: number;
-  poiHigh: number;
-  poiLow: number;
-}): string {
-  return [
-    input.symbol,
-    input.direction,
-    input.poiOrigin ?? "HTF",
-    input.poiTs,
-    input.poiHigh,
-    input.poiLow,
-  ].join("|");
-}
-
 export interface ValidatedSetup {
   setupKey: string;
-  /** Stable identity of the exact institutional OB authorizing this setup. */
-  poiKey: string;
   symbol: string;
   assetType: string;
   pythSymbol?: string;
@@ -204,7 +181,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (opts.shared) {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
-            if (hit.found && hit.setup?.poiKey) {
+            if (hit.found && hit.setup) {
               metrics.setupsEmitted++;
               if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
               push({ type: "setup", metrics: snapshot(), setup: hit.setup });
@@ -262,7 +239,6 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // separate cards — without this the two modes overwrote each other's row,
           // which is why Active Execution ignored the selected mode.
           setupKey: `${asset.symbol}|${matrix.name}|${mode}`,
-          poiKey: buildPoiConsumptionKey({ symbol: asset.symbol, direction: analysis.direction, poiOrigin: analysis.poiOrigin, poiTs: analysis.poi.ob.ts, poiHigh: analysis.poi.ob.high, poiLow: analysis.poi.ob.low }),
           symbol: asset.symbol,
           assetType: asset.type,
           pythSymbol: asset.pythSymbol,

@@ -18,7 +18,6 @@ export interface TradeGroupStats {
 export interface BacktestDiagnostics {
   byLtfModel: TradeGroupStats[];
   byHtfBias: TradeGroupStats[];
-  byMarketRegime: TradeGroupStats[];
   byPoiTrack: TradeGroupStats[];
   byExitReason: TradeGroupStats[];
   negativeNetTrades: BacktestTrade[];
@@ -61,7 +60,6 @@ export function diagnoseBacktestTrades(trades: BacktestTrade[]): BacktestDiagnos
   return {
     byLtfModel: groupStats(trades, (t) => t.ltfModel ?? "UNKNOWN"),
     byHtfBias: groupStats(trades, (t) => t.htfBias ?? "UNKNOWN"),
-    byMarketRegime: groupStats(trades, (t) => t.marketRegime?.regime ?? "UNKNOWN"),
     byPoiTrack: groupStats(trades, (t) => t.poiTrack ?? "UNKNOWN"),
     byExitReason: groupStats(trades, (t) => t.exitReason),
     negativeNetTrades: trades.filter((t) => !Number.isFinite(t.r) || t.r <= 0),

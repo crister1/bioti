@@ -66,7 +66,7 @@ describe("runBacktest setup diagnostics", () => {
       candles,
       holdWindow: 5,
       fillWindow: 1,
-      minNetTargetR: 0.9,
+      minNetTargetR: 1,
     });
 
     expect(result.setupDiagnostics).toHaveLength(1);
@@ -159,7 +159,7 @@ describe("runBacktest setup diagnostics", () => {
       candles,
       holdWindow: 2,
       fillWindow: 1,
-      minNetTargetR: 0.9,
+      minNetTargetR: 1,
     });
 
     expect(result.totalTrades).toBe(1);

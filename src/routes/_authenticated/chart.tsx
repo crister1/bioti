@@ -1,6 +1,5 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
-import { buildBacktestSnapshotId, buildControlledComparisonReport, type ControlledComparisonReport } from "@/lib/smc/backtest-comparison";
 import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
@@ -21,7 +20,6 @@ import {
   clearLedger,
   mergeIntoLedger,
   statsFromTrades,
-  estimateEmpiricalWinProbability,
   type Candle,
   type Mode,
   type TimeframeMatrix,
@@ -174,7 +172,6 @@ function ChartPage() {
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
-  const [comparisonReport, setComparisonReport] = useState<ControlledComparisonReport | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -190,23 +187,15 @@ function ChartPage() {
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
 
-  const empiricalEstimate = useMemo(() => {
-    if (!analysis) return null;
-    return estimateEmpiricalWinProbability(cumulative?.trades ?? [], {
-      confluence: analysis.confluence.total,
-      regime: analysis.marketRegime.regime,
-    });
-  }, [analysis, cumulative]);
-
   const runBacktests = async () => {
     // Do not start while a live chart load is already in progress.
     if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
+    const runMode = mode;
     exclusiveRef.current = true;
     setBtRunning(true);
     setLastBacktestCandles(0);
     setBacktestTiming(null);
     setBacktestProviders(null);
-    setComparisonReport(null);
     setBacktestPhase("Waiting for pending BTC request");
     let fetchMs = 0;
     let btcMs = 0;
@@ -259,9 +248,6 @@ function ChartPage() {
       if (btcRequired && !btc) {
         throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
       }
-      if (btcRequired && btc?.source !== providerCheck.provider) {
-        throw new Error("Controlled comparison stopped: BTC confluence candles came from a different provider than the selected asset feed.");
-      }
 
       const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
       const btcOffset = supporting.length;
@@ -291,76 +277,19 @@ function ChartPage() {
       setLastBacktestCandles(slice.length);
       setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
       const computeStarted = performance.now();
-      // Phase 8: run both existing modes sequentially against one immutable provider snapshot.
-      // This is deliberately one exclusive operation; no second backtest or provider poll overlaps it.
-      setBacktestPhase("Running Strict baseline on the shared snapshot");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const strict = runBacktest({
+      const result = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "strict",
-      });
-      // Counterfactual diagnostic only: a separate sequential pass tests sub-70
-      // candidates whose Core SMC module passed, using unchanged entry/SL/TP rules.
-      // Its trades are never merged into the production Strict/Frequency ledgers.
-      setBacktestPhase("Running Core SMC sub-threshold shadow check");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const coreShadow = runBacktest({
-        symbol, matrix, candles: slice,
-        mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "strict",
-        shadowCoreSMCOnly: true,
-      });
-      const shadowWins = coreShadow.trades.filter((trade) => trade.outcome === "WIN");
-      const shadowLosses = coreShadow.trades.filter((trade) => trade.outcome === "LOSS");
-      strict.coreSMCShadow = {
-        candidateEvaluations: coreShadow.confluenceDiagnostics?.coreSMCPassed ?? 0,
-        qualifiedSetups: coreShadow.qualifiedSignals,
-        trades: coreShadow.totalTrades,
-        wins: shadowWins.length,
-        losses: shadowLosses.length,
-        noFills: coreShadow.noFillSetups,
-        winRate: coreShadow.winRate,
-        netR: coreShadow.trades.reduce((sum, trade) => sum + trade.r, 0),
-        avgR: coreShadow.avgR,
-      };
-      setBacktestPhase("Running Frequency comparison on the same snapshot");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const frequency = runBacktest({
-        symbol, matrix, candles: slice,
-        mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "frequency",
+        assetType: asset.type, btc: alignedBtc, mode: runMode,
       });
       computeMs = performance.now() - computeStarted;
-      const snapshotStreams = [
-        { timeframe: matrix.ltf, provider: providerCheck.provider!, candles: slice },
-        { timeframe: matrix.mtf, provider: providerCheck.provider!, candles: mtfHistory },
-        { timeframe: matrix.htf, provider: providerCheck.provider!, candles: htfHistory },
-        ...(alignedBtc ? [
-          { timeframe: matrix.ltf + " BTC", provider: btc!.source, candles: alignedBtc.micro },
-          { timeframe: matrix.mtf + " BTC", provider: btc!.source, candles: alignedBtc.inter },
-          { timeframe: matrix.htf + " BTC", provider: btc!.source, candles: alignedBtc.macro },
-        ] : []),
-      ];
-      const snapshotId = buildBacktestSnapshotId({ symbol, matrix: matrix.name, streams: snapshotStreams });
-      const report = buildControlledComparisonReport({
-        snapshotId, baselineSnapshotId: snapshotId, candidateSnapshotId: snapshotId,
-        symbol, matrix: matrix.name, provider: providerCheck.provider!,
-        from: aligned.from, to: aligned.to, strict, frequency,
-      });
-      setComparisonReport(report);
       setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
-      setBacktestPhase("Saving paired results");
-      setBtResult({ strict, frequency });
+      setBacktestPhase("Saving results");
+      setBtResult((previous) => ({ ...previous, [runMode]: result }));
       const runCoverage = { from: aligned.from, to: aligned.to };
-      const strictLedgerResult = { ...strict };
-      delete strictLedgerResult.coreSMCShadow;
-      for (const [runModeForSave, result] of [["strict", strictLedgerResult], ["frequency", frequency]] as const) {
-        const runKeyForSave = ledgerKey({ symbol, matrix: matrix.name, mode: runModeForSave });
-        mergeIntoLedger(runKeyForSave, result, runCoverage);
-      }
-      const selectedKey = ledgerKey({ symbol, matrix: matrix.name, mode });
-      const l = loadLedger(selectedKey);
+      const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
+      mergeIntoLedger(runKey, result, runCoverage);
+      const l = loadLedger(runKey);
       setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
       setCumulativeAt(l?.updatedAt ?? 0);
     } catch (e) {
@@ -380,7 +309,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setComparisonReport(null); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
@@ -393,23 +322,6 @@ function ChartPage() {
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
       <div className="px-3 space-y-3">
-        {analysis ? (
-          <div className="rounded-2xl border border-border bg-card p-3 text-xs space-y-1">
-            <div className="font-semibold">Empirical win probability</div>
-            {analysis.setupQuality.status !== "READY" ? (
-              <p className="text-muted-foreground">Unavailable until this setup is READY. Rule grade and confluence score are not probabilities.</p>
-            ) : empiricalEstimate?.probability == null ? (
-              <p className="text-muted-foreground">Insufficient prior resolved trades: {empiricalEstimate?.sampleSize ?? 0}/{empiricalEstimate?.minimumSamples ?? 30} required. No percentage is published.</p>
-            ) : (
-              <>
-                <div className="text-xl font-semibold">{(empiricalEstimate.probability * 100).toFixed(1)}%</div>
-                <p className="text-muted-foreground">95% Wilson interval {(empiricalEstimate.lowerBound! * 100).toFixed(1)}–{(empiricalEstimate.upperBound! * 100).toFixed(1)}% · {empiricalEstimate.wins}/{empiricalEstimate.sampleSize} wins · {empiricalEstimate.source.replaceAll("_", " ").toLowerCase()} cohort.</p>
-              </>
-            )}
-            <p className="text-[10px] text-muted-foreground">Based only on completed outcomes before now, matched to this setup confluence band and market regime. Per symbol, matrix and mode; 30 resolved outcomes minimum. Legacy ledger rows without signal/exit chronology are excluded.</p>
-          </div>
-        ) : null}
-
         {analysis?.counterTrendAllowed ? (
           <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-400">
             Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason} Bias source: {analysis.biasTimeframe} MTF.
@@ -517,42 +429,11 @@ function ChartPage() {
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
               <div className="mt-2 rounded-lg border border-border/60 p-2 text-[10px] text-muted-foreground">
-                <p className="font-medium text-foreground">Pre-qualification rejection funnel</p>
-                <p>
-                  Confluence below threshold: {backtest.rejectedConfluence ?? 0} · HTF-bias rule: {backtest.rejectedHtfBias ?? 0} ·
-                  Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH/SCOB: {backtest.rejectedPrematureLtf ?? 0} ·
-                  POI tap/chronology: {backtest.rejectedPoiTap ?? 0} · Duplicate/consumed setup: {backtest.rejectedDuplicateSetup ?? 0}
-                </p>
-                <details className="mt-1">
-                  <summary className="cursor-pointer text-foreground">Confluence diagnosis ({backtest.confluenceDiagnostics?.evaluations ?? 0} evaluations)</summary>
-                  {backtest.confluenceDiagnostics ? (() => {
-                    const d = backtest.confluenceDiagnostics;
-                    const moduleRows = Object.entries(d.modules).sort((a, b) => a[0].localeCompare(b[0]));
-                    const checklistRows = Object.entries(d.checklistFailures).sort((a, b) => b[1].failed - a[1].failed);
-                    return <div className="mt-2 space-y-1">
-                      <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed but score below 70: {d.coreSMCPassedBelowThreshold} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
-                      <p>Score distribution: {Object.entries(d.scoreBuckets).map(([range, count]) => `${range}: ${count}`).join(" · ")}</p>
-                      <p className="font-medium text-foreground">Module pass/fail</p>
-                      {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
-                      <p className="font-medium text-foreground">Most common failed checklist rules</p>
-                      {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
-                      <p className="font-medium text-foreground">Failure reasons within each checklist rule</p>
-                      {Object.entries(d.checklistFailureDetails).sort((a, b) => b[1].failed - a[1].failed).slice(0, 12).map(([key, stat]) => <p key={key}>{stat.label}: {stat.detail} · {stat.failed}</p>)}
-                    </div>;
-                  })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
-                </details>
-                {backtest.coreSMCShadow && <div className="mt-2 rounded border border-dashed p-2">
-                  <p className="font-medium text-foreground">Core SMC sub-70 shadow check (Strict mode)</p>
-                  <p>Core SMC-passing sub-70 evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
-                  <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
-                  <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
-                  <p className="text-xs text-muted-foreground">Counterfactual diagnostic only. These outcomes do not count as real Strict/Frequency trades and do not change the live 70-point threshold.</p>
-                </div>}
-                <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
+                <p className="font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
                   Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
                   Target reward/distance: {backtest.rejectedTargetReward ?? 0} · Friction: {backtest.rejectedFriction ?? 0} ·
-                  Invalid risk: {backtest.rejectedInvalidRisk ?? 0} · Wrong-side stop/target: {backtest.rejectedDirectionalGeometry ?? 0}
+                  Invalid geometry: {backtest.filteredSetups}
                 </p>
                 <details className="mt-1">
                   <summary className="cursor-pointer text-foreground">
@@ -662,16 +543,6 @@ function ChartPage() {
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}
-          {comparisonReport ? (
-            <div className="mt-3 rounded-lg border border-border p-2 text-[11px] space-y-1">
-              <p className="font-medium">Phase 8 controlled comparison · same native snapshot</p>
-              <p>{comparisonReport.symbol} · Matrix {comparisonReport.matrix} · {comparisonReport.provider} · {new Date(comparisonReport.from).toLocaleDateString()}–{new Date(comparisonReport.to).toLocaleDateString()}</p>
-              <p>Strict baseline: {comparisonReport.baseline.trades} trades · {comparisonReport.baseline.winRate.toFixed(1)}% WR · {comparisonReport.baseline.profitFactor == null ? "∞" : comparisonReport.baseline.profitFactor.toFixed(2)} PF · {comparisonReport.baseline.avgR.toFixed(2)} avg R · {comparisonReport.baseline.netR.toFixed(2)} net R · {comparisonReport.baseline.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p>Frequency: {comparisonReport.candidate.trades} trades · {comparisonReport.candidate.winRate.toFixed(1)}% WR · {comparisonReport.candidate.profitFactor == null ? "∞" : comparisonReport.candidate.profitFactor.toFixed(2)} PF · {comparisonReport.candidate.avgR.toFixed(2)} avg R · {comparisonReport.candidate.netR.toFixed(2)} net R · {comparisonReport.candidate.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p>Frequency − Strict: {comparisonReport.delta.trades} trades · {comparisonReport.delta.winRate >= 0 ? "+" : ""}{comparisonReport.delta.winRate.toFixed(1)} pp WR · {comparisonReport.delta.profitFactor == null ? "—" : `${comparisonReport.delta.profitFactor >= 0 ? "+" : ""}${comparisonReport.delta.profitFactor.toFixed(2)}`} PF · {comparisonReport.delta.avgR >= 0 ? "+" : ""}{comparisonReport.delta.avgR.toFixed(2)} avg R · {comparisonReport.delta.netR >= 0 ? "+" : ""}{comparisonReport.delta.netR.toFixed(2)} net R · {comparisonReport.delta.maxDrawdownR >= 0 ? "+" : ""}{comparisonReport.delta.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p className="text-muted-foreground">Snapshot {comparisonReport.snapshotId}. {comparisonReport.caveat}</p>
-            </div>
-          ) : null}
           {strictResult || frequencyResult ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
               {strictResult ? <div className="border border-border rounded-lg p-2">
@@ -711,17 +582,6 @@ function ChartPage() {
               <div className="text-muted-foreground">
                 Accumulated across runs{cumulativeAt ? ` · last ${new Date(cumulativeAt).toLocaleString()}` : ""} — beats the exchange history cap.
               </div>
-              {cumulative.empiricalCalibration ? (
-                <div className="mt-2 border-t border-border/60 pt-2 space-y-1">
-                  <p className="font-medium text-foreground">Walk-forward calibration · no look-ahead</p>
-                  <p>{cumulative.empiricalCalibration.scoredPredictions} predictions scored / {cumulative.empiricalCalibration.eligibleTrades} chronologically valid trades · {cumulative.empiricalCalibration.insufficientPredictions} lacked the minimum prior sample.</p>
-                  <p>Brier score {cumulative.empiricalCalibration.brierScore == null ? "—" : cumulative.empiricalCalibration.brierScore.toFixed(4)} · log loss {cumulative.empiricalCalibration.logLoss == null ? "—" : cumulative.empiricalCalibration.logLoss.toFixed(4)} · lower is better.</p>
-                  <p>{cumulative.empiricalCalibration.excludedTradesWithoutChronology} legacy trades excluded because signal and resolution timestamps are unavailable.</p>
-                  {cumulative.empiricalCalibration.reliability.map((bin) => (
-                    <p key={bin.bucket}>{bin.bucket}: {bin.predictions} predictions · mean forecast {(bin.meanPredicted * 100).toFixed(1)}% · observed {(bin.observedWinRate * 100).toFixed(1)}%</p>
-                  ))}
-                </div>
-              ) : null}
             </div>
           ) : null}
         </div>

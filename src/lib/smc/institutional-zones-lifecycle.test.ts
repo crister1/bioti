@@ -1,32 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
+import { assessObLifecycle, detectInstitutionalOBs } from "./institutional-zones";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
   ts, open: close, high, low, close, volume: 1,
-});
-
-describe("institutional OB displacement FVG lifecycle", () => {
-  it("treats a later touch into a bullish FVG as mitigation", () => {
-    const candles = [
-      ohlc(1, 100, 106, 99, 104),
-      ohlc(2, 107, 110, 106, 108),
-    ];
-    expect(isFvgMitigated(candles, 1, 107, 106)).toBe(true);
-  });
-
-  it("treats a later touch into a bearish FVG as mitigation", () => {
-    const candles = [
-      ohlc(1, 100, 101, 94, 96),
-      ohlc(2, 93, 94.5, 90, 92),
-    ];
-    expect(isFvgMitigated(candles, 1, 96, 94)).toBe(true);
-  });
-
-  it("does not mark an untouched bullish FVG as mitigated", () => {
-    const candles = [ohlc(1, 108, 110, 107, 109)];
-    expect(isFvgMitigated(candles, 0, 106, 105)).toBe(false);
-  });
 });
 
 describe("institutional POI lifecycle", () => {
@@ -112,14 +89,6 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(result[0].isValid).toBe(true);
   });
 
-  it("rejects a bullish OB when C2 is another bearish candle", () => {
-    const candles = bullishSequence();
-    // C2 is bearish but closes above the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
-    candles[7] = ohlc(8, 112, 113, 99, 111);
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
-  });
-
   it("rejects bullish OB candidates whose origin candle is bullish or a doji", () => {
     expect(detectInstitutionalOBs(bullishSequence(101, 103), "LONG")).toHaveLength(0);
     expect(detectInstitutionalOBs(bullishSequence(102, 102), "LONG")).toHaveLength(0);
@@ -133,122 +102,14 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(result[0].isValid).toBe(true);
   });
 
-  it("rejects a bearish OB when C2 is another bullish candle", () => {
-    const candles = bearishSequence();
-    // C2 is bullish but remains below the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
-    candles[7] = ohlc(8, 90, 94, 86, 93);
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
-  });
-
   it("rejects bearish OB candidates whose origin candle is bearish or a doji", () => {
     expect(detectInstitutionalOBs(bearishSequence(103, 101), "SHORT")).toHaveLength(0);
     expect(detectInstitutionalOBs(bearishSequence(102, 102), "SHORT")).toHaveLength(0);
-  });
-
-  it("rejects a bullish OB when its displacement FVG is later mitigated", () => {
-    const candles = bullishSequence();
-    candles.push(ohlc(11, 107, 108, 105.5, 107));
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
-  });
-
-  it("rejects a bearish OB when its displacement FVG is later mitigated", () => {
-    const candles = bearishSequence();
-    // Avoid touching the FVG in the baseline continuation; this new candle returns into it.
-    candles[9] = ohlc(10, 88, 93, 85, 88);
-    candles.push(ohlc(11, 94, 94.5, 92, 93));
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
   it("rejects a bearish OB after a body close through its Rule 6 midpoint", () => {
     const result = detectInstitutionalOBs(bearishSequence(101, 103, 103), "SHORT");
     expect(result).toHaveLength(0);
   });
-  it("rejects a bullish OB invalidated before its later BOS confirmation", () => {
-    const candles = bullishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 100, 113, 98, 99);
-    // A later candle still closes beyond the confirmed swing high, but cannot revive the OB.
-    candles[8] = ohlc(9, 112, 114, 106, 112);
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
-  });
-
-  it("rejects a bearish OB invalidated before its later BOS confirmation", () => {
-    const candles = bearishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 90, 102, 86, 101);
-    // A later candle still closes below the confirmed swing low, but cannot revive the OB.
-    candles[8] = ohlc(9, 88, 94, 86, 88);
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
-  });
 });
 
-
-
-describe("institutional OB freshness and confirmation chronology", () => {
-  const bullishSequence = (): Candle[] => [
-    ohlc(1, 100, 102, 98, 100),
-    ohlc(2, 100, 104, 97, 101),
-    ohlc(3, 99, 103, 95, 100),
-    ohlc(4, 103, 110, 98, 105),
-    ohlc(5, 101, 105, 99, 102),
-    ohlc(6, 102, 104, 98, 101),
-    ohlc(7, 104, 105, 94, 100),
-    ohlc(8, 100, 113, 99, 112),
-    ohlc(9, 112, 114, 106, 112),
-    ohlc(10, 112, 115, 108, 113),
-  ];
-
-  const bearishSequence = (): Candle[] => [
-    ohlc(1, 100, 102, 98, 100),
-    ohlc(2, 100, 104, 97, 101),
-    ohlc(3, 101, 105, 97, 100),
-    ohlc(4, 97, 102, 90, 95),
-    ohlc(5, 99, 101, 95, 98),
-    ohlc(6, 98, 102, 96, 99),
-    ohlc(7, 96, 106, 95, 100),
-    ohlc(8, 90, 94, 86, 88),
-    ohlc(9, 88, 94, 86, 88),
-    ohlc(10, 88, 89, 85, 87),
-  ];
-
-  it("does not reuse a sell-side pivot swept before the bullish OB origin", () => {
-    const candles = bullishSequence();
-    candles[5] = ohlc(6, 102, 104, 93, 101);
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
-  });
-
-  it("does not reuse a buy-side pivot swept before the bearish OB origin", () => {
-    const candles = bearishSequence();
-    candles[5] = ohlc(6, 98, 107, 96, 99);
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
-  });
-
-  it("rejects a bullish OB when its candidate origin already body-broke the BOS swing", () => {
-    const candles = bullishSequence();
-    candles[6] = ohlc(7, 112, 114, 94, 111);
-    candles[7] = ohlc(8, 112, 115, 112, 114);
-    candles[8] = ohlc(9, 117, 118, 115, 117);
-    candles[9] = ohlc(10, 117, 119, 116, 118);
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
-  });
-
-  it("rejects a bearish OB when its candidate origin already body-broke the BOS swing", () => {
-    const candles = bearishSequence();
-    candles[6] = ohlc(7, 88, 106, 86, 89);
-    candles[7] = ohlc(8, 89, 90, 85, 87);
-    candles[8] = ohlc(9, 84, 85, 82, 83);
-    candles[9] = ohlc(10, 83, 84, 81, 82);
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
-  });
-
-  it("does not count a touch of only the bullish FVG upper boundary as mitigation", () => {
-    const candles = [ohlc(1, 107, 110, 107, 109)];
-    expect(isFvgMitigated(candles, 0, 107, 105)).toBe(false);
-  });
-
-  it("does not count a touch of only the bearish FVG lower boundary as mitigation", () => {
-    const candles = [ohlc(1, 103, 105, 101, 104)];
-    expect(isFvgMitigated(candles, 0, 108, 105)).toBe(false);
-  });
-});

@@ -51,114 +51,6 @@ export interface ProtectedLevels {
 }
 
 /**
- * Find BOS only after the sweep has been reclaimed. The candidate origin must
- * remain intact until the body-close break; a close through it first cancels
- * this structural sequence.
- */
-export function findProtectedBosIndex(
-  candles: Candle[],
-  side: "LOW" | "HIGH",
-  originIndex: number,
-  originPrice: number,
-  bosLevel: number,
-  rejectionIndex: number,
-  tolerance: number,
-): number {
-  for (let i = Math.max(originIndex + 1, rejectionIndex + 1); i < candles.length; i++) {
-    const close = candles[i].close;
-    // Protected-origin invalidation is a body close through the origin itself.
-    // Do not let the sweep/BOS distance tolerance create a grace zone after the close.
-    const originInvalidated = side === "LOW"
-      ? close < originPrice
-      : close > originPrice;
-    if (originInvalidated) return -1;
-    const brokeStructure = side === "LOW"
-      ? close > bosLevel + tolerance
-      : close < bosLevel - tolerance;
-    if (brokeStructure) return i;
-  }
-  return -1;
-}
-
-/**
- * Find the first reclaim after a candidate raid, but cancel if the candidate
- * origin is body-close invalidated before that reclaim. This keeps the raid,
- * rejection and later BOS in one valid structural sequence.
- */
-export function findProtectedRejectionIndex(
-  candles: Candle[],
-  side: "LOW" | "HIGH",
-  originIndex: number,
-  originPrice: number,
-  poolPrice: number,
-  tolerance: number,
-  maxBars: number,
-): number {
-  // The origin candle establishes the raid; only subsequent candles may
-  // provide the reclaim. Counting the origin itself can accept a reclaim
-  // before checking whether the next candle invalidates the candidate.
-  const start = Math.max(0, originIndex + 1);
-  const end = Math.min(candles.length, originIndex + maxBars + 1);
-  for (let i = start; i < end; i++) {
-    const close = candles[i].close;
-    // Protected-origin invalidation is a body close through the origin itself.
-    // Do not let the sweep/BOS distance tolerance create a grace zone after the close.
-    const originInvalidated = side === "LOW"
-      ? close < originPrice
-      : close > originPrice;
-    if (originInvalidated) return -1;
-    const reclaimed = side === "LOW" ? close > poolPrice : close < poolPrice;
-    if (reclaimed) return i;
-  }
-  return -1;
-}
-
-/** A valid liquidity raid must extend beyond the pool by at least the configured tolerance. */
-export function sweepsLiquidityPool(
-  side: "LOW" | "HIGH",
-  wickExtreme: number,
-  poolPrice: number,
-  tolerance: number,
-): boolean {
-  if (
-    !Number.isFinite(wickExtreme) ||
-    !Number.isFinite(poolPrice) ||
-    !Number.isFinite(tolerance) ||
-    tolerance < 0
-  ) return false;
-  const scale = Math.max(1, Math.abs(wickExtreme), Math.abs(poolPrice), tolerance);
-  const epsilon = Number.EPSILON * scale * 4;
-  return side === "LOW"
-    ? poolPrice - wickExtreme >= tolerance - epsilon
-    : wickExtreme - poolPrice >= tolerance - epsilon;
-}
-
-/** Check whether a pool was already swept between its formation and a later candidate. */
-export function wasPoolAlreadySwept(
-  side: "LOW" | "HIGH",
-  poolPrice: number,
-  laterMinimum: number,
-  laterMaximum: number,
-  tolerance: number,
-): boolean {
-  if (
-    !Number.isFinite(poolPrice) ||
-    !Number.isFinite(laterMinimum) ||
-    !Number.isFinite(laterMaximum) ||
-    !Number.isFinite(tolerance) ||
-    tolerance < 0
-  ) return false;
-
-  // Price subtraction can land a few ULPs below an exact decimal boundary
-  // (for example 100 - 99.9). Preserve the inclusive ≥ tolerance rule.
-  const scale = Math.max(1, Math.abs(poolPrice), Math.abs(laterMinimum), Math.abs(laterMaximum), tolerance);
-  const epsilon = Number.EPSILON * scale * 4;
-  return side === "LOW"
-    ? poolPrice - laterMinimum >= tolerance - epsilon
-    : laterMaximum - poolPrice >= tolerance - epsilon;
-}
-
-/**
  * Track A (LOW) / Track B (HIGH):
  *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered
  *     pool on the same side by ≥0.1 pip, and a body closes back inside the swept level within
@@ -252,13 +144,12 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
 
       // 1. Old Swings & Equal Highs/Lows liquidity hunt
       let swept = false;
-      let rejectionIndex = -1;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
-        // Equal highs/lows and prior structural swings both require a real
-        // wick breach; merely touching an equal pool is not a liquidity sweep.
-        if (!sweepsLiquidityPool(side, tip, pool, tol)) continue;
+        // Equal highs/lows or old structural swings breached by wick
+        const isEqLvl = Math.abs(tip - pool) <= tol * 2;
+        if (!beyond(tip, pool) && !isEqLvl) continue;
 
         const alreadyTaken = qi + 1 < pi && (
           side === "LOW"
@@ -267,9 +158,11 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         );
         if (alreadyTaken) continue;
 
-        // Reclaim must occur before any body-close invalidation of the raid origin.
-        rejectionIndex = findProtectedRejectionIndex(candles, side, pi, tip, pool, tol, REJECT_BARS);
-        if (rejectionIndex >= 0) swept = true;
+        // Wick-only breach with rapid body rejection
+        for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
+          const cl = candles[k].close;
+          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+        }
         if (swept) break;
       }
 
@@ -279,24 +172,25 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         for (let k = oi + 1; k < pi; k++) {
           const pool = ext(candles[k]);
           if (!beyond(tip, pool)) continue;
-          // The fallback pool must still be unswept immediately before this
-          // candidate. Otherwise an old wick raid can be reused as fresh
-          // liquidity for a later protected-level sequence.
-          const alreadyTaken = k + 1 < pi && wasPoolAlreadySwept(
-            side, pool, rangeMin(k + 1, pi - 1), rangeMax(k + 1, pi - 1), tol
-          );
-          if (alreadyTaken) continue;
-          rejectionIndex = findProtectedRejectionIndex(candles, side, pi, tip, pool, tol, REJECT_BARS);
-          if (rejectionIndex >= 0) swept = true;
+          for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
+            const cl = candles[m].close;
+            if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+          }
           if (swept) break;
         }
       }
 
-      // 3. BOS must occur after reclaiming the swept pool, before origin invalidation.
+      // 3. BOS by body close beyond nearest opposite swing
       let bos = false;
-      if (swept && rejectionIndex >= 0 && oi >= 0) {
+      if (oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        bos = findProtectedBosIndex(candles, side, pi, tip, lvl, rejectionIndex, tol) >= 0;
+        for (let j = pi + 1; j < candles.length; j++) {
+          if (beyond(ext(candles[j]), tip)) break;
+          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) {
+            bos = true;
+            break;
+          }
+        }
       }
 
       const prot = swept && bos;
@@ -410,31 +304,48 @@ export function evaluateSetup1(
     const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
-    // Derive the instructional IDM independently on THIS native tracking
-    // timeframe. Never import a price pivot selected from HTF candles into an
-    // MTF/LTF feed: each timeframe has its own internal pullback structure.
-    let idm: number | undefined;
-    let idmTs: number | undefined;
+        let idm = poi.inducementPrice;
     let idmIdx = -1;
-    // Search the complete post-origin lifecycle on this native feed. A fixed 12-bar
-    // horizon misses legitimate instructional IDM pivots on slower markets/timeframes.
-    // The final candle cannot be a pivot because it has no right-hand confirmation bar.
-    const maxPivotBars = c.length - 1;
-    for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
-      const prev = c[i - 1];
-      const cur = c[i];
-      const next = c[i + 1];
-      if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
-        idm = cur.low;
-        idmIdx = i;
-        idmTs = cur.ts;
-        break;
+        if (idm == null || !Number.isFinite(idm)) {
+      // Inducement: any swing that touched or almost touched the aggressive Layer A OB (FVG / outer edge)
+      const layerA = poi.fvg
+        ? (direction === "LONG" ? poi.fvg.high : poi.fvg.low)
+        : (direction === "LONG" ? poi.ob.high : poi.ob.low);
+      const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
+      for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
+        const prev = c[i - 1];
+        const cur = c[i];
+        const next = c[i + 1];
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
+          if (cur.low <= layerA + pip * 10) {
+            idm = cur.low;
+            idmIdx = i;
+            break;
+          }
+        }
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
+          if (cur.high >= layerA - pip * 10) {
+            idm = cur.high;
+            idmIdx = i;
+            break;
+          }
+        }
       }
-      if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
-        idm = cur.high;
-        idmIdx = i;
-        idmTs = cur.ts;
-        break;
+        }
+    else {
+      // Locate the exact bar where the provided IDM pivot was established
+      for (let i = Math.max(startIdx + 1, 1); i < c.length - 1; i++) {
+        const prev = c[i - 1];
+        const cur = c[i];
+        const next = c[i + 1];
+        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && Math.abs(cur.low - idm) <= pip * 2) {
+          idmIdx = i;
+          break;
+        }
+        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && Math.abs(cur.high - idm) <= pip * 2) {
+          idmIdx = i;
+          break;
+        }
       }
     }
     if (idm == null || !Number.isFinite(idm)) continue;
@@ -442,8 +353,7 @@ export function evaluateSetup1(
     // Bind this setup to ONE inducement instance. Its first qualifying sweep is
     // consumed by the first subsequent POI interaction; later candles cannot keep
     // reusing the old sweep as a fresh setup.
-    const firstAfterIdmTs = idmTs != null ? c.findIndex((bar) => bar.ts > idmTs!) : -1;
-    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : firstAfterIdmTs >= 0 ? firstAfterIdmTs : idmTs != null ? c.length : Math.max(startIdx + 1, 1);
+    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : Math.max(startIdx + 1, 1);
     let sweepTs: number | undefined;
     let poiTapTs: number | undefined;
     for (let i = sweepStart; i < c.length; i++) {
@@ -463,7 +373,7 @@ export function evaluateSetup1(
             state: "AWAITING_LTF_CONFIRMATION",
             idm,
             idmTf: feed.tf,
-            idmTs,
+            idmTs: idmIdx >= 0 ? c[idmIdx].ts : undefined,
             sweepTs,
             poiTapTs,
             detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${poiTapTs}`,
@@ -660,17 +570,12 @@ export function evaluateScob(
 /**
  * Diagram 12: SL Trap Protection — checks if the stop anchor sits behind unmitigated Equal Highs / Equal Lows.
  */
-export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direction: Direction, tolerancePrice?: number): boolean {
-  if (!(anchor > 0) || !Number.isFinite(anchor)) return false;
-  // Two instrument-scaled pips preserve the FX default while correctly scaling JPY,
-  // metals and crypto. A caller-supplied price tolerance remains available for tests.
-  const tolerance = tolerancePrice ?? pipSize(anchor) * 2;
-  if (!(tolerance >= 0) || !Number.isFinite(tolerance)) return false;
+export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direction: Direction, tolerancePips = 0.0002): boolean {
   const recent = candles.slice(-20);
   let touchCount = 0;
   for (const c of recent) {
     const price = direction === "LONG" ? c.low : c.high;
-    if (Number.isFinite(price) && Math.abs(price - anchor) <= tolerance) {
+    if (Math.abs(price - anchor) <= tolerancePips) {
       touchCount++;
     }
   }
@@ -692,39 +597,13 @@ export const spreadBuffer = (spread: number) => spread * 1.5;
  * Route 1 (A/B): 2.0 × ATR(MTF). Route 2 (C/D): 1.8 × ATR(LTF). Plus the spread buffer.
  */
 export function riskBuffer(matrix: TimeframeMatrix, ltf: Candle[], mtf: Candle[], spread: number): { atrBuffer: number; atrReference: number; atrTimeframe: Timeframe; total: number; route: 1 | 2 } {
-  if (!Number.isFinite(spread) || spread < 0) {
-    throw new Error("Cannot construct structural stop: spread must be finite and non-negative");
-  }
   const route1 = matrix.name === "A" || matrix.name === "B";
   const mtfAtr = route1 ? atr(mtf, 14) : 0;
-  const useMtfAtr = route1 && Number.isFinite(mtfAtr) && mtfAtr > 0;
-  const ltfAtr = useMtfAtr ? 0 : atr(ltf, 14);
-  const atrReference = useMtfAtr ? mtfAtr : ltfAtr;
+  const useMtfAtr = route1 && mtfAtr > 0;
+  const atrReference = useMtfAtr ? mtfAtr : atr(ltf, 14);
   const atrTimeframe = useMtfAtr ? matrix.mtf : matrix.ltf;
-  if (!(atrReference > 0) || !Number.isFinite(atrReference)) {
-    throw new Error("Cannot construct structural stop: no valid positive ATR on the routed or fallback timeframe");
-  }
   const atrBuffer = (route1 ? 2.0 : 1.8) * atrReference;
-  const total = atrBuffer + spreadBuffer(spread);
-  if (!(total > 0) || !Number.isFinite(total)) {
-    throw new Error("Cannot construct structural stop: calculated risk buffer is invalid");
-  }
-  return { atrBuffer, atrReference, atrTimeframe, total, route: route1 ? 1 : 2 };
-}
-
-/** Push a stop anchor beyond the active protected swing when that swing is more extreme. */
-export function constrainStopAnchorToProtectedLevel(direction: Direction, anchor: number, protectedLevel?: number): number {
-  if (!Number.isFinite(anchor) || !(protectedLevel != null && protectedLevel > 0 && Number.isFinite(protectedLevel))) {
-    return anchor;
-  }
-  return direction === "LONG" ? Math.min(anchor, protectedLevel) : Math.max(anchor, protectedLevel);
-}
-
-/** Null means no usable protected swing was supplied; otherwise validate strict structural invalidation. */
-export function isStopBeyondProtectedLevel(direction: Direction, stop: number, protectedLevel?: number): boolean | null {
-  if (!(protectedLevel != null && protectedLevel > 0 && Number.isFinite(protectedLevel))) return null;
-  if (!Number.isFinite(stop)) return false;
-  return direction === "LONG" ? stop < protectedLevel : stop > protectedLevel;
+  return { atrBuffer, atrReference, atrTimeframe, total: atrBuffer + spreadBuffer(spread), route: route1 ? 1 : 2 };
 }
 
 /** Flat round-trip transaction fee in fractional terms (4 bps). */

@@ -1,18 +1,13 @@
-import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
+import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
-import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1" | "TIMEOUT";
 
 export interface BacktestTrade {
   ts: number;
-  /** Signal cutoff and actual outcome-resolution timestamps for leakage-safe calibration. */
-  signalTs?: number;
-  resolvedTs?: number;
   direction: "LONG" | "SHORT";
   /** Always the order-block mean threshold — the engine never fills anywhere else. */
   entry: number;
@@ -36,7 +31,6 @@ export interface BacktestTrade {
   barsHeld?: number;
   ltfModel?: "SCOB" | "CHOCH_FVG" | "NONE";
   htfBias?: string;
-  marketRegime?: AnalysisResult["marketRegime"];
   biasTimeframe?: string;
   poiTrack?: string;
   poiStatus?: string;
@@ -91,7 +85,6 @@ export interface BacktestSetupDiagnostic {
   trigger: "SCOB" | "CHOCH";
   poiTs: number;
   confluence: number;
-  setupQuality?: AnalysisResult["setupQuality"];
   entry: number;
   sl: number;
   tp1: number;
@@ -100,7 +93,6 @@ export interface BacktestSetupDiagnostic {
   stopDistanceAtr?: number;
   grossTargetR?: number;
   targetDistanceAtr?: number;
-  targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
   status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "SETUP2_INVALIDATED" | "TRADED";
   detail?: string;
@@ -190,9 +182,6 @@ export interface BacktestResult {
   winningTrades?: number;
   losingTrades?: number;
   rejectedHtfBias?: number;
-  rejectedDuplicateSetup?: number;
-  rejectedInvalidRisk?: number;
-  rejectedDirectionalGeometry?: number;
   rejectedPoi?: number;
   rejectedPrematureLtf?: number;
   rejectedEntryDistance?: number;
@@ -204,24 +193,8 @@ export interface BacktestResult {
   confluenceScoreSum?: number;
   confluenceScoreMax?: number;
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
-  /** Per-module, score-distribution and checklist failure counts across every scored candle. */
-  confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
-  /** Counterfactual Strict-mode outcomes for below-threshold candles where Core SMC passed. */
-  coreSMCShadow?: {
-    candidateEvaluations: number;
-    qualifiedSetups: number;
-    trades: number;
-    wins: number;
-    losses: number;
-    noFills: number;
-    winRate: number;
-    netR: number;
-    avgR: number;
-  };
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
-  /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
-  empiricalCalibration?: EmpiricalCalibrationReport;
   /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
   smcProfile?: Record<string, number>;
 }
@@ -251,8 +224,6 @@ export interface BacktestOptions {
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
-  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
-  shadowCoreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -314,9 +285,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let timedOut = 0;
   let unfilledRunners = 0;
   let rejectedHtfBias = 0;
-  let rejectedDuplicateSetup = 0;
-  let rejectedInvalidRisk = 0;
-  let rejectedDirectionalGeometry = 0;
   let rejectedPoi = 0;
   let rejectedPrematureLtf = 0;
   let rejectedEntryDistance = 0;
@@ -328,7 +296,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let confluenceScoreSum = 0;
   let confluenceScoreMax = 0;
   const confluenceModules: Record<string, { passed: number; failed: number; points: number }> = {};
-  const confluenceDiagnostics = createConfluenceDiagnostics();
   // One position at a time: the slot is released after an exit or the configured hold window.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
@@ -401,14 +368,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       stat.points += module.points;
       confluenceModules[module.key] = stat;
     }
-    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
-    if (opts.shadowCoreSMCOnly) {
-      // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
-      if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
-    } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
-      rejectedConfluence++;
-      continue;
-    }
+    if (res.confluence.total < CONFLUENCE_THRESHOLD) { rejectedConfluence++; continue; }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
@@ -451,7 +411,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setup2RaidTs,
     });
     const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
-    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) { rejectedDuplicateSetup++; continue; }
+    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) continue;
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
@@ -463,8 +423,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       trigger: res.ltfTrigger === "SCOB" ? "SCOB" : "CHOCH",
       poiTs: res.poi.ob.ts,
       confluence: res.confluence.total,
-      setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
-      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
       entry, sl, tp1, tp,
       status: "PENDING",
       htfBias: res.htfBias,
@@ -513,7 +471,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
       stopAudit: res.stopAudit ? { ...res.stopAudit } : undefined,
-      targetAudit: res.targetAudit ? { ...res.targetAudit } : undefined,
       atrAtSignal,
     };
     if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
@@ -521,7 +478,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) {
       diagnostic.status = "REJECTED_INVALID_RISK";
       diagnostic.detail = "Entry, stop, target or risk is non-finite/invalid";
-      rejectedInvalidRisk++;
       filtered++;
       continue;
     }
@@ -547,11 +503,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    // M5 fast tier exits the full position at TP1; validate the target it actually
-    // trades, not the unreachable TP2 runner level. Other tiers validate TP2.
-    const executionTarget = bankAtTp1 ? tp1 : tp;
-    const grossTargetR = Math.abs(executionTarget - entry) / risk;
-    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(executionTarget - entry) / atrAtSignal : Infinity;
+    const grossTargetR = Math.abs(tp - entry) / risk;
+    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
     diagnostic.grossTargetR = grossTargetR;
     diagnostic.targetDistanceAtr = targetDistanceAtr;
@@ -572,7 +525,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) {
       diagnostic.status = "REJECTED_DIRECTIONAL_GEOMETRY";
       diagnostic.detail = "Stop/target is on the wrong side of entry";
-      rejectedDirectionalGeometry++;
       filtered++;
       continue;
     }
@@ -726,8 +678,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
-      signalTs: cutoff,
-      resolvedTs: exitTs,
       direction: dir,
       entry,
       sl,
@@ -745,7 +695,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       barsHeld: exitIdx - fillIdx,
       ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
       htfBias: res.htfBias,
-      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
       biasTimeframe: res.biasTimeframe,
       poiTrack: res.poiTrack,
       poiStatus: res.poi.status,
@@ -791,9 +740,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     timedOutTrades: timedOut,
     unfilledRunners,
     rejectedHtfBias,
-    rejectedDuplicateSetup,
-    rejectedInvalidRisk,
-    rejectedDirectionalGeometry,
     rejectedPoi,
     rejectedPrematureLtf,
     rejectedEntryDistance,
@@ -805,9 +751,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceScoreSum,
     confluenceScoreMax,
     confluenceModules,
-    confluenceDiagnostics,
     smcProfile,
     setupDiagnostics,
-    empiricalCalibration: buildEmpiricalCalibrationReport(trades),
   };
 }

@@ -63,15 +63,6 @@ export function unsweptPoolsBeyondSL(pools: LiquidityPool[], sl: number, directi
   return pools.filter((p) => p.side === "BSL" && !p.swept && p.price > sl);
 }
 
-/** Stop-protection liquidity is deliberately sourced from the matrix HTF only. */
-export function unsweptHtfPoolsBeyondSL(
-  htfCandles: Candle[],
-  sl: number,
-  direction: Direction,
-): LiquidityPool[] {
-  return unsweptPoolsBeyondSL(buildLiquidityPools(htfCandles), sl, direction);
-}
-
 export function distancePct(from: number, to: number): number {
   if (!from) return 0;
   return Math.abs((to - from) / from) * 100;

@@ -47,25 +47,6 @@ export function assessObLifecycle(
 }
 
 /**
- * An FVG is mitigated once a later candle trades back into its price interval.
- * The formation candle itself is excluded; callers pass the first candle after C3.
- */
-export function isFvgMitigated(
-  candles: Candle[],
-  fromIndex: number,
-  top: number,
-  bottom: number,
-): boolean {
-  if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
-  for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    // A wick must penetrate the open interval. Merely touching either FVG
-    // boundary is not a mitigation.
-    if (candles[i].low < top && candles[i].high > bottom) return true;
-  }
-  return false;
-}
-
-/**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
  * 2. Unmitigated 3-Candle FVG (Displacement Imbalance)
@@ -83,64 +64,26 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
   let lowCursor = 0;
   let confirmedHigh = -1;
   let confirmedLow = -1;
-  let confirmedHighSwept = false;
-  let confirmedLowSwept = false;
-  let confirmedHighBroken = false;
-  let confirmedLowBroken = false;
 
   for (let i = 2; i < candles.length - 2; i++) {
     const confirmationLimit = i - 3;
-    // Apply the prior closed candle to pivots that were already confirmed then.
-    // A newly confirmed pivot's two right-hand candles cannot have swept it.
-    const previousCandle = candles[i - 1];
-    if (confirmedHigh >= 0) {
-      const highLevel = candles[confirmedHigh].high;
-      if (previousCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
-      if (previousCandle.close > highLevel) confirmedHighBroken = true;
-    }
-    if (confirmedLow >= 0) {
-      const lowLevel = candles[confirmedLow].low;
-      if (previousCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
-      if (previousCandle.close < lowLevel) confirmedLowBroken = true;
-    }
-
-    // Keep the most recent confirmed pivots and their lifecycle flags in one
-    // forward pass. This preserves linear scan cost inside the historical engine.
     while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
       confirmedHigh = highs[highCursor++];
-      confirmedHighSwept = false;
-      confirmedHighBroken = false;
     }
     while (lowCursor < lows.length && lows[lowCursor] <= confirmationLimit) {
       confirmedLow = lows[lowCursor++];
-      confirmedLowSwept = false;
-      confirmedLowBroken = false;
     }
 
     const obCandle = candles[i];
     if (direction === "LONG") {
       // A bullish OB must be the final bearish candle before bullish displacement.
-      // C2 must continue in the displacement direction; otherwise it is a later
-      // opposing candle and the candidate OB is not the final bearish origin.
-      if (
-        obCandle.close >= obCandle.open ||
-        candles[i + 1].close <= candles[i + 1].open
-      ) continue;
+      if (obCandle.close >= obCandle.open || confirmedLow < 0 || confirmedHigh < 0) continue;
 
-      // The origin candle itself must be the first wick sweep of a still-fresh
-      // confirmed sell-side pool. A previously raided pivot cannot be reused.
-      if (
-        confirmedLow < 0 || confirmedHigh < 0 ||
-        confirmedLowSwept || confirmedHighBroken ||
-        obCandle.low > candles[confirmedLow].low - sweepTolerance(candles[confirmedLow].low) ||
-        obCandle.close > candles[confirmedHigh].high
-      ) continue;
+      const sweptLevel = candles[confirmedLow].low;
+      if (obCandle.low >= sweptLevel - sweepTolerance(sweptLevel)) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
-      // The bullish FVG is the gap between C1 high and C3 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, candleAfter.low, obCandle.high)) continue;
 
       // BOS must body-close beyond the last confirmed opposing swing high.
       let bosIdx = -1;
@@ -156,10 +99,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
       const bodyMean = (obCandle.open + obCandle.close) / 2;
-      // Lifecycle starts immediately after the origin candle, not after BOS:
-      // a pre-confirmation midpoint close invalidates the candidate and an early
-      // mitigation must not be erased by waiting for structural confirmation.
-      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow, bodyMean);
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -184,27 +124,13 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       });
     } else {
       // A bearish OB must be the final bullish candle before bearish displacement.
-      // C2 must continue in the displacement direction; otherwise it is a later
-      // opposing candle and the candidate OB is not the final bullish origin.
-      if (
-        obCandle.close <= obCandle.open ||
-        candles[i + 1].close >= candles[i + 1].open
-      ) continue;
+      if (obCandle.close <= obCandle.open || confirmedHigh < 0 || confirmedLow < 0) continue;
 
-      // Mirror the bullish rule: only the first raid of a fresh buy-side pool
-      // can establish this bearish OB, and BOS must target an unbroken swing low.
-      if (
-        confirmedHigh < 0 || confirmedLow < 0 ||
-        confirmedHighSwept || confirmedLowBroken ||
-        obCandle.high < candles[confirmedHigh].high + sweepTolerance(candles[confirmedHigh].high) ||
-        obCandle.close < candles[confirmedLow].low
-      ) continue;
+      const sweptLevel = candles[confirmedHigh].high;
+      if (obCandle.high <= sweptLevel + sweepTolerance(sweptLevel)) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
-      // The bearish FVG is the gap between C3 high and C1 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, obCandle.low, candleAfter.high)) continue;
 
       // BOS must body-close beyond the last confirmed opposing swing low.
       let bosIdx = -1;
@@ -220,8 +146,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
       const bodyMean = (obCandle.open + obCandle.close) / 2;
-      // Mirror the bullish lifecycle: pre-BOS invalidation/mitigation still counts.
-      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow, bodyMean);
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",

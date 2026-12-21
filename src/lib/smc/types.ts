@@ -54,8 +54,6 @@ export interface POI {
   status: POIStatus;
   label: "Protected Low" | "Protected High" | "Inducement";
   inducementPrice?: number;
-  /** Timestamp of the standard internal IDM pivot, retained across HTF→MTF/LTF feeds. */
-  inducementTs?: number;
 }
 
 export interface CHoCHResult {
@@ -142,33 +140,6 @@ export interface InstitutionalAudit {
   flipBlock?: { kind: "BREAKER" | "MITIGATION"; high: number; low: number };
 }
 
-export interface SetupQuality {
-  grade: "A_PLUS" | "A" | "B" | "C" | "BLOCKED";
-  status: "READY" | "FORMING" | "BLOCKED";
-  score: number;
-  passedModules: number;
-  totalModules: number;
-  coreValid: boolean;
-  poiValid: boolean;
-  ltfConfirmed: boolean;
-  confluenceQualified: boolean;
-  reasons: string[];
-}
-
-export interface MarketRegime {
-  regime: "TRENDING" | "RANGING" | "TRANSITIONAL" | "UNKNOWN";
-  direction: Direction | null;
-  volatility: "EXPANDING" | "NORMAL" | "CONTRACTING" | "UNKNOWN";
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  efficiencyRatio: number | null;
-  volatilityRatio: number | null;
-  htfBias: BiasDirection;
-  mtfBias: BiasDirection;
-  htfSamples: number;
-  mtfSamples: number;
-  reason: string;
-}
-
 export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -185,15 +156,6 @@ export interface AnalysisResult {
   inducement: { price: number; state: "pending" | "swept" };
   tp1: number;
   tp2: number;
-  /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */
-  targetAudit?: {
-    tp1Source: "INTERNAL_SCALE";
-    tp2Source: "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK";
-    targetTimeframe: Timeframe;
-    targetLiquidityTs?: number;
-    targetLiquidityPrice?: number;
-    availableOpposingPools: number;
-  };
   bsl: number;
   ssl: number;
   bslDistancePct: number;
@@ -216,11 +178,6 @@ export interface AnalysisResult {
     triggered: boolean;
   };
   rr: RRProfile;
-  /** Evidence-based rule completeness; not a calibrated probability. */
-  setupQuality: SetupQuality;
-  /** Contextual market regime; never used as a trade-direction or eligibility gate. */
-  marketRegime: MarketRegime;
-  /** Legacy heuristic retained for compatibility; not an empirical win probability. */
   winRateProjection: number;
   criticalFilterFailed: boolean;
   failureReasons: string[];
@@ -280,7 +237,7 @@ export interface AnalysisResult {
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY" | "PROTECTED_SWING";
+    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;

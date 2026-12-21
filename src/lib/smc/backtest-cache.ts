@@ -1,5 +1,4 @@
 import type { BacktestResult, BacktestTrade } from "./backtest";
-import { buildEmpiricalCalibrationReport } from "./empirical-calibration";
 
 /**
  * Persistent backtest ledger.
@@ -113,7 +112,6 @@ export function statsFromTrades(
     tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
     timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
     unfilledRunners: sorted.filter((t) => t.unfilledRunner).length,
-    empiricalCalibration: buildEmpiricalCalibrationReport(sorted),
   };
 }
 

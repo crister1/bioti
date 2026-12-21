@@ -1,6 +1,6 @@
-import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
+import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  constrainStopAnchorToProtectedLevel, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -23,8 +23,6 @@ import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRang
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
-import { classifySetupQuality } from "./setup-quality";
-import { classifyMarketRegime } from "./market-regime";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -50,28 +48,6 @@ export function nearestDirectionalTarget(
   );
   if (!valid.length) return null;
   return direction === "LONG" ? Math.min(...valid) : Math.max(...valid);
-}
-
-/** Prefer the nearest unswept opposing liquidity pool; only use structural levels when no pool exists. */
-export function selectDirectionalTp2(
-  pools: LiquidityPool[],
-  structuralCandidates: Array<{ price: number; source: "DEALING_RANGE" | "STRUCTURAL_SWING" }>,
-  entry: number,
-  direction: Direction,
-): { price: number; source: "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING"; liquidityTs?: number } | null {
-  if (!(entry > 0) || !Number.isFinite(entry)) return null;
-  const targetSide = direction === "LONG" ? "BSL" : "SSL";
-  const isBeyondEntry = (price: number) => direction === "LONG" ? price > entry : price < entry;
-  const liquidity = pools
-    .filter((pool) => pool.side === targetSide && !pool.swept && Number.isFinite(pool.price) && pool.price > 0 && isBeyondEntry(pool.price))
-    .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price);
-  if (liquidity.length) {
-    return { price: liquidity[0].price, source: "UNSWEPT_LIQUIDITY", liquidityTs: liquidity[0].ts };
-  }
-  const structural = structuralCandidates
-    .filter((candidate) => Number.isFinite(candidate.price) && candidate.price > 0 && isBeyondEntry(candidate.price))
-    .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price);
-  return structural.length ? { price: structural[0].price, source: structural[0].source } : null;
 }
 
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
@@ -304,7 +280,6 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
-    setupQuality: classifySetupQuality({ modules: res.confluence.modules, poiStatus: res.poi.status, ltfTrigger: res.ltfTrigger ?? "NONE", setupState: res.setupState, score: total, threshold: res.confluence.threshold }),
     winRateProjection: Math.min(95, 40 + total * 0.55),
     criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
@@ -344,13 +319,36 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       direction,
       ts: validOB.candle.ts,
     };
-    // IDM is intentionally not precomputed on HTF. evaluateSetup1 derives
-    // the instructional internal pivot independently on each native MTF/LTF feed.
+        // Calculate first internal pullback pivot after displacement (Diagram 2); fallback to undefined
+    // so evaluateSetup1 extracts the genuine internal inducement pivot rather than the OB extreme.
+      let inducementPrice: number | undefined;
+    const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
+    if (obIdx >= 0) {
+      const feedAtr = atr(candles, 14);
+      // Aggressive Layer A level (FVG outer boundary or OB edge)
+      const layerA = validOB.fvg ? (direction === "LONG" ? validOB.fvg.top : validOB.fvg.bottom) : (direction === "LONG" ? validOB.high : validOB.low);
+      const maxBars = Math.min(candles.length - 1, obIdx + 12);
+      for (let i = obIdx + 2; i < maxBars; i++) {
+        const p = candles[i - 1], c = candles[i], n = candles[i + 1];
+        if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low >= validOB.low) {
+          if (c.low <= layerA + feedAtr * 0.5) {
+            inducementPrice = c.low;
+            break;
+          }
+        } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high <= validOB.high) {
+          if (c.high >= layerA - feedAtr * 0.5) {
+            inducementPrice = c.high;
+            break;
+          }
+        }
+      }
+    }
     return {
       ob,
       fvg,
       status: "VALID_PROTECTED",
       label,
+      inducementPrice,
     };
   }
   return buildPOI(candles, direction);
@@ -403,7 +401,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
-  const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
   const tfMap: Record<string, Candle[]> = {
@@ -629,7 +626,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
-    let safeAnchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY" | "PROTECTED_SWING" =
+    const safeAnchorSource =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? "SETUP_2_RAID_WICK"
       : ltfTrigger === "SCOB" && scob.anchor != null
@@ -649,13 +646,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
       ? ltfReactionExtreme
       : obExtreme;
-
-  // Structural invalidation takes precedence over a nearer POI/trigger wick:
-  // LONG stops must sit below the active protected low; SHORT stops above the protected high.
-  const protectedStopLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
-  const protectedConstrainedAnchor = constrainStopAnchorToProtectedLevel(direction, safeAnchor, protectedStopLevel);
-  if (protectedConstrainedAnchor !== safeAnchor) safeAnchorSource = "PROTECTED_SWING";
-  safeAnchor = protectedConstrainedAnchor;
 
   // Institutional Anchor Safety Guard (Diagram 12):
   // For SHORT: safeAnchor MUST sit at or above the highest entry level and OB high.
@@ -685,21 +675,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     stopLoss = Math.max(stopLoss, maxEntry + rb.total);
   }
 
-  const stopAudit = {
-    anchorPrice: safeAnchor,
-    anchorSource: safeAnchorSource,
-    atrBuffer: rb.atrBuffer,
-    spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
-    totalBuffer: rb.total,
-    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
-      ? protectedStopLevel
-      : undefined,
-    stopBeyondProtectedLevel: isStopBeyondProtectedLevel(direction, stopLoss, protectedStopLevel),
-    stopDistanceFromProtectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
-      ? Math.abs(stopLoss - protectedStopLevel)
-      : undefined,
-  };
-
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -711,8 +686,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-  // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -764,60 +738,31 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const marketFib = fibLevel(last.close, swingHigh, swingLow);
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
-  const entryZone = fibZone(entryFib);
   const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
-  // Premium/discount eligibility belongs to the executable limit entry, not
-  // the current market close. A SHORT limit at discount (or LONG at premium)
-  // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
-  const hasNativeTargetHistory = tpSource.length >= 30;
-  const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
-  const targetTimeframe = hasNativeTargetHistory
-    ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
-    : matrix.mtf;
+  const minTargetR = Math.max(riskAmount * 1.5, atr14 * 2);
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
-    majorSwingTarget(targetStructure, entryB, direction));
-  // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
-  // HTF for EXTREME), not on the unrelated checklist timeframe.
-  const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
+    majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
   const structuralCandidates = direction === "LONG"
-    ? [
-        { price: macroHigh, source: "DEALING_RANGE" as const },
-        { price: swingHigh, source: "STRUCTURAL_SWING" as const },
-        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
-      ]
-    : [
-        { price: macroLow, source: "DEALING_RANGE" as const },
-        { price: swingLow, source: "STRUCTURAL_SWING" as const },
-        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
-      ];
-  // Never skip a nearer unswept opposing pool just because it is closer than a
-  // reward threshold. The backtester should reject inadequate reward, not reach
-  // through real liquidity to manufacture a larger R multiple.
-  const selectedTarget = selectDirectionalTp2(targetPools, structuralCandidates, entryB, direction);
+    ? [macroHigh, swingHigh, bslPool?.price ?? NaN]
+    : [macroLow, swingLow, sslPool?.price ?? NaN];
+  // Do not extend TP beyond a nearer liquidity level just to manufacture a minimum R.
+  // Select the nearest opposing objective that still satisfies the minimum reward distance.
+  const structuralTarget = nearestDirectionalTarget(structuralCandidates, entryB, direction, minTargetR);
+  const validSwingTarget = nearestDirectionalTarget(
+    swingTarget == null ? [] : [swingTarget], entryB, direction, minTargetR,
+  );
   const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = selectedTarget?.price ??
+  const tp2 = structuralTarget ?? validSwingTarget ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
-  const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
-  // Preserve the existing internal TP1 scale-out, capped at 1.5R.
+    // Lock in TP1 at 1.0R to 1.5R internal structural banking target to trigger breakeven early
   const tp1 = direction === "LONG"
     ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
     : Math.max(entryB - (entryB - tp2) * 0.6, entryB - riskAmount * 1.5);
-  const targetAudit = {
-    tp1Source: "INTERNAL_SCALE" as const,
-    tp2Source,
-    targetTimeframe,
-    targetLiquidityTs: selectedTarget?.liquidityTs,
-    targetLiquidityPrice: selectedTarget?.source === "UNSWEPT_LIQUIDITY" ? selectedTarget.price : undefined,
-    availableOpposingPools: targetPools.filter((pool) =>
-      pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
-      (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
-    ).length,
-  };
   markProfilePhase("phase.riskAndTargets");
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
@@ -898,7 +843,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: premiumDiscountAligned,
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
-    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
+    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
@@ -1009,14 +954,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
   const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
-  const setupQuality = classifySetupQuality({
-    modules: confluence.modules,
-    poiStatus: poi.status,
-    ltfTrigger,
-    setupState,
-    score: confluence.total,
-    threshold: confluence.threshold,
-  });
   markProfilePhase("phase.resultAssembly");
 
   return {
@@ -1029,14 +966,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     entryAggressive: entryA,
     entryConservative: entryB,
     stopLoss,
-    stopAudit,
-    inducement: {
+        inducement: {
       price: setupModel === "SETUP_1_INDUCED_OB" && setup1.idm ? setup1.idm : (poi.inducementPrice ?? 0),
       state: (setupModel === "SETUP_1_INDUCED_OB" ? setup1.state === "AWAITING_LTF_CONFIRMATION" : sweep.swept) ? "swept" : "pending",
     },
     tp1,
     tp2,
-    targetAudit,
     bsl,
     ssl,
     bslDistancePct: distancePct(last.close, bsl),
@@ -1054,8 +989,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     checklist,
     confluence,
     rr,
-    setupQuality,
-    marketRegime,
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
