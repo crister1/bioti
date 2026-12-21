@@ -78,6 +78,19 @@ export function findProtectedBosIndex(
   return -1;
 }
 
+/** Check whether a pool was already swept between its formation and a later candidate. */
+export function wasPoolAlreadySwept(
+  side: "LOW" | "HIGH",
+  poolPrice: number,
+  laterMinimum: number,
+  laterMaximum: number,
+  tolerance: number,
+): boolean {
+  return side === "LOW"
+    ? poolPrice - laterMinimum >= tolerance
+    : laterMaximum - poolPrice >= tolerance;
+}
+
 /**
  * Track A (LOW) / Track B (HIGH):
  *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered
@@ -204,10 +217,8 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
           // The fallback pool must still be unswept immediately before this
           // candidate. Otherwise an old wick raid can be reused as fresh
           // liquidity for a later protected-level sequence.
-          const alreadyTaken = k + 1 < pi && (
-            side === "LOW"
-              ? pool - rangeMin(k + 1, pi - 1) >= tol
-              : rangeMax(k + 1, pi - 1) - pool >= tol
+          const alreadyTaken = k + 1 < pi && wasPoolAlreadySwept(
+            side, pool, rangeMin(k + 1, pi - 1), rangeMax(k + 1, pi - 1), tol
           );
           if (alreadyTaken) continue;
           for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
