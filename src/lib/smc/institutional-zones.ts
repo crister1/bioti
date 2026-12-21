@@ -99,7 +99,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
       const bodyMean = (obCandle.open + obCandle.close) / 2;
-      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow, bodyMean);
+      // Lifecycle starts immediately after the origin candle, not after BOS:
+      // a pre-confirmation midpoint close invalidates the candidate and an early
+      // mitigation must not be erased by waiting for structural confirmation.
+      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -146,7 +149,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
       const bodyMean = (obCandle.open + obCandle.close) / 2;
-      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow, bodyMean);
+      // Mirror the bullish lifecycle: pre-BOS invalidation/mitigation still counts.
+      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow, bodyMean);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",
