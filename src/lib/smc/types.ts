@@ -227,6 +227,17 @@ export interface AnalysisResult {
   };
   protectedLow?: number;
   protectedHigh?: number;
+  /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
+  stopAudit?: {
+    anchorPrice: number;
+    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY";
+    atrBuffer: number;
+    spreadBuffer: number;
+    totalBuffer: number;
+    protectedLevel?: number;
+    stopBeyondProtectedLevel: boolean | null;
+    stopDistanceFromProtectedLevel?: number;
+  };
   /** Estimated bid/ask spread used for SL padding and backtest friction. */
   spread?: number;
   slRoute?: 1 | 2;
