@@ -94,7 +94,14 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     const obCandle = candles[i];
     if (direction === "LONG") {
       // A bullish OB must be the final bearish candle before bullish displacement.
-      if (obCandle.close >= obCandle.open || confirmedLow < 0 || confirmedHigh < 0) continue;
+      // C2 must continue in the displacement direction; otherwise it is a later
+      // opposing candle and the candidate OB is not the final bearish origin.
+      if (
+        obCandle.close >= obCandle.open ||
+        candles[i + 1].close <= candles[i + 1].open ||
+        confirmedLow < 0 ||
+        confirmedHigh < 0
+      ) continue;
 
       const sweptLevel = candles[confirmedLow].low;
       if (obCandle.low >= sweptLevel - sweepTolerance(sweptLevel)) continue;
@@ -147,7 +154,14 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       });
     } else {
       // A bearish OB must be the final bullish candle before bearish displacement.
-      if (obCandle.close <= obCandle.open || confirmedHigh < 0 || confirmedLow < 0) continue;
+      // C2 must continue in the displacement direction; otherwise it is a later
+      // opposing candle and the candidate OB is not the final bullish origin.
+      if (
+        obCandle.close <= obCandle.open ||
+        candles[i + 1].close >= candles[i + 1].open ||
+        confirmedHigh < 0 ||
+        confirmedLow < 0
+      ) continue;
 
       const sweptLevel = candles[confirmedHigh].high;
       if (obCandle.high <= sweptLevel + sweepTolerance(sweptLevel)) continue;
