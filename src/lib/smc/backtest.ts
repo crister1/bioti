@@ -36,7 +36,6 @@ export interface BacktestTrade {
   ltfModel?: "SCOB" | "CHOCH_FVG" | "NONE";
   htfBias?: string;
   marketRegime?: AnalysisResult["marketRegime"];
-  setupQualityGrade?: AnalysisResult["setupQuality"]["grade"];
   biasTimeframe?: string;
   poiTrack?: string;
   poiStatus?: string;
@@ -435,7 +434,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluence: res.confluence.total,
       setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
       marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
-      setupQualityGrade: res.setupQuality?.grade,
       entry, sl, tp1, tp,
       status: "PENDING",
       htfBias: res.htfBias,
