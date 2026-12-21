@@ -518,7 +518,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
   const setup2PoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs)
+    ? ltfCandles.filter((c) => c.ts > raidTs && (choch.ts == null || c.ts <= choch.ts))
     : ltfCandles;
   const setup2PoiTapIndex = tappedPOIIndex(
     setup2PoiCandles, poi, poiTolerance, Math.max(0, setup2PoiCandles.length - 30),
@@ -551,7 +551,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
   const scob = profileStage(input, "scobEvaluation", () => evaluateScob(ltfCandles, direction, input.formingCandle));
   const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs)
+    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle1 == null || c.ts <= scob.candle1.ts))
     : ltfCandles;
   const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
   const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
