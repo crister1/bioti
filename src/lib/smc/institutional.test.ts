@@ -7,7 +7,7 @@ import {
   riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { runBacktest } from "./backtest";
-import { buildLiquidityPools } from "./liquidity";
+import { buildLiquidityPools, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { bestZone, detectSMCZones } from "./zones";
 import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
@@ -125,6 +125,21 @@ describe("POI zone tap and Rule 6 lifecycle", () => {
   });
 });
 
+describe("HTF-only protective liquidity beyond stop", () => {
+  it("detects an unswept HTF swing pool beyond the stop", () => {
+    const htf = [
+      mk(0, 96, 98, 94, 96),
+      mk(1, 96, 97, 92, 95),
+      mk(2, 95, 96, 89, 94), // confirmed HTF SSL pivot below LONG stop
+      mk(3, 94, 97, 93, 96),
+      mk(4, 96, 98, 94, 97),
+      mk(5, 97, 99, 95, 98),
+    ];
+    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG");
+    expect(beyond.some((pool) => pool.side === "SSL" && pool.price === 89 && !pool.swept)).toBe(true);
+  });
+});
+
 describe("Setup lifecycle identity", () => {
   it("distinguishes a genuinely new inducement sweep on the same POI", async () => {
     const { setupLifecycleKey } = await import("./backtest");
@@ -153,6 +168,28 @@ describe("Setup 1 and protected-level Setup 2", () => {
     inducementPrice: 100,
   };
 
+  it("uses the standard internal POI pullback pivot instead of an Entry A-proximity IDM", () => {
+    const poiWithoutEntryAnchoredIdm: POI = {
+      ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
+      fvg: { high: 102.5, low: 102, mid: 102.25, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected Low",
+    };
+    const feed = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6), // internal IDM pivot, well away from Entry A
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.19, 101.7), // strict sweep of the IDM
+      mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poiWithoutEntryAnchoredIdm, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
+    expect(result.idmTs).toBe(1);
+    expect(result.sweepTs).toBe(3);
+    expect(result.poiTapTs).toBe(4);
+  });
+
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
       mk(0, 101.5, 102, 101, 101.5),
@@ -175,6 +212,21 @@ describe("Setup 1 and protected-level Setup 2", () => {
       mk(4, 101.8, 102.2, 101.5, 101.9),
     ];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
+  });
+
+  it("does not reuse a liquidity sweep that occurred before the actual IDM pivot", () => {
+    const timestampedPoi: POI = { ...poi, inducementTs: 2 };
+    const feed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 101.5, 102, 99.999, 101.7), // earlier sweep must not count
+      mk(2, 101.5, 102, 100, 101.6),    // IDM pivot
+      mk(3, 101.8, 102.5, 99.999, 102.2), // valid later sweep
+      mk(4, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M5", candles: feed }], timestampedPoi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idmTs).toBe(2);
+    expect(result.sweepTs).toBe(3);
   });
 
   it("accepts a protected-low raid without any Extreme OB zone", () => {

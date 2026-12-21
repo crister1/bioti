@@ -411,30 +411,28 @@ export function evaluateSetup1(
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
         let idm = poi.inducementPrice;
+    let idmTs = poi.inducementTs;
     let idmIdx = -1;
         if (idm == null || !Number.isFinite(idm)) {
-      // Inducement: any swing that touched or almost touched the aggressive Layer A OB (FVG / outer edge)
-      const layerA = poi.fvg
-        ? (direction === "LONG" ? poi.fvg.high : poi.fvg.low)
-        : (direction === "LONG" ? poi.ob.high : poi.ob.low);
+      // Standard instructional IDM: first genuine internal pullback pivot
+      // after the POI origin, bounded by the POI structure. Do not anchor it
+      // to Entry A / the FVG outer boundary.
       const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
       for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
         const prev = c[i - 1];
         const cur = c[i];
         const next = c[i + 1];
         if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
-          if (cur.low <= layerA + pip * 10) {
-            idm = cur.low;
-            idmIdx = i;
-            break;
-          }
+          idm = cur.low;
+          idmIdx = i;
+          idmTs = cur.ts;
+          break;
         }
         if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
-          if (cur.high >= layerA - pip * 10) {
-            idm = cur.high;
-            idmIdx = i;
-            break;
-          }
+          idm = cur.high;
+          idmIdx = i;
+          idmTs = cur.ts;
+          break;
         }
       }
         }
@@ -446,10 +444,12 @@ export function evaluateSetup1(
         const next = c[i + 1];
         if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && Math.abs(cur.low - idm) <= pip * 2) {
           idmIdx = i;
+          idmTs = cur.ts;
           break;
         }
         if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && Math.abs(cur.high - idm) <= pip * 2) {
           idmIdx = i;
+          idmTs = cur.ts;
           break;
         }
       }
@@ -459,7 +459,8 @@ export function evaluateSetup1(
     // Bind this setup to ONE inducement instance. Its first qualifying sweep is
     // consumed by the first subsequent POI interaction; later candles cannot keep
     // reusing the old sweep as a fresh setup.
-    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : Math.max(startIdx + 1, 1);
+    const firstAfterIdmTs = idmTs != null ? c.findIndex((bar) => bar.ts > idmTs!) : -1;
+    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : firstAfterIdmTs >= 0 ? firstAfterIdmTs : idmTs != null ? c.length : Math.max(startIdx + 1, 1);
     let sweepTs: number | undefined;
     let poiTapTs: number | undefined;
     for (let i = sweepStart; i < c.length; i++) {
@@ -479,7 +480,7 @@ export function evaluateSetup1(
             state: "AWAITING_LTF_CONFIRMATION",
             idm,
             idmTf: feed.tf,
-            idmTs: idmIdx >= 0 ? c[idmIdx].ts : undefined,
+            idmTs,
             sweepTs,
             poiTapTs,
             detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${poiTapTs}`,

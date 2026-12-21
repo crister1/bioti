@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -344,27 +344,24 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       direction,
       ts: validOB.candle.ts,
     };
-        // Calculate first internal pullback pivot after displacement (Diagram 2); fallback to undefined
-    // so evaluateSetup1 extracts the genuine internal inducement pivot rather than the OB extreme.
-      let inducementPrice: number | undefined;
+        // Standard instructional IDM: the first genuine internal pullback pivot
+    // after the OB displacement, inside the POI structure. It is NOT anchored to
+    // the aggressive Entry A / FVG boundary or an ATR-distance from Entry A.
+    let inducementPrice: number | undefined;
+    let inducementTs: number | undefined;
     const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
     if (obIdx >= 0) {
-      const feedAtr = atr(candles, 14);
-      // Aggressive Layer A level (FVG outer boundary or OB edge)
-      const layerA = validOB.fvg ? (direction === "LONG" ? validOB.fvg.top : validOB.fvg.bottom) : (direction === "LONG" ? validOB.high : validOB.low);
       const maxBars = Math.min(candles.length - 1, obIdx + 12);
       for (let i = obIdx + 2; i < maxBars; i++) {
         const p = candles[i - 1], c = candles[i], n = candles[i + 1];
         if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low >= validOB.low) {
-          if (c.low <= layerA + feedAtr * 0.5) {
-            inducementPrice = c.low;
-            break;
-          }
+          inducementPrice = c.low;
+          inducementTs = c.ts;
+          break;
         } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high <= validOB.high) {
-          if (c.high >= layerA - feedAtr * 0.5) {
-            inducementPrice = c.high;
-            break;
-          }
+          inducementPrice = c.high;
+          inducementTs = c.ts;
+          break;
         }
       }
     }
@@ -374,6 +371,7 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       status: "VALID_PROTECTED",
       label,
       inducementPrice,
+      inducementTs,
     };
   }
   return buildPOI(candles, direction);
@@ -734,7 +732,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-  const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
+  // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -916,7 +915,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: premiumDiscountAligned,
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
-    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
+    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
 
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept

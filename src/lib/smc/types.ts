@@ -54,6 +54,8 @@ export interface POI {
   status: POIStatus;
   label: "Protected Low" | "Protected High" | "Inducement";
   inducementPrice?: number;
+  /** Timestamp of the standard internal IDM pivot, retained across HTF→MTF/LTF feeds. */
+  inducementTs?: number;
 }
 
 export interface CHoCHResult {
