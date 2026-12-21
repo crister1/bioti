@@ -18,6 +18,7 @@ import {
   validateProtectedLevels, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
+import { validateExternalProtectedLevels } from "./external-liquidity";
 import { calculateDealingRange, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
@@ -379,7 +380,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       extremePois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "SHORT")) },
       extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
       decLevels: profileStage(input, "protectedLevelValidation", () => validateProtectedLevels(views.mtf)),
-      extLevels: profileStage(input, "protectedLevelValidation", () => validateProtectedLevels(extremeSrc)),
+      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }

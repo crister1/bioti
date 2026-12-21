@@ -58,9 +58,9 @@ export interface ProtectedLevels {
  *  2. Entry origin: the swing's wick tip.
  *  3. Displacement: a later candle BODY CLOSE beyond the nearest prior opposite swing (BOS),
  *     before the origin is violated.
- *  4. Swept+BOS → PROTECTED_*. Ordered candidate retention: if the latest protected level is
- *     closed through, fall back to the previous intact one, then to the external dealing-range
- *     anchor (the most extreme BOS-origin swing still intact). Everything else is ENGINEERED_LIQUIDITY.
+ *  4. Only a candidate that was both swept and followed by BOS can become PROTECTED_*.
+ *     If the latest protected level is closed through, retain the previous intact swept+BOS
+ *     candidate. An unswept BOS origin is never promoted to a protected level.
  */
 const REJECT_BARS = 3;
 export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
@@ -138,7 +138,6 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       side === "LOW" ? suffixCloseMin[from] < price : suffixCloseMax[from] > price;
 
     const protectedC: StructuralLevel[] = [];
-    const bosOrigins: StructuralLevel[] = [];
 
     for (const pi of pivots) {
       const tip = ext(candles[pi]);
@@ -206,22 +205,14 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
 
       if (prot) protectedC.push(lvl);
       else out.engineered.push(lvl);
-      if (bos) bosOrigins.push(lvl);
     }
 
     // 4. Retain latest intact confirmed structural level
     const intactProtected = protectedC.filter((l) => !closedThrough(l.index + 1, l.price));
-    const intactBos = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
 
-    const latestProtected = intactProtected.length ? intactProtected[intactProtected.length - 1] : undefined;
-    const latestBos = intactBos.length ? intactBos[intactBos.length - 1] : undefined;
-
-    let active: StructuralLevel | undefined;
-    if (latestProtected && latestBos) {
-      active = latestProtected.index >= latestBos.index ? latestProtected : latestBos;
-    } else {
-      active = latestProtected ?? latestBos;
-    }
+    const active: StructuralLevel | undefined = intactProtected.length
+      ? intactProtected[intactProtected.length - 1]
+      : undefined;
 
     if (!active) return undefined;
 
