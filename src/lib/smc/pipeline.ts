@@ -9,7 +9,7 @@ import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver
 import { scoreConfluence, CONFLUENCE_THRESHOLD, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
-import { resolveBias, type BiasResult } from "./bias";
+import { resolveBias, structuralBias, type BiasResult } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
@@ -505,6 +505,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
   const choch = profileStage(input, "chochDirectional", () => detectCHoCH(ltfCandles, direction, mode));
+  // Setup 1 SCOB can substitute for CHoCH only when confirmed LTF structure aligns with the POI.
+  const ltfStructuralBias = profileStage(input, "ltfStructuralBias", () => structuralBias(ltfCandles, matrix.ltf));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
   const latestChoch = profileStage(input, "chochLatestBothDirections", () => detectLatestCHoCH(ltfCandles, mode));
@@ -589,7 +591,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (setupReady && conservativeObTapped && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
       ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTapped && chochQualified && !setup2PoiInvalidated &&
+  } else if (setupReady && conservativeObTapped && !setup2PoiInvalidated &&
+      (chochQualified || (setupModel === "SETUP_1_INDUCED_OB" && ltfStructuralBias.dir === poi.ob.direction)) &&
       (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
   }
