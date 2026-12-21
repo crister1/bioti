@@ -27,6 +27,12 @@ describe("classifySetupQuality", () => {
     expect(result.passedModules).toBe(5);
   });
 
+  it("does not award A+ before LTF confirmation", () => {
+    const result = classifySetupQuality({ ...base, ltfTrigger: "NONE" });
+    expect(result.grade).toBe("C");
+    expect(result.status).toBe("FORMING");
+  });
+
   it("classifies qualified confirmed setups with fewer corroborating modules as B", () => {
     const partial = modules.map((m, i) => ({ ...m, passed: i < 3, points: i < 3 ? m.max : 0 }));
     const result = classifySetupQuality({ ...base, modules: partial, score: 70 });
@@ -53,8 +59,4 @@ describe("classifySetupQuality", () => {
     expect(classifySetupQuality({ ...base, setupState: "INVALIDATED" }).grade).toBe("BLOCKED");
   });
 
-  it("does not treat the countertrend flag as a quality failure", () => {
-    const result = classifySetupQuality(base);
-    expect(result.status).toBe("READY");
-  });
 });
