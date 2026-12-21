@@ -345,7 +345,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         assetType: opts.assetType,
         structureCache,
         profile: smcProfile,
-        });
+      });
     } catch (error) {
       // This is an expected data-coverage condition, not a broken strategy calculation.
       // Skip only this historical cutoff and keep evaluating the remaining real candles.
