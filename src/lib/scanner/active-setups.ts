@@ -45,7 +45,8 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
   const { data: auth } = await supabase.auth.getUser();
   const userId = auth.user?.id;
   if (!userId) return null;
-  const { data, error } = await supabase
+  const client = supabase as any;
+  const { data, error } = await client
     .from("active_setups")
     .upsert(
       {
