@@ -4,12 +4,12 @@ export interface ConfluenceModuleInput {
   points: number;
   max: number;
   passed: boolean;
-  detail?: string;
 }
 export interface ChecklistInput {
   key: string;
   label: string;
   passed: boolean;
+  detail?: string;
 }
 export interface ConfluenceDiagnostics {
   evaluations: number;
