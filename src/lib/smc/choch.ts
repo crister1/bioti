@@ -1,165 +1,108 @@
 import type { Candle, CHoCHResult, Direction, Mode } from "./types";
 import { findSwings } from "./liquidity";
-import { detectLiquiditySweep } from "./sweep";
-import { structureLevelDepth, structurePointDepth } from "./structure-depth";
+import { structurePointDepth } from "./structure-depth";
 
-/**
- * FREQUENCY MODE (diagram 2) — Signature A: wick-only liquidity raid of the range extreme.
- * Signature B: a BODY CLOSE through the EXACT minor swing that immediately preceded the raid.
- * A close through any other internal minor level (diagram 3) is NOT a CHoCH.
- */
-function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
-  const sweep = detectLiquiditySweep(candles, direction);
-  if (!sweep.swept || sweep.index == null) {
-    return { valid: false, validationType: "NONE", message: "Whales haven't raided the honey pot yet" };
-  }
-  const preRaidOpposite = sweep.preRaidMinor;
-  if (preRaidOpposite == null) {
-    return { valid: false, validationType: "NONE", preRaidLevel: sweep.level, sweepPrice: sweep.price, message: "No pre-raid minor level" };
-  }
-
-  // SHALLOW STRUCTURE FILTER — breaking a micro pullback is a trap, not a CHoCH.
-  const depth = structureLevelDepth(candles, preRaidOpposite, direction === "SHORT" ? "HL" : "LH", sweep.index);
-  if (!depth.isValidForChoch) {
-    return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: `Invalid CHoCH — ${depth.reason}` };
-  }
-
-  for (let i = sweep.index + 1; i < candles.length; i++) {
-    const c = candles[i];
-    // Strict body close beyond the pre-raid minor level — a wick through it is only a sweep.
-    if (direction === "SHORT" && c.close < preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid", index: i, ts: c.ts, direction };
-    }
-    if (direction === "LONG" && c.close > preRaidOpposite) {
-      return { valid: true, validationType: "BODY_CHOCH_FREQUENCY", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "A+ still valid", index: i, ts: c.ts, direction };
-    }
-  }
-  return { valid: false, validationType: "NONE", preRaidLevel: preRaidOpposite, sweepPrice: sweep.price, message: "Sweep locked, awaiting body close" };
-}
-
-/**
- * "No wick blocking" break test.
- * The breaking candle must (a) be a real directional body candle, and
- * (b) close fully beyond the level — never merely wick through it.
- */
+/** A CHoCH break requires a directional candle body to close beyond the protected flip level. */
 function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
-  if (dir === "SHORT") return c.close < c.open && c.close < level;
-  return c.close > c.open && c.close > level;
+  return dir === "SHORT"
+    ? c.close < c.open && c.close < level
+    : c.close > c.open && c.close > level;
 }
 
 /**
- * STRICT MODE (diagram 1).
- *
- * Bearish path:
- *  1. Find the MOST RECENT bullish BOS — a body close above a prior swing high.
- *  2. The valid Higher Low is the lowest wick of the pullback phase that produced that BOS
- *     (between the broken swing high and the breaking candle). Internal minor lows printed
- *     later never qualify (diagram 3 = invalid).
- *  3. Bearish CHoCH triggers only on a subsequent BODY CLOSE below that valid_HL_price.
- *     A wick below it with a close back above is a Liquidity Sweep, not a CHoCH.
- *
- * Bullish path is the exact mirror (valid_LH_price after the most recent bearish BOS).
+ * Structural CHoCH, independent of mode:
+ * LONG: confirmed bearish BOS/LL -> post-LL retracement LH -> bullish body close above LH.
+ * SHORT: confirmed bullish BOS/HH -> post-HH retracement HL -> bearish body close below HL.
+ * A wick-only break never confirms. The pullback level must be formed AFTER the LL/HH.
  */
-function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
+function chochStructural(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
 
-  if (direction === "SHORT") {
-    // 1. Most recent bullish BOS: candle body closes ABOVE prior swing high, forming/confirming the Higher High (HH)
-    let bos: { swing: number; at: number } | null = null;
-    for (const h of highs) {
-      const level = candles[h].high;
-      for (let i = h + 1; i < candles.length; i++) {
-        if (bodyBreaks(candles[i], level, "LONG")) {
-          if (!bos || i > bos.at) bos = { swing: h, at: i };
+  if (direction === "LONG") {
+    let lowerLow: { swing: number; at: number } | null = null;
+    for (const swing of lows) {
+      const level = candles[swing].low;
+      for (let i = swing + 1; i < candles.length; i++) {
+        if (bodyBreaks(candles[i], level, "SHORT")) {
+          if (!lowerLow || i > lowerLow.at) lowerLow = { swing, at: i };
           break;
         }
       }
     }
-    if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bullish BOS — no valid Higher Low locked yet" };
+    if (!lowerLow) return { valid: false, validationType: "NONE", message: "No confirmed Lower Low — waiting for bearish body close below a prior swing low" };
 
-    // 2. Lock the valid Higher Low (HL) that produced the run to that Higher High
-    let validHL = Infinity;
-    let validHLIdx = -1;
-    for (let j = bos.swing + 1; j <= bos.at; j++) {
-      if (candles[j].low < validHL) { validHL = candles[j].low; validHLIdx = j; }
-    }
-    if (!Number.isFinite(validHL) || validHLIdx === -1) {
-      const priorLows = lows.filter((l) => l < bos.at);
-      if (priorLows.length > 0) {
-        const lastL = priorLows[priorLows.length - 1];
-        validHL = candles[lastL].low;
-        validHLIdx = lastL;
+    // The LH must form after the LL. Exclude both the LL candle and the candidate break candle.
+    for (let i = lowerLow.at + 2; i < candles.length; i++) {
+      let lh = -Infinity;
+      let lhIdx = -1;
+      for (let j = lowerLow.at + 1; j < i; j++) {
+        if (candles[j].high > lh) { lh = candles[j].high; lhIdx = j; }
+      }
+      if (lhIdx < 0) continue;
+      const depth = structurePointDepth(candles, lhIdx, "LH");
+      if (!depth.isValidForChoch) continue;
+      if (bodyBreaks(candles[i], lh, "LONG")) {
+        return {
+          valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: lh,
+          message: "Bullish CHoCH — Lower Low formed, post-LL Lower High broken by bullish body close",
+          index: i, ts: candles[i].ts, direction,
+        };
       }
     }
-    if (!Number.isFinite(validHL)) return { valid: false, validationType: "NONE", message: "No valid Higher Low locked yet" };
-
-    // SHALLOW STRUCTURE FILTER
-    const hlDepth = structurePointDepth(candles, validHLIdx, "HL");
-    if (!hlDepth.isValidForChoch) {
-      return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: `Invalid CHoCH — ${hlDepth.reason}` };
-    }
-
-    // 3. Bearish CHoCH: Candle body closes BELOW the valid Higher Low (HL)
-    for (let i = bos.at + 1; i < candles.length; i++) {
-      if (bodyBreaks(candles[i], validHL, "SHORT")) {
-        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low", index: i, ts: candles[i].ts, direction };
-      }
-    }
-    return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: "Valid HL locked — awaiting body close below it" };
+    const pullback = candles.slice(lowerLow.at + 1);
+    const lh = pullback.reduce((best, c) => Math.max(best, c.high), -Infinity);
+    return {
+      valid: false, validationType: "NONE",
+      ...(Number.isFinite(lh) ? { preRaidLevel: lh } : {}),
+      message: "Lower Low confirmed — waiting for a post-LL Lower High and bullish body close above it",
+    };
   }
 
-  // 1. Most recent bearish BOS: candle body closes BELOW prior swing low, forming/confirming the Lower Low (LL)
-  let bos: { swing: number; at: number } | null = null;
-  for (const l of lows) {
-    const level = candles[l].low;
-    for (let i = l + 1; i < candles.length; i++) {
-      if (bodyBreaks(candles[i], level, "SHORT")) {
-        if (!bos || i > bos.at) bos = { swing: l, at: i };
+  let higherHigh: { swing: number; at: number } | null = null;
+  for (const swing of highs) {
+    const level = candles[swing].high;
+    for (let i = swing + 1; i < candles.length; i++) {
+      if (bodyBreaks(candles[i], level, "LONG")) {
+        if (!higherHigh || i > higherHigh.at) higherHigh = { swing, at: i };
         break;
       }
     }
   }
-  if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bearish BOS — no valid Lower High locked yet" };
+  if (!higherHigh) return { valid: false, validationType: "NONE", message: "No confirmed Higher High — waiting for bullish body close above a prior swing high" };
 
-  // 2. Lock the valid Lower High (LH) that produced the run to that Lower Low
-  let validLH = -Infinity;
-  let validLHIdx = -1;
-  for (let j = bos.swing + 1; j <= bos.at; j++) {
-    if (candles[j].high > validLH) { validLH = candles[j].high; validLHIdx = j; }
-  }
-  if (!Number.isFinite(validLH) || validLHIdx === -1) {
-    const priorHighs = highs.filter((h) => h < bos.at);
-    if (priorHighs.length > 0) {
-      const lastH = priorHighs[priorHighs.length - 1];
-      validLH = candles[lastH].high;
-      validLHIdx = lastH;
+  // The HL must form after the HH. Exclude both the HH candle and the candidate break candle.
+  for (let i = higherHigh.at + 2; i < candles.length; i++) {
+    let hl = Infinity;
+    let hlIdx = -1;
+    for (let j = higherHigh.at + 1; j < i; j++) {
+      if (candles[j].low < hl) { hl = candles[j].low; hlIdx = j; }
+    }
+    if (hlIdx < 0) continue;
+    const depth = structurePointDepth(candles, hlIdx, "HL");
+    if (!depth.isValidForChoch) continue;
+    if (bodyBreaks(candles[i], hl, "SHORT")) {
+      return {
+        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: hl,
+        message: "Bearish CHoCH — Higher High formed, post-HH Higher Low broken by bearish body close",
+        index: i, ts: candles[i].ts, direction,
+      };
     }
   }
-  if (!Number.isFinite(validLH)) return { valid: false, validationType: "NONE", message: "No valid Lower High locked yet" };
-
-  const lhDepth = structurePointDepth(candles, validLHIdx, "LH");
-  if (!lhDepth.isValidForChoch) {
-    return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: `Invalid CHoCH — ${lhDepth.reason}` };
-  }
-
-  // 3. Bullish CHoCH: Candle body closes ABOVE the valid Lower High (LH)
-  for (let i = bos.at + 1; i < candles.length; i++) {
-    if (bodyBreaks(candles[i], validLH, "LONG")) {
-      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High", index: i, ts: candles[i].ts, direction };
-    }
-  }
-  return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: "Valid LH locked — awaiting body close above it" };
-      }
-
-export function detectCHoCH(candles: Candle[], direction: Direction, mode: Mode): CHoCHResult {
-  if (candles.length < 20) return { valid: false, validationType: "NONE", message: "Insufficient candles" };
-  return mode === "frequency" ? chochFrequency(candles, direction) : chochStrict(candles, direction);
+  const pullback = candles.slice(higherHigh.at + 1);
+  const hl = pullback.reduce((best, c) => Math.min(best, c.low), Infinity);
+  return {
+    valid: false, validationType: "NONE",
+    ...(Number.isFinite(hl) ? { preRaidLevel: hl } : {}),
+    message: "Higher High confirmed — waiting for a post-HH Higher Low and bearish body close below it",
+  };
 }
 
-/**
- * Most recent CHoCH of EITHER direction. Used to reject a bias-direction CHoCH that has
- * since been superseded by an opposing CHoCH printed on the same bias.
- */
+export function detectCHoCH(candles: Candle[], direction: Direction, _mode: Mode): CHoCHResult {
+  if (candles.length < 20) return { valid: false, validationType: "NONE", message: "Insufficient candles" };
+  return chochStructural(candles, direction);
+}
+
+/** Most recent CHoCH of either direction, used to reject a superseded directional break. */
 export function detectLatestCHoCH(candles: Candle[], mode: Mode): CHoCHResult {
   const long = detectCHoCH(candles, "LONG", mode);
   const short = detectCHoCH(candles, "SHORT", mode);
