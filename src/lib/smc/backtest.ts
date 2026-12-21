@@ -217,6 +217,15 @@ export interface BacktestResult {
     winRate: number;
     netR: number;
     avgR: number;
+    executionRejections: {
+      invalidRisk: number;
+      entryDistance: number;
+      stopGeometry: number;
+      targetReward: number;
+      friction: number;
+      directionalGeometry: number;
+    };
+    candidateOutcomes: Array<{ ts: number; status: BacktestSetupDiagnostic["status"]; detail?: string }>;
   };
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
