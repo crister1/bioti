@@ -451,7 +451,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   if (extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
       extS2.raidExtreme != null && extS2.raidTs != null) {
-    const zone = profileStage(input, "latestZone", () => latestZoneBefore(extremeSrc, direction, extS2.raidTs!));
+    const zone = profileStage(input, "latestZone", () => latestZoneBefore(views.htf, direction, extS2.raidTs!));
     if (zone) {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       setupState = extS2.state;
