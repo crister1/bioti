@@ -491,11 +491,17 @@ function ChartPage() {
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
               <div className="mt-2 rounded-lg border border-border/60 p-2 text-[10px] text-muted-foreground">
-                <p className="font-medium text-foreground">Qualified setup execution filters</p>
+                <p className="font-medium text-foreground">Pre-qualification rejection funnel</p>
+                <p>
+                  Confluence below threshold: {backtest.rejectedConfluence ?? 0} · HTF-bias rule: {backtest.rejectedHtfBias ?? 0} ·
+                  Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH/SCOB: {backtest.rejectedPrematureLtf ?? 0} ·
+                  POI tap/chronology: {backtest.rejectedPoiTap ?? 0} · Duplicate/consumed setup: {backtest.rejectedDuplicateSetup ?? 0}
+                </p>
+                <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
                   Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
                   Target reward/distance: {backtest.rejectedTargetReward ?? 0} · Friction: {backtest.rejectedFriction ?? 0} ·
-                  Invalid geometry: {backtest.filteredSetups}
+                  Invalid risk: {backtest.rejectedInvalidRisk ?? 0} · Wrong-side stop/target: {backtest.rejectedDirectionalGeometry ?? 0}
                 </p>
                 <details className="mt-1">
                   <summary className="cursor-pointer text-foreground">
