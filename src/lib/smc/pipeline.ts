@@ -23,6 +23,7 @@ import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRang
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
+import { classifySetupQuality } from "./setup-quality";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -302,6 +303,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
+    setupQuality: classifySetupQuality({ modules: res.confluence.modules, poiStatus: res.poi.status, ltfTrigger: res.ltfTrigger ?? "NONE", setupState: res.setupState, score: total, threshold: res.confluence.threshold }),
     winRateProjection: Math.min(95, 40 + total * 0.55),
     criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
@@ -1023,6 +1025,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
   const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
+  const setupQuality = classifySetupQuality({
+    modules: confluence.modules,
+    poiStatus: poi.status,
+    ltfTrigger,
+    setupState,
+    score: confluence.total,
+    threshold: confluence.threshold,
+  });
   markProfilePhase("phase.resultAssembly");
 
   return {
@@ -1060,6 +1070,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     checklist,
     confluence,
     rr,
+    setupQuality,
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
