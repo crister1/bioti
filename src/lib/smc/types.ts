@@ -156,6 +156,14 @@ export interface AnalysisResult {
   inducement: { price: number; state: "pending" | "swept" };
   tp1: number;
   tp2: number;
+  /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */
+  targetAudit?: {
+    tp1Source: "INTERNAL_SCALE";
+    tp2Source: "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK";
+    targetLiquidityTs?: number;
+    targetLiquidityPrice?: number;
+    availableOpposingPools: number;
+  };
   bsl: number;
   ssl: number;
   bslDistancePct: number;
