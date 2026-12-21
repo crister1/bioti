@@ -138,7 +138,6 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       side === "LOW" ? suffixCloseMin[from] < price : suffixCloseMax[from] > price;
 
     const protectedC: StructuralLevel[] = [];
-    const bosOrigins: StructuralLevel[] = [];
 
     for (const pi of pivots) {
       const tip = ext(candles[pi]);
@@ -206,12 +205,10 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
 
       if (prot) protectedC.push(lvl);
       else out.engineered.push(lvl);
-      if (bos) bosOrigins.push(lvl);
     }
 
     // 4. Retain latest intact confirmed structural level
     const intactProtected = protectedC.filter((l) => !closedThrough(l.index + 1, l.price));
-    const intactBos = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
 
     const active: StructuralLevel | undefined = intactProtected.length
       ? intactProtected[intactProtected.length - 1]
