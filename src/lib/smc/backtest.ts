@@ -206,6 +206,18 @@ export interface BacktestResult {
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
   /** Per-module, score-distribution and checklist failure counts across every scored candle. */
   confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
+  /** Counterfactual Strict-mode outcomes for below-threshold candles where Core SMC passed. */
+  coreSMCShadow?: {
+    candidateEvaluations: number;
+    qualifiedSetups: number;
+    trades: number;
+    wins: number;
+    losses: number;
+    noFills: number;
+    winRate: number;
+    netR: number;
+    avgR: number;
+  };
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
   /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
@@ -238,7 +250,7 @@ export interface BacktestOptions {
   minNetTargetR?: number;
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
-  requirePoiReach?: boolean;
+  requirePoiReach?: boolean;\n  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */\n  shadowCoreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -388,7 +400,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules[module.key] = stat;
     }
     recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
-    if (res.confluence.total < CONFLUENCE_THRESHOLD) { rejectedConfluence++; continue; }
+    const coreSMCPassed = res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed) ?? false;
+    if (opts.shadowCoreSMCOnly) {
+      // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
+      if (res.confluence.total >= CONFLUENCE_THRESHOLD || !coreSMCPassed) { rejectedConfluence++; continue; }
+    } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
+      rejectedConfluence++;
+      continue;
+    }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
