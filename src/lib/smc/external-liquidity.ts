@@ -1,10 +1,29 @@
 import type { Candle } from "./types";
-import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, type ProtectedLevels, type StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, wasPoolAlreadySwept, type ProtectedLevels, type StructuralLevel } from "./institutional";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
   if (!(price > 0) || !Number.isFinite(price)) return 0.0001;
   return Math.pow(10, Math.floor(Math.log10(price)) - 4);
+}
+
+/** Whether an external liquidity pool was raided before the candidate pivot formed. */
+export function externalPoolWasAlreadySwept(
+  candles: Candle[],
+  side: "LOW" | "HIGH",
+  poolPrice: number,
+  poolIndex: number,
+  candidateIndex: number,
+  tolerance: number,
+): boolean {
+  if (poolIndex + 1 >= candidateIndex) return false;
+  let laterMinimum = Infinity;
+  let laterMaximum = -Infinity;
+  for (let i = poolIndex + 1; i < candidateIndex; i++) {
+    laterMinimum = Math.min(laterMinimum, candles[i].low);
+    laterMaximum = Math.max(laterMaximum, candles[i].high);
+  }
+  return wasPoolAlreadySwept(side, poolPrice, laterMinimum, laterMaximum, tolerance);
 }
 
 /**
@@ -51,6 +70,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         const priorIndex = pivots[q];
         if (priorIndex < start) continue;
         const pool = priceAt(priorIndex);
+        if (externalPoolWasAlreadySwept(candles, side, pool, priorIndex, index, tolerance)) continue;
         const isRangeExtreme = side === "LOW"
           ? pool <= externalExtreme(start, index - 1) + tolerance
           : pool >= externalExtreme(start, index - 1) - tolerance;
@@ -69,6 +89,9 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
           const poolB = priceAt(pivots[r]);
           if (Math.abs(poolA - poolB) > tolerance) continue;
           const pool = (poolA + poolB) / 2;
+          // The pool becomes established at the later of its two pivots.
+          const poolFormedAt = Math.max(pivots[r], pivots[q]);
+          if (externalPoolWasAlreadySwept(candles, side, pool, poolFormedAt, index, tolerance)) continue;
           const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
           if (breached) { sweptEqualPool = true; sweptPoolPrice = pool; break; }
         }
