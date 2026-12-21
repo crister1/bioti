@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  constrainStopAnchorToProtectedLevel, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -626,7 +626,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
-    const safeAnchorSource =
+    let safeAnchorSource =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? "SETUP_2_RAID_WICK"
       : ltfTrigger === "SCOB" && scob.anchor != null
@@ -646,6 +646,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
       ? ltfReactionExtreme
       : obExtreme;
+
+  // Structural invalidation takes precedence over a nearer POI/trigger wick:
+  // LONG stops must sit below the active protected low; SHORT stops above the protected high.
+  const protectedStopLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+  const protectedConstrainedAnchor = constrainStopAnchorToProtectedLevel(direction, safeAnchor, protectedStopLevel);
+  if (protectedConstrainedAnchor !== safeAnchor) safeAnchorSource = "PROTECTED_SWING";
+  safeAnchor = protectedConstrainedAnchor;
 
   // Institutional Anchor Safety Guard (Diagram 12):
   // For SHORT: safeAnchor MUST sit at or above the highest entry level and OB high.
@@ -674,6 +681,21 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   } else {
     stopLoss = Math.max(stopLoss, maxEntry + rb.total);
   }
+
+  const stopAudit = {
+    anchorPrice: safeAnchor,
+    anchorSource: safeAnchorSource,
+    atrBuffer: rb.atrBuffer,
+    spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
+    totalBuffer: rb.total,
+    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
+      ? protectedStopLevel
+      : undefined,
+    stopBeyondProtectedLevel: isStopBeyondProtectedLevel(direction, stopLoss, protectedStopLevel),
+    stopDistanceFromProtectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
+      ? Math.abs(stopLoss - protectedStopLevel)
+      : undefined,
+  };
 
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
@@ -966,7 +988,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     entryAggressive: entryA,
     entryConservative: entryB,
     stopLoss,
-        inducement: {
+    stopAudit,
+    inducement: {
       price: setupModel === "SETUP_1_INDUCED_OB" && setup1.idm ? setup1.idm : (poi.inducementPrice ?? 0),
       state: (setupModel === "SETUP_1_INDUCED_OB" ? setup1.state === "AWAITING_LTF_CONFIRMATION" : sweep.swept) ? "swept" : "pending",
     },
