@@ -397,6 +397,12 @@ describe("4-Candle SCOB sequence", () => {
     expect(r.entry).toBe(100);
     expect(r.anchor).toBe(100.501);
   });
+  it("requires the exact C2 candle to overlap the active POI", () => {
+    // The bearish C2 range is 100.000–100.501.
+    expect(evaluateScob(bearClosed, "SHORT", undefined, { high: 100.1, low: 99.9 }).phase).toBe("PRE_ENTRY");
+    expect(evaluateScob(bearClosed, "SHORT", undefined, { high: 102, low: 101 }).phase).toBe("NONE");
+    expect(evaluateScob(bearClosed, "SHORT", undefined, { high: 102, low: 101 }).reason).toContain("C2 did not tap");
+  });
   it("triggers on C4 mitigation and cancels when C4 breaches C3 or expires without a tap", () => {
     const forming = mk(3, 99.9, 100.1, 99.85, 100);
     expect(evaluateScob(bearClosed, "SHORT", forming).phase).toBe("TRIGGERED");
