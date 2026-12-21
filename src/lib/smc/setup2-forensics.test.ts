@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { evaluateScob, evaluateSetup2 } from "./institutional";
+import { evaluateScob, evaluateSetup2, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated } from "./institutional";
 
 const candle = (ts: number, low: number, close: number): Candle => ({
   ts, open: 100.2, high: 101, low, close, volume: 1,
@@ -58,6 +58,35 @@ describe("Setup 2 raid chronology", () => {
     expect(result.raidTs).toBe(postLevelRaid.ts);
     expect(result.raidExtreme).toBe(postLevelRaid.low);
     expect(result.raidCandle).toEqual(postLevelRaid);
+  });
+
+  it("rejects a confirmation that reuses a raid when the POI tap happened before that raid", () => {
+    expect(setup2ConfirmationFollowsRaid(100, 500, 90)).toBe(false);
+  });
+
+  it("accepts a confirmation only when the POI is tapped after the raid and before confirmation", () => {
+    expect(setup2ConfirmationFollowsRaid(100, 500, 300)).toBe(true);
+    expect(setup2ConfirmationFollowsRaid(100, 500, 500)).toBe(true);
+    expect(setup2ConfirmationFollowsRaid(100, 500, 501)).toBe(false);
+  });
+
+  it("invalidates a long Setup 2 only on a post-raid body close below its POI", () => {
+    const candles = [
+      { ts: 90, open: 100, high: 101, low: 98, close: 97, volume: 1 },
+      { ts: 110, open: 100, high: 101, low: 95, close: 99, volume: 1 },
+      { ts: 120, open: 99, high: 100, low: 94, close: 94.9, volume: 1 },
+    ];
+    expect(setup2PoiWasInvalidated(candles, 101, 95, "LONG", 100)).toBe(true);
+    expect(setup2PoiWasInvalidated(candles.slice(0, 2), 101, 95, "LONG", 100)).toBe(false);
+  });
+
+  it("invalidates a short Setup 2 only on a post-raid body close above its POI", () => {
+    const candles = [
+      { ts: 110, open: 100, high: 105, low: 99, close: 101, volume: 1 },
+    ];
+    expect(setup2PoiWasInvalidated(candles, 105, 99, "SHORT", 100)).toBe(false);
+    candles[0].close = 105.1;
+    expect(setup2PoiWasInvalidated(candles, 105, 99, "SHORT", 100)).toBe(true);
   });
 
   it("retains the exact C1-C4 candles for a triggered SCOB forensic trace", () => {
