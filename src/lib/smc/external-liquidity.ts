@@ -1,5 +1,5 @@
 import type { Candle } from "./types";
-import type { ProtectedLevels, StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, type ProtectedLevels, type StructuralLevel } from "./institutional";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
@@ -76,20 +76,16 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       if (!sweptExternal && !sweptEqualPool) continue;
       if (sweptPoolPrice == null) continue;
       // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
-      const rejected = candles.slice(index, Math.min(candles.length, index + rejectBars + 1))
-        .some(c => side === "LOW" ? c.close > sweptPoolPrice! : c.close < sweptPoolPrice!);
-      if (!rejected) continue;
+      const rejectionIndex = candles.findIndex((c, i) =>
+        i >= index && i <= index + rejectBars &&
+        (side === "LOW" ? c.close > sweptPoolPrice! : c.close < sweptPoolPrice!)
+      );
+      if (rejectionIndex < 0) continue;
 
       const opposingIndex = [...opposite].reverse().find(i => i < index);
       if (opposingIndex == null) continue;
       const bosLevel = side === "LOW" ? candles[opposingIndex].high : candles[opposingIndex].low;
-      let bosIndex = -1;
-      for (let j = index + 1; j < candles.length; j++) {
-        const invalidated = side === "LOW" ? candles[j].close < tip : candles[j].close > tip;
-        if (invalidated) break;
-        const broke = side === "LOW" ? candles[j].close > bosLevel : candles[j].close < bosLevel;
-        if (broke) { bosIndex = j; break; }
-      }
+      const bosIndex = findProtectedBosIndex(candles, side, index, tip, bosLevel, rejectionIndex, tolerance);
       if (bosIndex < 0) continue;
       // A later body close through the candidate invalidates the protected level.
       const invalidatedAfterBos = candles.slice(bosIndex + 1)
