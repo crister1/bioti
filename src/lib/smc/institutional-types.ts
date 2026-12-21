@@ -22,7 +22,7 @@ export interface InstitutionalOB {
   bosCandleIndex: number;
   tapCount: number;
   isMitigated: boolean;
-  isSpent: boolean; // Spent after first tap
+  isSpent: boolean; // Spent after second distinct tap or Rule 6 invalidation
   isValid: boolean;
   invalidationReason?: string;
 }

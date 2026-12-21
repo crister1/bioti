@@ -58,7 +58,9 @@ export function isFvgMitigated(
 ): boolean {
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
   for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    if (candles[i].low <= top && candles[i].high >= bottom) return true;
+    // A wick must penetrate the open interval. Merely touching either FVG
+    // boundary is not a mitigation.
+    if (candles[i].low < top && candles[i].high > bottom) return true;
   }
   return false;
 }
@@ -81,14 +83,38 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
   let lowCursor = 0;
   let confirmedHigh = -1;
   let confirmedLow = -1;
+  let confirmedHighSwept = false;
+  let confirmedLowSwept = false;
+  let confirmedHighBroken = false;
+  let confirmedLowBroken = false;
 
   for (let i = 2; i < candles.length - 2; i++) {
     const confirmationLimit = i - 3;
+    // Apply the prior closed candle to pivots that were already confirmed then.
+    // A newly confirmed pivot's two right-hand candles cannot have swept it.
+    const previousCandle = candles[i - 1];
+    if (confirmedHigh >= 0) {
+      const highLevel = candles[confirmedHigh].high;
+      if (previousCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
+      if (previousCandle.close > highLevel) confirmedHighBroken = true;
+    }
+    if (confirmedLow >= 0) {
+      const lowLevel = candles[confirmedLow].low;
+      if (previousCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
+      if (previousCandle.close < lowLevel) confirmedLowBroken = true;
+    }
+
+    // Keep the most recent confirmed pivots and their lifecycle flags in one
+    // forward pass. This preserves linear scan cost inside the historical engine.
     while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
       confirmedHigh = highs[highCursor++];
+      confirmedHighSwept = false;
+      confirmedHighBroken = false;
     }
     while (lowCursor < lows.length && lows[lowCursor] <= confirmationLimit) {
       confirmedLow = lows[lowCursor++];
+      confirmedLowSwept = false;
+      confirmedLowBroken = false;
     }
 
     const obCandle = candles[i];
@@ -98,13 +124,17 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       // opposing candle and the candidate OB is not the final bearish origin.
       if (
         obCandle.close >= obCandle.open ||
-        candles[i + 1].close <= candles[i + 1].open ||
-        confirmedLow < 0 ||
-        confirmedHigh < 0
+        candles[i + 1].close <= candles[i + 1].open
       ) continue;
 
-      const sweptLevel = candles[confirmedLow].low;
-      if (obCandle.low >= sweptLevel - sweepTolerance(sweptLevel)) continue;
+      // The origin candle itself must be the first wick sweep of a still-fresh
+      // confirmed sell-side pool. A previously raided pivot cannot be reused.
+      if (
+        confirmedLow < 0 || confirmedHigh < 0 ||
+        confirmedLowSwept || confirmedHighBroken ||
+        obCandle.low > candles[confirmedLow].low - sweepTolerance(candles[confirmedLow].low) ||
+        obCandle.close > candles[confirmedHigh].high
+      ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
@@ -158,13 +188,17 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       // opposing candle and the candidate OB is not the final bullish origin.
       if (
         obCandle.close <= obCandle.open ||
-        candles[i + 1].close >= candles[i + 1].open ||
-        confirmedHigh < 0 ||
-        confirmedLow < 0
+        candles[i + 1].close >= candles[i + 1].open
       ) continue;
 
-      const sweptLevel = candles[confirmedHigh].high;
-      if (obCandle.high <= sweptLevel + sweepTolerance(sweptLevel)) continue;
+      // Mirror the bullish rule: only the first raid of a fresh buy-side pool
+      // can establish this bearish OB, and BOS must target an unbroken swing low.
+      if (
+        confirmedHigh < 0 || confirmedLow < 0 ||
+        confirmedHighSwept || confirmedLowBroken ||
+        obCandle.high < candles[confirmedHigh].high + sweepTolerance(candles[confirmedHigh].high) ||
+        obCandle.close < candles[confirmedLow].low
+      ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
