@@ -10,6 +10,7 @@ on:
       - fix/provider-native-backtest-coverage
       - feat/matrix-a-m3-ltf
       - test/include-setup2-forensics-ci
+      - phase5/setup-quality-classification
   pull_request:
     branches:
       - main
