@@ -15,6 +15,8 @@ export const DEFAULT_CONCURRENCY = 12;
 
 export interface ValidatedSetup {
   setupKey: string;
+  /** Stable identity of the exact institutional OB authorizing this setup. */
+  poiKey: string;
   symbol: string;
   assetType: string;
   pythSymbol?: string;
@@ -239,6 +241,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // separate cards — without this the two modes overwrote each other's row,
           // which is why Active Execution ignored the selected mode.
           setupKey: `${asset.symbol}|${matrix.name}|${mode}`,
+          poiKey: `${asset.symbol}|${matrix.name}|${mode}|${analysis.direction}|${analysis.poiOrigin ?? "HTF"}|${analysis.poi.ob.ts}|${analysis.poi.ob.high}|${analysis.poi.ob.low}`,
           symbol: asset.symbol,
           assetType: asset.type,
           pythSymbol: asset.pythSymbol,
