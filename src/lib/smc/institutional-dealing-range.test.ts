@@ -102,7 +102,9 @@ describe("validateInducementBridge", () => {
 
   it("does not reuse a wick that occurred before the selected LONG IDM pivot", () => {
     const candles = Array.from({ length: 10 }, (_, i) => base(i, 101, 99));
-    candles[1] = base(1, 101, 98.9);
+    candles[0] = base(0, 101, 98.7);
+    candles[1] = base(1, 101, 98.9); // wick before the later pivot
+    candles[2] = base(2, 101, 99.2);
     candles[4] = base(4, 101, 99.5);
     candles[5] = base(5, 101, 99.0);
     candles[6] = base(6, 101, 99.4);
