@@ -71,8 +71,8 @@ describe("institutional OB directional anatomy and validity", () => {
     ohlc(3, obOpen, 105.2, 100.5, obClose),
     ohlc(4, 103, 104, 99.5, 99.8),
     ohlc(5, 99.5, 100, 98.5, 99),
-    ohlc(6, postBosClose, 99.5, 97.5, postBosClose),
-    ohlc(7, postBosClose, 99, 97, postBosClose - 0.2),
+    ohlc(6, 99, Math.max(99.5, postBosClose + 0.5), 97.5, postBosClose),
+    ohlc(7, postBosClose, Math.max(99, postBosClose + 0.5), 97, postBosClose - 0.2),
   ];
 
   it("accepts a bullish OB only when its origin candle is bearish", () => {
