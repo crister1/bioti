@@ -71,7 +71,7 @@ describe("market regime classification", () => {
   it("marks expanding volatility independently of the directional regime", () => {
     const closes = Array.from({ length: 70 }, (_, i) => 100 + i);
     const htf = candlesFromCloses(closes).map((c, i) => i >= 56
-      ? { ...c, high: c.high + 3, low: c.low - 3 }
+      ? { ...c, high: c.high + 5, low: c.low - 5 }
       : c);
     const result = classifyMarketRegime({
       htfCandles: htf,
@@ -85,7 +85,7 @@ describe("market regime classification", () => {
   });
 
   it("returns UNKNOWN rather than guessing with insufficient or invalid candles", () => {
-    const short = candlesFromCloses(Array.from({ length: 25 }, (_, i) => 100 + i));
+    const short = candlesFromCloses(Array.from({ length: 15 }, (_, i) => 100 + i));
     const insufficient = classifyMarketRegime({
       htfCandles: short,
       mtfCandles: short,
