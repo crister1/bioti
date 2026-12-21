@@ -554,11 +554,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle1 == null || c.ts <= scob.candle1.ts))
     : ltfCandles;
   const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
+  const scobPoiTapIndex = tappedPOIIndex(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
+  const scobPoiTapTs = scobPoiTapIndex >= 0 ? scobPoiCandles[scobPoiTapIndex].ts : undefined;
   const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, scob.candle1?.ts, setup2PoiTapTs);
+    setup2ConfirmationFollowsRaid(raidTs, scob.candle1?.ts, scobPoiTapTs);
   const scobAtPoi =
     htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
-    tappedPOI(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
+    scobPoiTapIndex >= 0;
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
     // Price MUST touch the conservative Order Block before qualifying any LTF confirmation
