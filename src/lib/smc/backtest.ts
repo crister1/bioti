@@ -1,7 +1,7 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
+import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -63,7 +63,7 @@ export interface BacktestSetupDiagnostic {
   grossTargetR?: number;
   targetDistanceAtr?: number;
   frictionR?: number;
-  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "TRADED";
+  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "SETUP2_INVALIDATED" | "TRADED";
   detail?: string;
   fillTs?: number;
   exitReason?: ExitReason;
@@ -300,10 +300,20 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
     const confirmationTs = res.ltfTrigger === "CHOCH" ? res.choch.ts : res.scob?.candle1Ts;
-    const poiTapBeforeConfirmation = slice.some((c) =>
-      c.ts >= res.poi.ob.ts && c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
+    const setup2Active = res.setupModel === "SETUP_2_LIQUIDITY_RAID";
+    const setup2RaidTs = res.setup2?.raidTs;
+    const poiTapIndex = slice.findIndex((c) =>
+      c.ts >= res.poi.ob.ts &&
+      (!setup2Active || (setup2RaidTs != null && c.ts > setup2RaidTs)) &&
+      c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
       (confirmationTs == null || c.ts <= confirmationTs)
     );
+    const setup2ConfirmationChronologyValid = !setup2Active ||
+      setup2ConfirmationFollowsRaid(
+        setup2RaidTs, confirmationTs,
+        poiTapIndex >= 0 ? slice[poiTapIndex].ts : undefined,
+      );
+    const poiTapBeforeConfirmation = setup2ConfirmationChronologyValid && poiTapIndex >= 0;
     if (!poiTapBeforeConfirmation) { rejectedPoiTap++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
@@ -312,9 +322,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
     const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
-    const setupKey = res.ltfTrigger === "SCOB"
-      ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
-      : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    const setupKey = setup2Active
+      ? `${res.direction}|SETUP2|${res.setup2?.protectedLevelTs}|${setup2RaidTs}`
+      : res.ltfTrigger === "SCOB"
+        ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
+        : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
@@ -420,19 +432,34 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
     let fillIdx = -1;
     let runnerIdx = -1;
-    const fillLimit = scobPre ? 1 : fillWindow;
+    // Setup 2 remains active until TP2 is reached unfilled or a candle body closes
+    // completely beyond its POI. It does not inherit the generic 30-bar fill expiry.
+    const fillLimit = setup2Active ? candles.length - i : scobPre ? 1 : fillWindow;
     const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
+    let setup2InvalidatedIdx = -1;
 
     // Candle i is the first fully forward candle after the signal cutoff.
     for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
       const c = candles[j];
-      // TP2 is the sole pre-fill invalidation barrier
+      if (setup2Active && (dir === "LONG" ? c.close < res.poi.ob.low : c.close > res.poi.ob.high)) {
+        setup2InvalidatedIdx = j;
+        break;
+      }
       if (tp2Reached(c)) { runnerIdx = j; break; }
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // Stopped out before entry ever filled
-      if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
+      // Setup 2 remains pending unless its POI closes through or TP2 is reached.
+      // The generic pre-fill stop touch is not an additional Setup 2 expiry condition.
+      if (!setup2Active && (dir === "LONG" ? c.low <= sl : c.high >= sl)) break;
     }
 
+    if (fillIdx < 0 && setup2InvalidatedIdx >= 0) {
+      diagnostic.status = "SETUP2_INVALIDATED";
+      diagnostic.detail = "Setup 2 POI invalidated: a candle body closed beyond the POI before the limit entry filled";
+      noFill++;
+      seenSetups.add(setupKey);
+      busyUntil = setup2InvalidatedIdx;
+      continue;
+    }
     if (fillIdx < 0 && runnerIdx >= 0) {
       diagnostic.status = "UNFILLED_RUNNER";
       diagnostic.detail = "Price reached TP2 before the OB mean-threshold limit entry";

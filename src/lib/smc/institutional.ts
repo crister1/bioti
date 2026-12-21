@@ -251,6 +251,27 @@ export function pushedThrough(candles: Candle[], high: number, low: number, dire
   return false;
 }
 
+/** Setup 2 confirmation must be downstream of its raid and a subsequent POI interaction. */
+export function setup2ConfirmationFollowsRaid(
+  raidTs: number | undefined,
+  confirmationTs: number | undefined,
+  poiTapTs: number | undefined,
+): boolean {
+  return raidTs != null && confirmationTs != null && poiTapTs != null &&
+    confirmationTs > raidTs && poiTapTs > raidTs && poiTapTs <= confirmationTs;
+}
+
+/** Setup 2 is invalid only after a post-raid candle body closes beyond the POI. */
+export function setup2PoiWasInvalidated(
+  candles: Candle[],
+  high: number,
+  low: number,
+  direction: Direction,
+  raidTs: number,
+): boolean {
+  return pushedThrough(candles, high, low, direction, raidTs + 1);
+}
+
 export interface Setup1Result {
   state: SetupState;
   idm?: number;
@@ -418,7 +439,7 @@ export function evaluateSetup2(
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
 export function latestZone(candles: Candle[], direction: Direction): SMCZone | null {
   if (candles.length < 12) return null;
-  const zs = detectSMCZones(candles).zones.filter((z) => z.direction === direction);
+  const zs = detectSMCZones(candles).zones.filter((z) => z.direction === direction && !z.invalidated);
   return zs.length ? zs.reduce((a, b) => (b.displacementIndex > a.displacementIndex ? b : a)) : null;
 }
 

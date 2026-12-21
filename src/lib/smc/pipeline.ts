@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, pushedThrough, riskBuffer,
-  validateProtectedLevels, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  validateProtectedLevels, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
@@ -473,22 +473,33 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (poiTrack === "EXTREME" && setupModel === "NONE" && extS2) {
     const s2 = extS2;
     const zone = extZone;
-    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
-      setupModel = "SETUP_2_LIQUIDITY_RAID";
-      raidExtreme = s2.raidExtreme;
-      raidTs = s2.raidTs;
-      raidCandle = s2.raidCandle;
-      const hi = Math.max(s2.protectedLevel, s2.raidExtreme);
-      const lo = Math.min(s2.protectedLevel, s2.raidExtreme);
-      poi = {
-        ob: { high: hi, low: lo, mid: (hi + lo) / 2, direction, ts: zone?.ts ?? last.ts },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-        inducementPrice: s2.protectedLevel,
-      };
-      poiOrigin = extremeOrigin;
+    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null &&
+        s2.raidExtreme != null && s2.raidTs != null) {
+      const zoneConfirmedTs = zone ? extremeSrc[zone.displacementIndex]?.ts : undefined;
+      const zoneEstablishedBeforeRaid = zone != null && !zone.invalidated &&
+        zoneConfirmedTs != null && zoneConfirmedTs <= s2.raidTs;
+      if (zoneEstablishedBeforeRaid) {
+        setupModel = "SETUP_2_LIQUIDITY_RAID";
+        raidExtreme = s2.raidExtreme;
+        raidTs = s2.raidTs;
+        raidCandle = s2.raidCandle;
+        // Setup 2 must use a genuine, non-invalidated institutional OB. The band
+        // between the protected level and raid wick is not itself an order block.
+        poi = {
+          ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
+          status: "VALID_PROTECTED",
+          label: direction === "LONG" ? "Protected Low" : "Protected High",
+          inducementPrice: s2.protectedLevel,
+        };
+        poiOrigin = extremeOrigin;
+      } else {
+        setupState = "TRACKING";
+        setupDetail = "valid post-raid Setup 2 is waiting for a genuine, non-invalidated HTF order block established before the raid";
+      }
     }
-    if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
+    if (s2.state !== "TRACKING" || setupModel !== "NONE") {
+      if (setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
+    }
     }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
   markProfilePhase("phase.poiAndSetupRouting");
@@ -517,7 +528,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
-  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI && setupReady;
+  const setup2PoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs && (choch.ts == null || c.ts <= choch.ts))
+    : ltfCandles;
+  const setup2PoiTapIndex = tappedPOIIndex(
+    setup2PoiCandles, poi, poiTolerance, Math.max(0, setup2PoiCandles.length - 30),
+  );
+  const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
+  const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
+    setup2ConfirmationFollowsRaid(raidTs, choch.ts, setup2PoiTapTs);
+  const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
+    setup2PoiWasInvalidated(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs);
+  if (setup2PoiInvalidated) {
+    setupState = "INVALIDATED";
+    setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
+  }
+  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI &&
+    setupReady && setup2ChronologyValid && !setup2PoiInvalidated;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -534,21 +561,35 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
   const scob = profileStage(input, "scobEvaluation", () => evaluateScob(ltfCandles, direction, input.formingCandle));
+  const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle1 == null || c.ts <= scob.candle1.ts))
+    : ltfCandles;
+  const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
+  const scobPoiTapIndex = tappedPOIIndex(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
+  const scobPoiTapTs = scobPoiTapIndex >= 0 ? scobPoiCandles[scobPoiTapIndex].ts : undefined;
+  const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
+    setup2ConfirmationFollowsRaid(raidTs, scob.candle1?.ts, scobPoiTapTs);
   const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
+    htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
+    scobPoiTapIndex >= 0;
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
     // Price MUST touch the conservative Order Block before qualifying any LTF confirmation
-  const conservativeObTapped = direction === "LONG"
-    ? ltfCandles.slice(tapFrom).some((c) => c.low <= poi.ob.high + poiTolerance)
-    : ltfCandles.slice(tapFrom).some((c) => c.high >= poi.ob.low - poiTolerance);
+  const conservativeObCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs)
+    : ltfCandles.slice(tapFrom);
+  const conservativeObTapped = !setup2PoiInvalidated && (direction === "LONG"
+    ? conservativeObCandles.some((c) => c.low <= poi.ob.high + poiTolerance)
+    : conservativeObCandles.some((c) => c.high >= poi.ob.low - poiTolerance));
 
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (setupReady && conservativeObTapped && ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
+  if (setupReady && conservativeObTapped && setup2ChronologyValid && !setup2PoiInvalidated &&
+      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTapped && (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI))) {
+  } else if (setupReady && conservativeObTapped && !setup2PoiInvalidated &&
+      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
