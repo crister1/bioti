@@ -13,6 +13,27 @@ export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
+/** Stable identity of the physical OB, deliberately independent of matrix and mode.
+ * The same HTF order block must not be consumed again by another matrix/mode.
+ */
+export function buildPoiConsumptionKey(input: {
+  symbol: string;
+  direction: string;
+  poiOrigin?: string;
+  poiTs: number;
+  poiHigh: number;
+  poiLow: number;
+}): string {
+  return [
+    input.symbol,
+    input.direction,
+    input.poiOrigin ?? "HTF",
+    input.poiTs,
+    input.poiHigh,
+    input.poiLow,
+  ].join("|");
+}
+
 export interface ValidatedSetup {
   setupKey: string;
   /** Stable identity of the exact institutional OB authorizing this setup. */
@@ -241,7 +262,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // separate cards — without this the two modes overwrote each other's row,
           // which is why Active Execution ignored the selected mode.
           setupKey: `${asset.symbol}|${matrix.name}|${mode}`,
-          poiKey: `${asset.symbol}|${matrix.name}|${mode}|${analysis.direction}|${analysis.poiOrigin ?? "HTF"}|${analysis.poi.ob.ts}|${analysis.poi.ob.high}|${analysis.poi.ob.low}`,
+          poiKey: buildPoiConsumptionKey({ symbol: asset.symbol, direction: analysis.direction, poiOrigin: analysis.poiOrigin, poiTs: analysis.poi.ob.ts, poiHigh: analysis.poi.ob.high, poiLow: analysis.poi.ob.low }),
           symbol: asset.symbol,
           assetType: asset.type,
           pythSymbol: asset.pythSymbol,
