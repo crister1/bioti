@@ -51,6 +51,7 @@ function makeBacktestAnalysis(): AnalysisResult {
     checklist: [],
     confluence: { modules: [], total: 75, threshold: 75, triggered: true },
     rr: { profile: "B_STRUCTURAL", entry: 100, stopLoss: 90, tp1: 105, tp2: 110, rr: 1 },
+    setupQuality: { grade: "B", status: "READY", score: 75, passedModules: 1, totalModules: 1, coreValid: true, poiValid: true, ltfConfirmed: true, confluenceQualified: true, reasons: [] },
     winRateProjection: 80,
     criticalFilterFailed: false,
     failureReasons: [],

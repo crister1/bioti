@@ -140,6 +140,19 @@ export interface InstitutionalAudit {
   flipBlock?: { kind: "BREAKER" | "MITIGATION"; high: number; low: number };
 }
 
+export interface SetupQuality {
+  grade: "A_PLUS" | "A" | "B" | "C" | "BLOCKED";
+  status: "READY" | "FORMING" | "BLOCKED";
+  score: number;
+  passedModules: number;
+  totalModules: number;
+  coreValid: boolean;
+  poiValid: boolean;
+  ltfConfirmed: boolean;
+  confluenceQualified: boolean;
+  reasons: string[];
+}
+
 export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -187,6 +200,9 @@ export interface AnalysisResult {
     triggered: boolean;
   };
   rr: RRProfile;
+  /** Evidence-based rule completeness; not a calibrated probability. */
+  setupQuality: SetupQuality;
+  /** Legacy heuristic retained for compatibility; not an empirical win probability. */
   winRateProjection: number;
   criticalFilterFailed: boolean;
   failureReasons: string[];

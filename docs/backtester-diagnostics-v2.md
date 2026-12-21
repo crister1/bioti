@@ -18,6 +18,20 @@ The corrected backtester is intentionally stricter than the legacy simulation.
 
 The minimum is configurable through `BacktestOptions`. Stop distance is reported in both the matrix-routed ATR used to construct the stop and LTF ATR for comparison. A hard 3-ATR ceiling is intentionally not applied: it could reject a legitimate structural invalidation level or silently encourage a stop to be moved inside structure. Wide stops must still pass the net-reward and friction checks. These are diagnostic starting thresholds, not optimized values.
 
+## Setup-quality classification
+
+Live analysis now reports a rule-evidence grade alongside the raw confluence score:
+
+| Grade | Definition |
+|---|---|
+| `A+` | All five existing confluence modules pass, with valid core SMC, protected POI, and confirmed LTF trigger. |
+| `A` | At least four modules pass and the existing confluence threshold and LTF confirmation are met, with valid core SMC and protected POI. |
+| `B` | Existing confluence threshold and LTF confirmation are met, with valid core SMC and protected POI. |
+| `C` | The POI/core are valid, but the setup is still forming or has not met the qualification/confirmation requirements. |
+| `BLOCKED` | Core SMC validation fails, the POI is not `VALID_PROTECTED`, or the setup lifecycle is invalidated. |
+
+`READY`, `FORMING`, and `BLOCKED` describe lifecycle/qualification status. Module counts and reason strings expose the evidence behind each grade. Countertrend eligibility is not independently penalized: the engine's existing countertrend exception remains authoritative. Grades are deterministic rule-completeness labels, not estimated win probabilities. The legacy `winRateProjection` field is retained for compatibility only and must not be interpreted as calibrated probability; empirical calibration belongs to Phase 7.
+
 ## Outcome accounting
 
 - TP1 realizes the configured partial size (default 50%) on M15 tiers; M5 fast tiers close the full position at TP1.
