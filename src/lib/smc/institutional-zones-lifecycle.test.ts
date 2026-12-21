@@ -112,6 +112,14 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(result[0].isValid).toBe(true);
   });
 
+  it("rejects a bullish OB when C2 is another bearish candle", () => {
+    const candles = bullishSequence();
+    // C2 is bearish but closes above the OB body mean, isolating origin selection
+    // from Rule 6 midpoint invalidation.
+    candles[7] = ohlc(8, 112, 113, 99, 111);
+    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
+  });
+
   it("rejects bullish OB candidates whose origin candle is bullish or a doji", () => {
     expect(detectInstitutionalOBs(bullishSequence(101, 103), "LONG")).toHaveLength(0);
     expect(detectInstitutionalOBs(bullishSequence(102, 102), "LONG")).toHaveLength(0);
@@ -123,6 +131,14 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(result[0].direction).toBe("SHORT");
     expect(result[0].candle.close).toBeGreaterThan(result[0].candle.open);
     expect(result[0].isValid).toBe(true);
+  });
+
+  it("rejects a bearish OB when C2 is another bullish candle", () => {
+    const candles = bearishSequence();
+    // C2 is bullish but remains below the OB body mean, isolating origin selection
+    // from Rule 6 midpoint invalidation.
+    candles[7] = ohlc(8, 90, 94, 86, 93);
+    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
   it("rejects bearish OB candidates whose origin candle is bearish or a doji", () => {
