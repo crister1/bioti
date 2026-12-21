@@ -948,6 +948,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     poiOrigin,
     liquiditySweep: {
       ...sweep,
+      timeframe: ck === ltfCandles ? matrix.ltf : checklistTf,
+      ts: sweep.index != null ? ck[sweep.index]?.ts : undefined,
       candle: sweep.index != null && ck[sweep.index] ? {
         ts: ck[sweep.index].ts, open: ck[sweep.index].open, high: ck[sweep.index].high,
         low: ck[sweep.index].low, close: ck[sweep.index].close,
