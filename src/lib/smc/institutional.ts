@@ -436,6 +436,22 @@ export function evaluateSetup2(
   return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, raidCandle: firstRaid, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
 
+/** Latest valid directional HTF order block whose displacement was confirmed no later than the Setup 2 raid. */
+export function latestZoneBefore(candles: Candle[], direction: Direction, cutoffTs: number): SMCZone | null {
+  if (candles.length < 12) return null;
+  const zones = detectSMCZones(candles).zones.filter((zone) =>
+    zone.direction === direction &&
+    !zone.invalidated &&
+    candles[zone.displacementIndex]?.ts != null &&
+    candles[zone.displacementIndex].ts <= cutoffTs
+  );
+  return zones.length
+    ? zones.reduce((latest, zone) =>
+        zone.displacementIndex > latest.displacementIndex ? zone : latest
+      )
+    : null;
+}
+
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
 export function latestZone(candles: Candle[], direction: Direction): SMCZone | null {
   if (candles.length < 12) return null;
