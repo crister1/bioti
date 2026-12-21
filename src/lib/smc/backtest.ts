@@ -1,7 +1,7 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
+import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -302,15 +302,18 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const confirmationTs = res.ltfTrigger === "CHOCH" ? res.choch.ts : res.scob?.candle1Ts;
     const setup2Active = res.setupModel === "SETUP_2_LIQUIDITY_RAID";
     const setup2RaidTs = res.setup2?.raidTs;
-    const setup2ConfirmationChronologyValid = !setup2Active ||
-      (setup2RaidTs != null && confirmationTs != null && confirmationTs > setup2RaidTs &&
-        (res.scob?.candles?.[0]?.ts == null || res.scob.candles[0].ts > setup2RaidTs));
-    const poiTapBeforeConfirmation = setup2ConfirmationChronologyValid && slice.some((c) =>
+    const poiTapIndex = slice.findIndex((c) =>
       c.ts >= res.poi.ob.ts &&
       (!setup2Active || (setup2RaidTs != null && c.ts > setup2RaidTs)) &&
       c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
       (confirmationTs == null || c.ts <= confirmationTs)
     );
+    const setup2ConfirmationChronologyValid = !setup2Active ||
+      setup2ConfirmationFollowsRaid(
+        setup2RaidTs, confirmationTs,
+        poiTapIndex >= 0 ? slice[poiTapIndex].ts : undefined,
+      );
+    const poiTapBeforeConfirmation = setup2ConfirmationChronologyValid && poiTapIndex >= 0;
     if (!poiTapBeforeConfirmation) { rejectedPoiTap++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
@@ -444,8 +447,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       }
       if (tp2Reached(c)) { runnerIdx = j; break; }
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // Stopped out before entry ever filled
-      if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
+      // Setup 2 remains pending unless its POI closes through or TP2 is reached.
+      // The generic pre-fill stop touch is not an additional Setup 2 expiry condition.
+      if (!setup2Active && (dir === "LONG" ? c.low <= sl : c.high >= sl)) break;
     }
 
     if (fillIdx < 0 && setup2InvalidatedIdx >= 0) {
