@@ -788,7 +788,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
-  const targetStructure = tpSource.length >= 30 ? tpSource : views.mtf;
+  const hasNativeTargetHistory = tpSource.length >= 30;
+  const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
+  const targetTimeframe = hasNativeTargetHistory
+    ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
+    : matrix.mtf;
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
     majorSwingTarget(targetStructure, entryB, direction));
   // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
@@ -820,6 +824,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const targetAudit = {
     tp1Source: "INTERNAL_SCALE" as const,
     tp2Source,
+    targetTimeframe,
     targetLiquidityTs: selectedTarget?.liquidityTs,
     targetLiquidityPrice: selectedTarget?.source === "UNSWEPT_LIQUIDITY" ? selectedTarget.price : undefined,
     availableOpposingPools: targetPools.filter((pool) =>
