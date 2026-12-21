@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, resolveDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -697,18 +697,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-  // Diagrams 11, 13 & 14: Anchor Dealing Range to active institutional protected swings first
-  const protectedHigh = structure.extLevels.protectedHigh?.price;
-  const protectedLow = structure.extLevels.protectedLow?.price;
-  const hasProtectedRange = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow
-    && last.close >= protectedLow && last.close <= protectedHigh;
-
-    const activeHigh = hasProtectedRange ? protectedHigh! : macroHigh;
-  const activeLow = hasProtectedRange ? protectedLow! : macroLow;
-  
+  // Protected pivots are paired directionally; unrelated or out-of-order levels
+  // must not silently become a dealing range.
+  const protectedHighLevel = structure.extLevels.protectedHigh;
+  const protectedLowLevel = structure.extLevels.protectedLow;
+  const resolvedRange = resolveDealingRangeBounds(
+    direction,
+    last.close,
+    protectedHighLevel,
+    protectedLowLevel,
+    macroHigh,
+    macroLow,
+  );
+  const activeHigh = resolvedRange?.high ?? Math.max(macroHigh, last.close + Math.max(atr14, last.close * 0.001));
+  const activeLow = resolvedRange?.low ?? Math.min(macroLow, last.close - Math.max(atr14, last.close * 0.001));
   let swingHigh = activeHigh;
   let swingLow = activeLow;
-  let pdSource = hasProtectedRange ? "protected structural range" : "macro dealing range";
+  let pdSource = resolvedRange?.source ?? "validated fallback range";
 
   if ((poiTrack as POITrack) === "DECISIONAL") {
     const decHigh = Math.max(...fibWindow.map((c) => c.high));
