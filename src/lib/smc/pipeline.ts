@@ -709,8 +709,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     macroHigh,
     macroLow,
   );
-  const activeHigh = resolvedRange?.high ?? Math.max(macroHigh, last.close + Math.max(atr14, last.close * 0.001));
-  const activeLow = resolvedRange?.low ?? Math.min(macroLow, last.close - Math.max(atr14, last.close * 0.001));
+  const fallbackHigh = Math.max(macroHigh, ...fibWindow.map((c) => c.high));
+  const fallbackLow = Math.min(macroLow, ...fibWindow.map((c) => c.low));
+  const activeHigh = resolvedRange?.high ?? fallbackHigh;
+  const activeLow = resolvedRange?.low ?? fallbackLow;
   let swingHigh = activeHigh;
   let swingLow = activeLow;
   let pdSource = resolvedRange?.source ?? "validated fallback range";
