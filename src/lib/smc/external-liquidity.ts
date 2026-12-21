@@ -46,6 +46,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       // Confirmed external swing: the prior pivot is the dealing-range extreme
       // over the 20 HTF candles preceding the candidate.
       let sweptExternal = false;
+      let sweptPoolPrice: number | undefined;
       for (let q = 0; q < p; q++) {
         const priorIndex = pivots[q];
         if (priorIndex < start) continue;
@@ -54,7 +55,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
           ? pool <= externalExtreme(start, index - 1) + tolerance
           : pool >= externalExtreme(start, index - 1) - tolerance;
         const breached = side === "LOW" ? tip < pool - tolerance : tip > pool + tolerance;
-        if (isRangeExtreme && breached) { sweptExternal = true; break; }
+        if (isRangeExtreme && breached) { sweptExternal = true; sweptPoolPrice = pool; break; }
       }
 
       // Established EQH/EQL: at least two prior confirmed pivots form a tight pool,
@@ -69,13 +70,16 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
           if (Math.abs(poolA - poolB) > tolerance) continue;
           const pool = (poolA + poolB) / 2;
           const breached = side === "LOW" ? tip < pool - tolerance : tip > pool + tolerance;
-          if (breached) { sweptEqualPool = true; break; }
+          if (breached) { sweptEqualPool = true; sweptPoolPrice = pool; break; }
         }
       }
       if (!sweptExternal && !sweptEqualPool) continue;
 
+      if (!sweptExternal && !sweptEqualPool) continue;
+      if (sweptPoolPrice == null) continue;
+      // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
       const rejected = candles.slice(index, Math.min(candles.length, index + rejectBars + 1))
-        .some(c => side === "LOW" ? c.close > tip + tolerance : c.close < tip - tolerance);
+        .some(c => side === "LOW" ? c.close > sweptPoolPrice! : c.close < sweptPoolPrice!);
       if (!rejected) continue;
 
       const opposingIndex = [...opposite].reverse().find(i => i < index);
@@ -89,6 +93,10 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         if (broke) { bosIndex = j; break; }
       }
       if (bosIndex < 0) continue;
+      // A later body close through the candidate invalidates the protected level.
+      const invalidatedAfterBos = candles.slice(bosIndex + 1)
+        .some(c => side === "LOW" ? c.close < tip : c.close > tip);
+      if (invalidatedAfterBos) continue;
       candidates.push({
         price: tip, index, ts: candles[index].ts, side,
         tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
