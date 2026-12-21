@@ -190,6 +190,21 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("finds a valid instructional IDM pivot formed more than 12 bars after the POI origin", () => {
+    const feed = Array.from({ length: 16 }, (_, i) =>
+      mk(i, 101.8, 102, 101.6, 101.8)
+    );
+    feed[13] = mk(13, 101.5, 101.9, 101.2, 101.6); // late internal IDM pivot
+    feed[14] = mk(14, 101.8, 102, 101.19, 101.7); // strict sweep
+    feed[15] = mk(15, 101.8, 102.1, 101.5, 101.9); // later POI tap
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
+    expect(result.idmTs).toBe(13);
+    expect(result.sweepTs).toBe(14);
+    expect(result.poiTapTs).toBe(15);
+  });
+
   it("uses each native timeframe's own internal IDM instead of reusing an HTF pivot", () => {
     const mtf = [
       mk(0, 101.8, 102, 101.6, 101.8),
