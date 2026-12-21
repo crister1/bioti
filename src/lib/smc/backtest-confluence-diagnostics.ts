@@ -4,6 +4,7 @@ export interface ConfluenceModuleInput {
   points: number;
   max: number;
   passed: boolean;
+  detail?: string;
 }
 export interface ChecklistInput {
   key: string;
@@ -17,6 +18,7 @@ export interface ConfluenceDiagnostics {
   scoreBuckets: Record<string, number>;
   modules: Record<string, { label: string; max: number; passed: number; failed: number; pointsAwarded: number }>;
   checklistFailures: Record<string, { label: string; failed: number }>;
+  checklistFailureDetails: Record<string, { label: string; detail: string; failed: number }>;
   coreSMCPassed: number;
   coreSMCPassedBelowThreshold: number;
   coreSMCPassedNoSupplementalModules: number;
@@ -26,7 +28,7 @@ export function createConfluenceDiagnostics(): ConfluenceDiagnostics {
   return {
     evaluations: 0, scoreSum: 0, scoreMax: 0,
     scoreBuckets: Object.fromEntries(BUCKETS.map((key) => [key, 0])),
-    modules: {}, checklistFailures: {},
+    modules: {}, checklistFailures: {}, checklistFailureDetails: {},
     coreSMCPassed: 0, coreSMCPassedBelowThreshold: 0, coreSMCPassedNoSupplementalModules: 0,
   };
 }
@@ -58,6 +60,13 @@ export function recordConfluenceEvaluation(
     stat.label = rule.label;
     stat.failed++;
     diagnostics.checklistFailures[rule.key] = stat;
+    const detail = rule.detail?.trim();
+    if (detail) {
+      const detailKey = `${rule.key}::${detail}`;
+      const detailStat = diagnostics.checklistFailureDetails[detailKey] ?? { label: rule.label, detail, failed: 0 };
+      detailStat.failed++;
+      diagnostics.checklistFailureDetails[detailKey] = detailStat;
+    }
   }
   const core = modules.find((module) => module.key === "CORE_SMC");
   const supplemental = modules.filter((module) => module.key !== "CORE_SMC");
