@@ -170,6 +170,7 @@ function ChartPage() {
   const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
+  const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -193,6 +194,7 @@ function ChartPage() {
     setBtRunning(true);
     setLastBacktestCandles(0);
     setBacktestTiming(null);
+    setBacktestProviders(null);
     setBacktestPhase("Waiting for pending BTC request");
     let fetchMs = 0;
     let btcMs = 0;
@@ -215,6 +217,21 @@ function ChartPage() {
       const ltfRes = await timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) });
       const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
       const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
+      // Timestamp overlap cannot make candles from different exchanges equivalent.
+      const providerRows = [
+        { timeframe: matrix.ltf, source: ltfRes.source, candles: ltfRes.candles, requested: historyLimit(matrix.ltf) },
+        { timeframe: matrix.mtf, source: mtfRes.source, candles: mtfRes.candles, requested: historyLimit(matrix.mtf) },
+        { timeframe: matrix.htf, source: htfRes.source, candles: htfRes.candles, requested: historyLimit(matrix.htf) },
+      ];
+      const providerNames = [...new Set(providerRows.map((row) => row.source))];
+      if (providerNames.length !== 1 || providerNames[0] === "none") {
+        throw new Error(
+          "Backtest stopped: native timeframe provider mismatch. " +
+          providerRows.map((row) => `${row.timeframe}: ${row.source} (${row.candles.length}/${row.requested} candles)`).join(" · ") +
+          ". All market timeframes must use one provider; no mixed-feed backtest was run.",
+        );
+      }
+      setBacktestProviders(providerRows.map((row) => `${row.timeframe} ${row.source}: ${row.candles.length}/${row.requested}`));
       // Provider history is authoritative: use only native candles and the shared
       // time window. Shorter history is valid; it must never be padded or resampled.
       const btcRequired = needsBtcFilter(symbol, asset.type);
@@ -508,6 +525,11 @@ function ChartPage() {
               "Press Run 30d to fetch native provider candles and run an exclusive historical backtest."
             </p>
           )}
+          {backtestProviders ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Native feed: {backtestProviders.join(" · ")}. Provider identity verified across LTF / MTF / HTF.
+            </p>
+          ) : null}
           {backtestTiming ? (
             <p className="mt-1 text-[10px] text-muted-foreground">
               Runtime: provider {(backtestTiming.fetchMs / 1000).toFixed(1)}s · BTC {(backtestTiming.btcMs / 1000).toFixed(1)}s · alignment {(backtestTiming.alignMs / 1000).toFixed(2)}s · SMC sweep {(backtestTiming.computeMs / 1000).toFixed(1)}s.
