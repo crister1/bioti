@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, pushedThrough, riskBuffer,
-  validateProtectedLevels, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  validateProtectedLevels, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
@@ -517,10 +517,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
+  const setup2PoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs)
+    : ltfCandles;
+  const setup2PoiTapIndex = tappedPOIIndex(
+    setup2PoiCandles, poi, poiTolerance, Math.max(0, setup2PoiCandles.length - 30),
+  );
+  const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
   const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    (raidTs != null && (choch.ts ?? 0) > raidTs);
+    setup2ConfirmationFollowsRaid(raidTs, choch.ts, setup2PoiTapTs);
   const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
-    pushedThrough(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs + 1);
+    setup2PoiWasInvalidated(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs);
   if (setup2PoiInvalidated) {
     setupState = "INVALIDATED";
     setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
@@ -548,7 +555,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : ltfCandles;
   const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
   const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    (raidTs != null && scob.candle1 != null && scob.candle1.ts > raidTs);
+    setup2ConfirmationFollowsRaid(raidTs, scob.candle1?.ts, setup2PoiTapTs);
   const scobAtPoi =
     htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
     tappedPOI(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
