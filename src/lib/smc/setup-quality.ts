@@ -51,7 +51,7 @@ export function classifySetupQuality(input: {
 
   let grade: SetupQualityGrade;
   if (blocked) grade = "BLOCKED";
-  else if (totalModules > 0 && passedModules === totalModules) grade = "A_PLUS";
+  else if (totalModules > 0 && passedModules === totalModules && confluenceQualified && ltfConfirmed) grade = "A_PLUS";
   else if (passedModules >= 4 && confluenceQualified && ltfConfirmed) grade = "A";
   else if (confluenceQualified && ltfConfirmed) grade = "B";
   else grade = "C";
