@@ -71,7 +71,7 @@ describe("market regime classification", () => {
   it("marks expanding volatility independently of the directional regime", () => {
     const closes = Array.from({ length: 70 }, (_, i) => 100 + i);
     const htf = candlesFromCloses(closes).map((c, i) => i >= 56
-      ? { ...c, high: c.high + 5, low: c.low - 5 }
+      ? { ...c, high: c.high + 6, low: c.low - 6 }
       : c);
     const result = classifyMarketRegime({
       htfCandles: htf,
