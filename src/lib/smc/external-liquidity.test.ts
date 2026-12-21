@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
 import { validateExternalProtectedLevels } from "./external-liquidity";
 
-function makeExternalSweepFixture(sweep: boolean): Candle[] {
+function makeExternalSweepFixture(sweep: boolean, reclaim = true, invalidateAfterBos = false): Candle[] {
   const candles: Candle[] = Array.from({ length: 30 }, (_, i) => ({
     ts: i * 1_800_000,
     open: 100,
@@ -17,8 +17,8 @@ function makeExternalSweepFixture(sweep: boolean): Candle[] {
   // Confirmed opposing swing high, later broken by a body close.
   candles[13] = { ...candles[13], high: 110 };
   // Candidate protected low: either raids the established EQL or merely forms a low.
-  candles[16] = { ...candles[16], open: 94, low: sweep ? 88 : 92, close: 95 };
-  candles[19] = { ...candles[19], high: 112, close: 111 };
+  candles[16] = { ...candles[16], open: 94, low: sweep ? 88 : 92, close: reclaim ? 95 : 89 };
+  candles[19] = { ...candles[19], high: reclaim ? 112 : 105, close: reclaim ? 111 : 89 };
   for (let i = 20; i < candles.length; i++) {
     candles[i] = { ...candles[i], high: 113, close: 112 };
   }
@@ -31,6 +31,16 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedLow?.tag).toBe("PROTECTED_LOW");
     expect(result.protectedLow?.index).toBe(16);
     expect(result.protectedLow?.price).toBe(88);
+  });
+
+  it("requires a close back inside the swept pool within three HTF candles", () => {
+    const result = validateExternalProtectedLevels(makeExternalSweepFixture(true, false));
+    expect(result.protectedLow).toBeUndefined();
+  });
+
+  it("rejects a protected level that is later closed through", () => {
+    const result = validateExternalProtectedLevels(makeExternalSweepFixture(true, true, true));
+    expect(result.protectedLow).toBeUndefined();
   });
 
   it("does not promote a BOS origin when no external swing or equal-low pool was swept", () => {
