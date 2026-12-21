@@ -583,10 +583,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (setupReady && conservativeObTapped && setup2ChronologyValid && !setup2PoiInvalidated &&
-      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
+  // CHoCH is a mandatory structural authorization for EVERY execution model.
+  // SCOB is only an entry trigger; it cannot bypass a missing, invalid, opposing,
+  // or POI-disconnected body-close CHoCH.
+  if (setupReady && conservativeObTapped && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
+      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTapped && !setup2PoiInvalidated &&
+  } else if (setupReady && conservativeObTapped && chochQualified && !setup2PoiInvalidated &&
       (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
   }
