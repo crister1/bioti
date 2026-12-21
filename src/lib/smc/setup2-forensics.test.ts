@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { evaluateSetup2 } from "./institutional";
+import { evaluateScob, evaluateSetup2 } from "./institutional";
 
 const candle = (ts: number, low: number, close: number): Candle => ({
   ts, open: 100.2, high: 101, low, close, volume: 1,
@@ -58,4 +58,23 @@ describe("Setup 2 raid chronology", () => {
     expect(result.raidTs).toBe(postLevelRaid.ts);
     expect(result.raidExtreme).toBe(postLevelRaid.low);
   });
+
+  it("retains the exact C1-C4 candles for a triggered SCOB forensic trace", () => {
+    const c1: Candle = { ts: 10, open: 100.2, high: 100.5, low: 100, close: 100.2, volume: 1 };
+    const c2: Candle = { ts: 20, open: 100.2, high: 101, low: 99.99, close: 100.1, volume: 1 };
+    const c3: Candle = { ts: 30, open: 100.2, high: 100.8, low: 100.1, close: 100.3, volume: 1 };
+    const c4: Candle = { ts: 40, open: 100.1, high: 100.5, low: 100, close: 100.2, volume: 1 };
+
+    const result = evaluateScob([c1, c2, c3, c4], "LONG");
+
+    expect(result.phase).toBe("TRIGGERED");
+    expect(result.candle1?.ts).toBe(c1.ts);
+    expect(result.candle2?.ts).toBe(c2.ts);
+    expect(result.candle3?.ts).toBe(c3.ts);
+    expect(result.candle4?.ts).toBe(c4.ts);
+    expect(result.candle2).toEqual(c2);
+    expect(result.candle3).toEqual(c3);
+    expect(result.candle4).toEqual(c4);
+  });
+
 });
