@@ -110,15 +110,32 @@ export async function removeActiveSetup(id: string): Promise<void> {
 }
 
 /** Atomically claim a POI for this user. The database unique key makes concurrent scans safe. */
-export async function claimConsumedPoi(poiKey: string): Promise<boolean> {
+export async function claimConsumedPoi(poiKey: string, activeSetupId?: string): Promise<boolean> {
   if (!poiKey) return false;
   const { data: auth } = await supabase.auth.getUser();
   const userId = auth.user?.id;
   if (!userId) return false;
   const client = supabase as any;
-  const { error } = await client.from("consumed_order_blocks").insert({ user_id: userId, poi_key: poiKey });
+  const { error } = await client.from("consumed_order_blocks").insert({
+    user_id: userId,
+    poi_key: poiKey,
+    ...(activeSetupId ? { active_setup_id: activeSetupId } : {}),
+  });
   if (!error) return true;
   // PostgreSQL unique violation means another scan/session already consumed this exact OB.
   if (error.code === "23505") return false;
   throw error;
+}
+
+
+/** Identify which pending setup won a concurrent claim for the same physical POI. */
+export async function getConsumedPoiOwner(poiKey: string): Promise<string | null> {
+  if (!poiKey) return null;
+  const { data, error } = await (supabase as any)
+    .from("consumed_order_blocks")
+    .select("active_setup_id")
+    .eq("poi_key", poiKey)
+    .maybeSingle();
+  if (error) throw error;
+  return typeof data?.active_setup_id === "string" ? data.active_setup_id : null;
 }
