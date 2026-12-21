@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveDealingRangeBounds, resolveObservedDealingRangeBounds } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 
 describe("resolveDealingRangeBounds", () => {
   const high = { price: 120, index: 20, ts: 2000 };
@@ -67,5 +67,65 @@ describe("resolveObservedDealingRangeBounds", () => {
 
   it("returns null when current price is outside the observed candle window", () => {
     expect(resolveObservedDealingRangeBounds(125, candles, NaN, NaN)).toBeNull();
+  });
+});
+
+
+describe("calculateDealingRange", () => {
+  it("calculates equilibrium and directional OTE inside a valid positive range", () => {
+    const long = calculateDealingRange(120, 80, 100, "LONG");
+    expect(long.equilibrium).toBe(100);
+    expect(long.oteLow).toBeCloseTo(95.28, 6);
+    expect(long.oteSweet).toBeCloseTo(91.8, 6);
+    expect(long.oteHigh).toBeCloseTo(88.56, 6);
+    expect(long.inOTE).toBe(false);
+  });
+
+  it.each([
+    [100, 100, 100],
+    [90, 110, 100],
+    [0, 100, 50],
+    [100, 0, 50],
+    [100, 80, 120],
+    [NaN, 80, 90],
+    [120, 80, Infinity],
+  ])("rejects invalid range high=%s low=%s price=%s", (high, low, price) => {
+    expect(() => calculateDealingRange(high, low, price, "LONG"))
+      .toThrow(DealingRangeUnavailableError);
+  });
+});
+
+describe("validateInducementBridge", () => {
+  const base = (i: number, high: number, low: number) => ({
+    ts: i, open: (high + low) / 2, high, low, close: (high + low) / 2, volume: 1,
+  });
+
+  it("does not reuse a wick that occurred before the selected LONG IDM pivot", () => {
+    const candles = Array.from({ length: 10 }, (_, i) => base(i, 101, 99));
+    candles[1] = base(1, 101, 98.9);
+    candles[4] = base(4, 101, 99.5);
+    candles[5] = base(5, 101, 99.0);
+    candles[6] = base(6, 101, 99.4);
+    const result = validateInducementBridge(candles, 98, "LONG");
+    expect(result.hasInducement).toBe(true);
+    expect(result.swept).toBe(false);
+  });
+
+  it("requires a post-pivot LONG sweep beyond the instrument-scaled tolerance", () => {
+    const candles = Array.from({ length: 10 }, (_, i) => base(i, 101, 99.8));
+    candles[4] = base(4, 101, 99.5);
+    candles[5] = base(5, 101, 99.0);
+    candles[6] = base(6, 101, 99.4);
+    candles[8] = base(8, 101, 98.999);
+    expect(validateInducementBridge(candles, 98, "LONG").swept).toBe(true);
+  });
+
+  it("requires a post-pivot SHORT sweep beyond the instrument-scaled tolerance", () => {
+    const candles = Array.from({ length: 10 }, (_, i) => base(i, 101, 99));
+    candles[4] = base(4, 100.5, 99);
+    candles[5] = base(5, 101, 99);
+    candles[6] = base(6, 100.6, 99);
+    candles[8] = base(8, 101.001, 99);
+    expect(validateInducementBridge(candles, 102, "SHORT").swept).toBe(true);
   });
 });
