@@ -106,7 +106,8 @@ export function buildOutOfSampleReport(input: {
   );
   const strict = eligible(input.strict.trades);
   const frequency = eligible(input.frequency.trades);
-  const eligibleResolvedTrades = Math.min(strict.length, frequency.length);
+  const frequencyIds = new Set(frequency.map(t => `${t.signalTs}:${t.direction}`));
+  const eligibleResolvedTrades = strict.filter(t => frequencyIds.has(`${t.signalTs}:${t.direction}`)).length;
   return {
     status: eligibleResolvedTrades >= plan.minimumResolvedTrades ? "VALIDATED_SAMPLE" : "INSUFFICIENT_DATA",
     plan,
@@ -116,7 +117,7 @@ export function buildOutOfSampleReport(input: {
     frequency: metrics(frequency),
     eligibleResolvedTrades,
     excludedBeforeRegistration: all.filter(t => !Number.isFinite(t.signalTs) || t.signalTs! < plan.registeredAt).length,
-    excludedUnresolvedOrAfterWindow: all.filter(t => !Number.isFinite(t.resolvedTs) || !Number.isFinite(t.signalTs) || t.resolvedTs! <= t.signalTs! || t.resolvedTs! > input.to).length,
+    excludedUnresolvedOrAfterWindow: all.filter(t => !Number.isFinite(t.resolvedTs) || !Number.isFinite(t.signalTs) || t.resolvedTs! <= t.signalTs! || t.resolvedTs! > input.to || t.signalTs! > input.to).length,
     caveat: "This report validates only the preregistered future window. A sufficient sample is not proof of statistical significance or guaranteed future profitability; do not tune the frozen strategy using these outcomes.",
   };
 }
