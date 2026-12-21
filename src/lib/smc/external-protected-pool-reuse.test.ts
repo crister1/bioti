@@ -8,13 +8,13 @@ const candle = (low: number, high: number): Candle => ({
 
 describe("external protected-level pool reuse", () => {
   it("rejects a LOW external pool swept between its formation and candidate", () => {
-    const candles = [candle(100, 105), candle(99.8, 105), candle(99.89, 105), candle(98, 105)];
+    const candles = [candle(100, 105), candle(99.95, 105), candle(99.89, 105), candle(98, 105)];
     expect(externalPoolWasAlreadySwept(candles, "LOW", 100, 0, 3, 0.1)).toBe(true);
     expect(externalPoolWasAlreadySwept(candles, "LOW", 100, 0, 2, 0.1)).toBe(false);
   });
 
   it("rejects a HIGH external pool swept between its formation and candidate", () => {
-    const candles = [candle(95, 100), candle(95, 100.2), candle(95, 100.11), candle(95, 102)];
+    const candles = [candle(95, 100), candle(95, 100.05), candle(95, 100.11), candle(95, 102)];
     expect(externalPoolWasAlreadySwept(candles, "HIGH", 100, 0, 3, 0.1)).toBe(true);
     expect(externalPoolWasAlreadySwept(candles, "HIGH", 100, 0, 2, 0.1)).toBe(false);
   });
