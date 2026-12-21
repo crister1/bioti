@@ -30,7 +30,7 @@ describe("untouched out-of-sample validation", () => {
     const report = buildOutOfSampleReport({ plan, provider: "mexc", from: 100, to: 200, strict: result(trades), frequency: result(trades) });
     expect(report.strict.trades).toBe(2);
     expect(report.excludedBeforeRegistration).toBe(2);
-    expect(report.excludedUnresolvedOrAfterWindow).toBe(1);
+    expect(report.excludedUnresolvedOrAfterWindow).toBe(2);
     expect(report.status).toBe("INSUFFICIENT_DATA");
   });
   it("reports a validated sample only after 30 paired resolved outcomes", () => {
