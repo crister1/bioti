@@ -65,55 +65,6 @@ export function isFvgMitigated(
   return false;
 }
 
-/** Return the newest confirmed swing that has not been swept before this candidate origin. */
-function latestFreshSweepPivot(
-  candles: Candle[],
-  pivots: number[],
-  confirmationLimit: number,
-  direction: Direction,
-): { index: number; level: number } | null {
-  for (let p = pivots.length - 1; p >= 0; p--) {
-    const index = pivots[p];
-    if (index > confirmationLimit) continue;
-    const level = direction === "LONG" ? candles[index].low : candles[index].high;
-    const tolerance = sweepTolerance(level);
-    let sweptEarlier = false;
-    for (let k = index + 1; k < confirmationLimit + 3; k++) {
-      if (direction === "LONG"
-        ? candles[k].low <= level - tolerance
-        : candles[k].high >= level + tolerance) {
-        sweptEarlier = true;
-        break;
-      }
-    }
-    if (!sweptEarlier) return { index, level };
-  }
-  return null;
-}
-
-/** Return the newest confirmed opposing swing whose body-close BOS has not happened yet. */
-function latestUnbrokenBosPivot(
-  candles: Candle[],
-  pivots: number[],
-  confirmationLimit: number,
-  direction: Direction,
-): { index: number; level: number } | null {
-  for (let p = pivots.length - 1; p >= 0; p--) {
-    const index = pivots[p];
-    if (index > confirmationLimit) continue;
-    const level = direction === "LONG" ? candles[index].high : candles[index].low;
-    let brokenEarlier = false;
-    for (let k = index + 1; k < confirmationLimit + 4; k++) {
-      if (direction === "LONG" ? candles[k].close > level : candles[k].close < level) {
-        brokenEarlier = true;
-        break;
-      }
-    }
-    if (!brokenEarlier) return { index, level };
-  }
-  return null;
-}
-
 /**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
@@ -128,8 +79,30 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
   // Use confirmed fractal pivots, not the immediately preceding candle, as liquidity
   // and BOS references. A pivot is only available after its two right-hand candles close.
   const { highs, lows } = findSwings(candles);
+  let highCursor = 0;
+  let lowCursor = 0;
+  let confirmedHigh = -1;
+  let confirmedLow = -1;
+  let confirmedHighSwept = false;
+  let confirmedLowSwept = false;
+  let confirmedHighBroken = false;
+  let confirmedLowBroken = false;
+
   for (let i = 2; i < candles.length - 2; i++) {
     const confirmationLimit = i - 3;
+    // Keep the most recent confirmed pivots and their lifecycle flags in one
+    // forward pass. This preserves linear scan cost inside the historical engine.
+    while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
+      confirmedHigh = highs[highCursor++];
+      confirmedHighSwept = false;
+      confirmedHighBroken = false;
+    }
+    while (lowCursor < lows.length && lows[lowCursor] <= confirmationLimit) {
+      confirmedLow = lows[lowCursor++];
+      confirmedLowSwept = false;
+      confirmedLowBroken = false;
+    }
+
     const obCandle = candles[i];
     if (direction === "LONG") {
       // A bullish OB must be the final bearish candle before bullish displacement.
@@ -142,9 +115,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // The origin candle itself must be the first wick sweep of a still-fresh
       // confirmed sell-side pool. A previously raided pivot cannot be reused.
-      const sweepPivot = latestFreshSweepPivot(candles, lows, confirmationLimit, "LONG");
-      const bosPivot = latestUnbrokenBosPivot(candles, highs, confirmationLimit, "LONG");
-      if (!sweepPivot || !bosPivot || obCandle.low > sweepPivot.level - sweepTolerance(sweepPivot.level)) continue;
+      if (
+        confirmedLow < 0 || confirmedHigh < 0 ||
+        confirmedLowSwept || confirmedHighBroken ||
+        obCandle.low > candles[confirmedLow].low - sweepTolerance(candles[confirmedLow].low) ||
+        obCandle.close > candles[confirmedHigh].high
+      ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
@@ -154,7 +130,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // BOS must body-close beyond the last confirmed opposing swing high.
       let bosIdx = -1;
-      const bosLevel = bosPivot.level;
+      const bosLevel = candles[confirmedHigh].high;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
         if (candles[k].close > bosLevel) {
           bosIdx = k;
@@ -203,9 +179,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // Mirror the bullish rule: only the first raid of a fresh buy-side pool
       // can establish this bearish OB, and BOS must target an unbroken swing low.
-      const sweepPivot = latestFreshSweepPivot(candles, highs, confirmationLimit, "SHORT");
-      const bosPivot = latestUnbrokenBosPivot(candles, lows, confirmationLimit, "SHORT");
-      if (!sweepPivot || !bosPivot || obCandle.high < sweepPivot.level + sweepTolerance(sweepPivot.level)) continue;
+      if (
+        confirmedHigh < 0 || confirmedLow < 0 ||
+        confirmedHighSwept || confirmedLowBroken ||
+        obCandle.high < candles[confirmedHigh].high + sweepTolerance(candles[confirmedHigh].high) ||
+        obCandle.close < candles[confirmedLow].low
+      ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
@@ -215,7 +194,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       // BOS must body-close beyond the last confirmed opposing swing low.
       let bosIdx = -1;
-      const bosLevel = bosPivot.level;
+      const bosLevel = candles[confirmedLow].low;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
         if (candles[k].close < bosLevel) {
           bosIdx = k;
@@ -251,6 +230,21 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
         isSpent: lifecycle.isSpent,
         isValid: !lifecycle.isSpent,
       });
+    }
+  }
+
+    // Record whether this closed candle spends the currently selected pivots.
+    // Candidate checks above deliberately happen first, so the origin candle can
+    // perform the first sweep but cannot pre-empt its own post-origin BOS.
+    if (confirmedHigh >= 0) {
+      const highLevel = candles[confirmedHigh].high;
+      if (obCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
+      if (obCandle.close > highLevel) confirmedHighBroken = true;
+    }
+    if (confirmedLow >= 0) {
+      const lowLevel = candles[confirmedLow].low;
+      if (obCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
+      if (obCandle.close < lowLevel) confirmedLowBroken = true;
     }
   }
 
