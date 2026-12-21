@@ -203,7 +203,11 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
           if (!beyond(tip, pool)) continue;
           for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
             const cl = candles[m].close;
-            if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+            if (side === "LOW" ? cl > pool : cl < pool) {
+              swept = true;
+              rejectionIndex = m;
+              break;
+            }
           }
           if (swept) break;
         }
