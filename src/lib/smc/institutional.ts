@@ -92,8 +92,12 @@ export function findProtectedRejectionIndex(
   tolerance: number,
   maxBars: number,
 ): number {
+  // The origin candle establishes the raid; only subsequent candles may
+  // provide the reclaim. Counting the origin itself can accept a reclaim
+  // before checking whether the next candle invalidates the candidate.
+  const start = Math.max(0, originIndex + 1);
   const end = Math.min(candles.length, originIndex + maxBars + 1);
-  for (let i = originIndex; i < end; i++) {
+  for (let i = start; i < end; i++) {
     const close = candles[i].close;
     const originInvalidated = side === "LOW"
       ? close < originPrice - tolerance
