@@ -19,6 +19,7 @@ import {
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { createAsyncRunGuard } from "./async-run-guard";
+import { isClaimOwnedByAnotherSetup } from "./poi-claim-owner";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -174,7 +175,7 @@ async function monitor(onlyPreEntry = false) {
             // persist CONFIRMED. Never delete that shared row on a unique-claim conflict.
             // Retire only when the winning claim is explicitly owned by a different setup.
             const ownerId = await getConsumedPoiOwner(s.poiKey);
-            if (ownerId && ownerId !== s.id) await dropSetup(s);
+            if (isClaimOwnedByAnotherSetup(ownerId, s.id)) await dropSetup(s);
             continue;
           }
           try {
