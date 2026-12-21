@@ -406,6 +406,7 @@ function ChartPage() {
               <p className="mt-2 text-[10px] text-muted-foreground">
                   {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥70 on a valid POI →{" "}
                 {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
+                {backtest.skippedDealingRangeCandles ? ` · ${backtest.skippedDealingRangeCandles} skipped (no observed dealing range)` : ""}
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
