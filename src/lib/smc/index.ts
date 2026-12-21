@@ -18,6 +18,7 @@ export * from "./backtest";
 export * from "./backtest-cache";
 export * from "./empirical-calibration";
 export * from "./backtest-comparison";
+export * from "./out-of-sample-validation";
 export { applyTwoTierBtcConfluence, buildBTCMacroState, btcFibLevel, classifyZone, HIERARCHY_TFS, type BTCMacroState, type ModifierOutput, type HierarchyType } from "./twoTierBtcConfluence";
 export * from "./btc-context";
 export * from "./institutional";
