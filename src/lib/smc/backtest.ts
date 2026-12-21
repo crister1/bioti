@@ -318,7 +318,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
-    scored++;
     let res: ReturnType<typeof processSMCStream>;
     try {
       res = processSMCStream({
@@ -355,6 +354,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       }
       throw error;
     }
+    // Count only successful pipeline evaluations; unavailable ranges are skipped, not scored.
+    scored++;
     confluenceScoreSum += res.confluence.total;
     confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
     for (const module of res.confluence.modules ?? []) {
