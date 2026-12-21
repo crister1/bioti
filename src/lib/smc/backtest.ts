@@ -4,7 +4,7 @@ import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
-export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
+export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1" | "TIMEOUT";
 
 export interface BacktestTrade {
   ts: number;
@@ -602,7 +602,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       // Conservative OHLC sequencing: stop first if SL and the first TP1 occur in one bar.
       if (slPrint) {
         if (tp1Touched) {
-          exitReason = "TP1";
+          // TP1 was scaled out earlier; the remaining position stopped at
+          // breakeven. This is not a TP1-price close and must be reported separately.
+          exitReason = "BE_AFTER_TP1";
           exit = entry;
           realizedGrossR += realize(entry, remainingPct);
         } else {
@@ -673,7 +675,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       outcome,
       exitReason: exitReason!,
       tp1Touched,
-      hitTP1: tp1Touched,
+      hitTP1: exitReason === "TP1",
       timedOut: exitReason === "TIMEOUT",
       unfilledRunner: false,
       r,
