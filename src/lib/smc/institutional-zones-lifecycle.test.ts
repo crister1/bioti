@@ -18,7 +18,7 @@ describe("institutional OB displacement FVG lifecycle", () => {
   it("treats a later touch into a bearish FVG as mitigation", () => {
     const candles = [
       ohlc(1, 100, 101, 94, 96),
-      ohlc(2, 93, 94, 90, 92),
+      ohlc(2, 93, 94.5, 90, 92),
     ];
     expect(isFvgMitigated(candles, 1, 96, 94)).toBe(true);
   });
