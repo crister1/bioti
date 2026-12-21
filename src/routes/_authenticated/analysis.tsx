@@ -315,6 +315,7 @@ function AnalysisPage() {
 
       <div className="mx-3 mb-3 grid grid-cols-2 gap-3">
         <StatCard label="Setup quality" value={analysis.setupQuality.grade.replace("_", " ")} sub={analysis.setupQuality.status} />
+        <StatCard label="Market regime" value={analysis.marketRegime.regime} sub={`${analysis.marketRegime.volatility} volatility · ${analysis.marketRegime.confidence} confidence`} />
         <StatCard
           label="Killzone"
           value={analysis.killzone.name}

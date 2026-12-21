@@ -153,6 +153,20 @@ export interface SetupQuality {
   reasons: string[];
 }
 
+export interface MarketRegime {
+  regime: "TRENDING" | "RANGING" | "TRANSITIONAL" | "UNKNOWN";
+  direction: Direction | null;
+  volatility: "EXPANDING" | "NORMAL" | "CONTRACTING" | "UNKNOWN";
+  confidence: "HIGH" | "MEDIUM" | "LOW";
+  efficiencyRatio: number | null;
+  volatilityRatio: number | null;
+  htfBias: BiasDirection;
+  mtfBias: BiasDirection;
+  htfSamples: number;
+  mtfSamples: number;
+  reason: string;
+}
+
 export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -202,6 +216,8 @@ export interface AnalysisResult {
   rr: RRProfile;
   /** Evidence-based rule completeness; not a calibrated probability. */
   setupQuality: SetupQuality;
+  /** Contextual market regime; never used as a trade-direction or eligibility gate. */
+  marketRegime: MarketRegime;
   /** Legacy heuristic retained for compatibility; not an empirical win probability. */
   winRateProjection: number;
   criticalFilterFailed: boolean;
