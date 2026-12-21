@@ -162,7 +162,7 @@ export interface BacktestResult {
   /** Candles scored by the full checklist. */
   signalsScored: number;
   /** Historical candles skipped because no observed dealing range could be established. */
-  skippedDealingRangeCandles: number;
+  skippedDealingRangeCandles?: number;
   /** Scored candles that reached the shared 70-point threshold and passed execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -322,30 +322,30 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let res: ReturnType<typeof processSMCStream>;
     try {
       res = processSMCStream({
-      symbol,
-      matrix,
-      mode,
-      ltfCandles: slice,
-      mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
-      htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
-      btc: opts.btc
-        ? (() => {
-            const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
-            const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
-            const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
-            return macro && micro && macro.length >= 30 && micro.length >= 30
-              ? { macro, inter: inter ?? [], micro }
-              : undefined;
-          })()
-        : undefined,
-      // Reachability is proven by the fill loop below, not by a screen-distance filter.
-      // Historical reachability is evaluated by the forward fill simulation below.
-      // Keep the live scanner's proximity gate intact; only this backtest input opts out.
-      requirePoiReach: opts.requirePoiReach ?? false,
-      assetType: opts.assetType,
-      structureCache,
-      profile: smcProfile,
-      });
+        symbol,
+        matrix,
+        mode,
+        ltfCandles: slice,
+        mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+        htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
+        btc: opts.btc
+          ? (() => {
+              const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
+              const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
+              const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
+              return macro && micro && macro.length >= 30 && micro.length >= 30
+                ? { macro, inter: inter ?? [], micro }
+                : undefined;
+            })()
+          : undefined,
+        // Reachability is proven by the fill loop below, not by a screen-distance filter.
+        // Historical reachability is evaluated by the forward fill simulation below.
+        // Keep the live scanner's proximity gate intact; only this backtest input opts out.
+        requirePoiReach: opts.requirePoiReach ?? false,
+        assetType: opts.assetType,
+        structureCache,
+        profile: smcProfile,
+        });
     } catch (error) {
       // This is an expected data-coverage condition, not a broken strategy calculation.
       // Skip only this historical cutoff and keep evaluating the remaining real candles.
