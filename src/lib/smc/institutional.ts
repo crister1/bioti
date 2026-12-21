@@ -439,7 +439,7 @@ export function evaluateSetup2(
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
 export function latestZone(candles: Candle[], direction: Direction): SMCZone | null {
   if (candles.length < 12) return null;
-  const zs = detectSMCZones(candles).zones.filter((z) => z.direction === direction);
+  const zs = detectSMCZones(candles).zones.filter((z) => z.direction === direction && !z.invalidated);
   return zs.length ? zs.reduce((a, b) => (b.displacementIndex > a.displacementIndex ? b : a)) : null;
 }
 
