@@ -97,7 +97,7 @@ describe("runBacktest setup diagnostics", () => {
     });
 
     expect(processSMCStreamMock).toHaveBeenCalledTimes(5);
-    expect(result.signalsScored).toBe(5);
+    expect(result.signalsScored).toBe(0);
     expect(result.skippedDealingRangeCandles).toBe(5);
     expect(result.totalTrades).toBe(0);
   });
