@@ -214,6 +214,21 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
   });
 
+  it("does not reuse a liquidity sweep that occurred before the actual IDM pivot", () => {
+    const timestampedPoi: POI = { ...poi, inducementTs: 2 };
+    const feed = [
+      mk(0, 101.5, 102, 101, 101.5),
+      mk(1, 101.5, 102, 99.999, 101.7), // earlier sweep must not count
+      mk(2, 101.5, 102, 100, 101.6),    // IDM pivot
+      mk(3, 101.8, 102.5, 99.999, 102.2), // valid later sweep
+      mk(4, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M5", candles: feed }], timestampedPoi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idmTs).toBe(2);
+    expect(result.sweepTs).toBe(3);
+  });
+
   it("accepts a protected-low raid without any Extreme OB zone", () => {
     const levels = {
       protectedLow: { price: 100, index: 1, ts: 1, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
