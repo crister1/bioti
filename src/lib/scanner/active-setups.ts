@@ -13,6 +13,7 @@ function toRow(r: Record<string, unknown>): ActiveSetupRow {
   return {
     id: String(r.id),
     setupKey: String(r.setup_key),
+    poiKey: String(r.poi_key ?? ""),
     symbol: String(r.symbol),
     assetType: String(r.asset_type),
     pythSymbol: (r.pyth_symbol as string | null) ?? undefined,
@@ -50,6 +51,7 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
       {
         user_id: userId,
         setup_key: s.setupKey,
+        poi_key: s.poiKey,
         symbol: s.symbol,
         asset_type: s.assetType,
         pyth_symbol: s.pythSymbol ?? null,
@@ -83,4 +85,18 @@ export async function updateSetupScore(id: string, score: number, winRate?: numb
 /** Only ever called when confluence drops below 75 (existing invalidation rule). */
 export async function removeActiveSetup(id: string): Promise<void> {
   await supabase.from("active_setups").delete().eq("id", id);
+}
+
+/** Atomically claim a POI for this user. The database unique key makes concurrent scans safe. */
+export async function claimConsumedPoi(poiKey: string): Promise<boolean> {
+  if (!poiKey) return false;
+  const { data: auth } = await supabase.auth.getUser();
+  const userId = auth.user?.id;
+  if (!userId) return false;
+  const client = supabase as any;
+  const { error } = await client.from("consumed_order_blocks").insert({ user_id: userId, poi_key: poiKey });
+  if (!error) return true;
+  // PostgreSQL unique violation means another scan/session already consumed this exact OB.
+  if (error.code === "23505") return false;
+  throw error;
 }
