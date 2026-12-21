@@ -169,7 +169,13 @@ async function monitor(onlyPreEntry = false) {
             await dropSetup(s);
             continue;
           }
-          await updateActiveSetupPhase(s.id, "CONFIRMED");
+          try {
+            await updateActiveSetupPhase(s.id, "CONFIRMED");
+          } catch (error) {
+            // Keep the pending row retryable if the phase write fails.
+            await releaseConsumedPoi(s.poiKey).catch((releaseError) => console.error("[scan-runner] claim rollback", releaseError));
+            throw error;
+          }
           state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED", cancelledAt: undefined } : p));
           emit();
         } else if (!stillPre) {
