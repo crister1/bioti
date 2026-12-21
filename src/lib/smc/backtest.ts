@@ -44,6 +44,7 @@ export interface BacktestTrade {
   stopAtrTimeframe?: import("./types").Timeframe;
   grossTargetR?: number;
   targetDistanceAtr?: number;
+  targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
   tp1PartialR?: number;
   realizedGrossR?: number;
@@ -471,6 +472,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
       stopAudit: res.stopAudit ? { ...res.stopAudit } : undefined,
+      targetAudit: res.targetAudit ? { ...res.targetAudit } : undefined,
       atrAtSignal,
     };
     if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
@@ -503,8 +505,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    const grossTargetR = Math.abs(tp - entry) / risk;
-    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
+    // M5 fast tier exits the full position at TP1; validate the target it actually
+    // trades, not the unreachable TP2 runner level. Other tiers validate TP2.
+    const executionTarget = bankAtTp1 ? tp1 : tp;
+    const grossTargetR = Math.abs(executionTarget - entry) / risk;
+    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(executionTarget - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
     diagnostic.grossTargetR = grossTargetR;
     diagnostic.targetDistanceAtr = targetDistanceAtr;
