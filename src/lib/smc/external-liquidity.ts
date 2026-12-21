@@ -74,8 +74,6 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         }
       }
       if (!sweptExternal && !sweptEqualPool) continue;
-
-      if (!sweptExternal && !sweptEqualPool) continue;
       if (sweptPoolPrice == null) continue;
       // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
       const rejected = candles.slice(index, Math.min(candles.length, index + rejectBars + 1))
