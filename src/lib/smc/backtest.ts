@@ -2,6 +2,7 @@ import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
+import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -160,6 +161,8 @@ export interface BacktestResult {
   equityCurve: { ts: number; equity: number }[];
   /** Candles scored by the full checklist. */
   signalsScored: number;
+  /** Historical candles skipped because no observed dealing range could be established. */
+  skippedDealingRangeCandles?: number;
   /** Scored candles that reached the shared 70-point threshold and passed execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -275,6 +278,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
+  let skippedDealingRangeCandles = 0;
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
@@ -315,31 +319,42 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const slice = candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
     scored++;
-    const res = processSMCStream({
-      symbol,
-      matrix,
-      mode,
-      ltfCandles: slice,
-      mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
-      htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
-      btc: opts.btc
-        ? (() => {
-            const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
-            const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
-            const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
-            return macro && micro && macro.length >= 30 && micro.length >= 30
-              ? { macro, inter: inter ?? [], micro }
-              : undefined;
-          })()
-        : undefined,
-      // Reachability is proven by the fill loop below, not by a screen-distance filter.
-      // Historical reachability is evaluated by the forward fill simulation below.
-      // Keep the live scanner's proximity gate intact; only this backtest input opts out.
-      requirePoiReach: opts.requirePoiReach ?? false,
-      assetType: opts.assetType,
-      structureCache,
-      profile: smcProfile,
-    });
+    let res: ReturnType<typeof processSMCStream>;
+    try {
+      res = processSMCStream({
+        symbol,
+        matrix,
+        mode,
+        ltfCandles: slice,
+        mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+        htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
+        btc: opts.btc
+          ? (() => {
+              const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
+              const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
+              const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
+              return macro && micro && macro.length >= 30 && micro.length >= 30
+                ? { macro, inter: inter ?? [], micro }
+                : undefined;
+            })()
+          : undefined,
+        // Reachability is proven by the fill loop below, not by a screen-distance filter.
+        // Historical reachability is evaluated by the forward fill simulation below.
+        // Keep the live scanner's proximity gate intact; only this backtest input opts out.
+        requirePoiReach: opts.requirePoiReach ?? false,
+        assetType: opts.assetType,
+        structureCache,
+        profile: smcProfile,
+      });
+    } catch (error) {
+      // This is an expected data-coverage condition, not a broken strategy calculation.
+      // Skip only this historical cutoff and keep evaluating the remaining real candles.
+      if (error instanceof DealingRangeUnavailableError) {
+        skippedDealingRangeCandles++;
+        continue;
+      }
+      throw error;
+    }
     confluenceScoreSum += res.confluence.total;
     confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
     for (const module of res.confluence.modules ?? []) {
@@ -701,6 +716,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     signalsScored: scored,
+    skippedDealingRangeCandles,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     noFillSetups: noFill,

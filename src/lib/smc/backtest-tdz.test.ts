@@ -10,6 +10,7 @@ vi.mock("./pipeline", async (importOriginal) => {
 
 import { MATRIX_A } from "./matrix";
 import { runBacktest } from "./backtest";
+import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
 describe("runBacktest setup diagnostics", () => {
   it("records ATR for a qualified setup without a temporal-dead-zone error", () => {
@@ -70,5 +71,34 @@ describe("runBacktest setup diagnostics", () => {
 
     expect(result.setupDiagnostics).toHaveLength(1);
     expect(result.setupDiagnostics?.[0].atrAtSignal).toBe(1);
+  });
+
+  it("skips only candles with unavailable observed dealing ranges and continues the backtest", () => {
+    processSMCStreamMock.mockClear();
+    const now = Date.now();
+    const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
+      ts: now - (210 - index) * 5 * 60_000,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100,
+      volume: 1,
+    }));
+    processSMCStreamMock.mockImplementation(() => {
+      throw new DealingRangeUnavailableError();
+    });
+
+    const result = runBacktest({
+      symbol: "BTCUSDT",
+      matrix: MATRIX_A,
+      mode: "strict",
+      candles,
+      window: 200,
+    });
+
+    expect(processSMCStreamMock).toHaveBeenCalledTimes(5);
+    expect(result.signalsScored).toBe(5);
+    expect(result.skippedDealingRangeCandles).toBe(5);
+    expect(result.totalTrades).toBe(0);
   });
 });
