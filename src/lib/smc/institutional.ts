@@ -51,6 +51,34 @@ export interface ProtectedLevels {
 }
 
 /**
+ * Find BOS only after the sweep has been reclaimed. The candidate origin must
+ * remain intact until the body-close break; a close through it first cancels
+ * this structural sequence.
+ */
+export function findProtectedBosIndex(
+  candles: Candle[],
+  side: "LOW" | "HIGH",
+  originIndex: number,
+  originPrice: number,
+  bosLevel: number,
+  rejectionIndex: number,
+  tolerance: number,
+): number {
+  for (let i = Math.max(originIndex + 1, rejectionIndex + 1); i < candles.length; i++) {
+    const close = candles[i].close;
+    const originInvalidated = side === "LOW"
+      ? close < originPrice - tolerance
+      : close > originPrice + tolerance;
+    if (originInvalidated) return -1;
+    const brokeStructure = side === "LOW"
+      ? close > bosLevel + tolerance
+      : close < bosLevel - tolerance;
+    if (brokeStructure) return i;
+  }
+  return -1;
+}
+
+/**
  * Track A (LOW) / Track B (HIGH):
  *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered
  *     pool on the same side by ≥0.1 pip, and a body closes back inside the swept level within
@@ -144,6 +172,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
 
       // 1. Old Swings & Equal Highs/Lows liquidity hunt
       let swept = false;
+      let rejectionIndex = -1;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
@@ -161,7 +190,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         // Wick-only breach with rapid body rejection
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; rejectionIndex = k; break; }
         }
         if (swept) break;
       }
@@ -180,17 +209,11 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         }
       }
 
-      // 3. BOS by body close beyond nearest opposite swing
+      // 3. BOS must occur after reclaiming the swept pool, before origin invalidation.
       let bos = false;
-      if (oi >= 0) {
+      if (swept && rejectionIndex >= 0 && oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        for (let j = pi + 1; j < candles.length; j++) {
-          if (beyond(ext(candles[j]), tip)) break;
-          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) {
-            bos = true;
-            break;
-          }
-        }
+        bos = findProtectedBosIndex(candles, side, pi, tip, lvl, rejectionIndex, tol) >= 0;
       }
 
       const prot = swept && bos;
