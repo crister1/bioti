@@ -517,7 +517,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
-  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI && setupReady;
+  const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
+    (raidTs != null && (choch.ts ?? 0) > raidTs);
+  const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
+    pushedThrough(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs + 1);
+  if (setup2PoiInvalidated) {
+    setupState = "INVALIDATED";
+    setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
+  }
+  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI &&
+    setupReady && setup2ChronologyValid && !setup2PoiInvalidated;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -534,21 +543,33 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
   const scob = profileStage(input, "scobEvaluation", () => evaluateScob(ltfCandles, direction, input.formingCandle));
+  const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs)
+    : ltfCandles;
+  const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
+  const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
+    (raidTs != null && scob.candle1 != null && scob.candle1.ts > raidTs);
   const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 6));
+    htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
+    tappedPOI(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
     // Price MUST touch the conservative Order Block before qualifying any LTF confirmation
-  const conservativeObTapped = direction === "LONG"
-    ? ltfCandles.slice(tapFrom).some((c) => c.low <= poi.ob.high + poiTolerance)
-    : ltfCandles.slice(tapFrom).some((c) => c.high >= poi.ob.low - poiTolerance);
+  const conservativeObCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
+    ? ltfCandles.filter((c) => c.ts > raidTs)
+    : ltfCandles.slice(tapFrom);
+  const conservativeObTapped = !setup2PoiInvalidated && (direction === "LONG"
+    ? conservativeObCandles.some((c) => c.low <= poi.ob.high + poiTolerance)
+    : conservativeObCandles.some((c) => c.high >= poi.ob.low - poiTolerance));
 
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  if (setupReady && conservativeObTapped && ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
+  if (setupReady && conservativeObTapped && setup2ChronologyValid && !setup2PoiInvalidated &&
+      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && (mode !== "strict" || chochQualified)) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTapped && (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI))) {
+  } else if (setupReady && conservativeObTapped && !setup2PoiInvalidated &&
+      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
