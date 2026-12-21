@@ -207,6 +207,7 @@ function ChartPage() {
     setLastBacktestCandles(0);
     setBacktestTiming(null);
     setBacktestProviders(null);
+    setComparisonReport(null);
     setBacktestPhase("Waiting for pending BTC request");
     let fetchMs = 0;
     let btcMs = 0;
@@ -258,6 +259,9 @@ function ChartPage() {
       btcMs = performance.now() - btcStarted;
       if (btcRequired && !btc) {
         throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
+      }
+      if (btcRequired && btc?.source !== providerCheck.provider) {
+        throw new Error("Controlled comparison stopped: BTC confluence candles came from a different provider than the selected asset feed.");
       }
 
       const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
