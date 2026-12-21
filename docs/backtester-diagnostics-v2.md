@@ -12,7 +12,7 @@ The corrected backtester is intentionally stricter than the legacy simulation.
 | POI tap timing | Tap must precede the confirmation timestamp | Prevents a later POI tap from retroactively validating an earlier LTF trigger. |
 | Entry distance | ≤ 3.0 LTF ATR | Avoids chasing stale/far-away entries. |
 | Stop distance | Minimum 0.5 × matrix-routed stop ATR | Rejects stops that are too tight to represent meaningful structure. There is deliberately no arbitrary upper cap: a valid protected swing takes precedence, and wide risk is exposed to reward/friction gates and diagnostics. |
-| Net TP2 reward | ≥ 1.5R after modeled friction | Avoids targets that cannot pay for the risk and costs. |
+| Net execution-target reward | ≥ 1.0R after modeled friction by default | M5 fast tier is validated against TP1 because it closes the full position there; other tiers are validated against TP2. |
 | TP2 distance | ≤ 8.0 LTF ATR | Rejects structurally overextended targets unlikely to be reached within the execution horizon. |
 | Friction share | ≤ 15% of gross TP2 reward | Rejects setups whose spread and fees consume too much of the opportunity. |
 
@@ -20,7 +20,10 @@ The minimum is configurable through `BacktestOptions`. Stop distance is reported
 
 ## Outcome accounting
 
-- TP1 realizes the configured partial size (default 50%).
+- TP1 realizes the configured partial size (default 50%) on M15 tiers; M5 fast tiers close the full position at TP1.
+- TP2 prefers the nearest unswept opposing liquidity pool on the POI track's native target timeframe (MTF for DECISIONAL, HTF for EXTREME). Structural swing/dealing-range levels are fallbacks; an ATR projection is used only when no valid structural objective exists.
+- The engine does not skip a nearer liquidity pool to force a minimum R. If that objective cannot pay the configured reward after friction, the backtester rejects the setup rather than targeting through it.
+- Target provenance is included in setup diagnostics so an ATR fallback is distinguishable from a real liquidity objective.
 - The remaining position moves to break-even after TP1.
 - If TP1 and the original stop are both inside the same OHLC candle, the simulator assumes the stop happened first.
 - Net R is realized gross R minus modeled spread and round-trip fees.
