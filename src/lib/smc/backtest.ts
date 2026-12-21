@@ -79,7 +79,7 @@ export interface BacktestSetupDiagnostic {
   poiLabel?: string;
   setupModel?: string;
   setupState?: string;
-  sweep?: { swept: boolean; level?: number; price?: number; index?: number; preRaidMinor?: number; message: string; candle?: { ts: number; open: number; high: number; low: number; close: number } };
+  sweep?: { swept: boolean; timeframe?: string; level?: number; price?: number; index?: number; preRaidMinor?: number; message: string; candle?: { ts: number; open: number; high: number; low: number; close: number } };
   choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
   scob?: {
     phase: string;
