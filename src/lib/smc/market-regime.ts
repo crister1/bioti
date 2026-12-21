@@ -86,7 +86,7 @@ export function classifyMarketRegime(input: {
 
   const efficiencyRatio = calculateEfficiencyRatio(htfCandles, 20);
   const shortAtr = averageTrueRange(htfCandles, 14);
-  const baselineAtr = averageTrueRange(htfCandles, 50);
+  const baselineAtr = averageTrueRange(htfCandles, 20);
   const volatilityRatio = shortAtr != null && baselineAtr != null ? shortAtr / baselineAtr : null;
   if (efficiencyRatio == null || volatilityRatio == null || !Number.isFinite(volatilityRatio)) {
     return {
