@@ -189,6 +189,9 @@ export interface BacktestResult {
   winningTrades?: number;
   losingTrades?: number;
   rejectedHtfBias?: number;
+  rejectedDuplicateSetup?: number;
+  rejectedInvalidRisk?: number;
+  rejectedDirectionalGeometry?: number;
   rejectedPoi?: number;
   rejectedPrematureLtf?: number;
   rejectedEntryDistance?: number;
@@ -294,6 +297,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let timedOut = 0;
   let unfilledRunners = 0;
   let rejectedHtfBias = 0;
+  let rejectedDuplicateSetup = 0;
+  let rejectedInvalidRisk = 0;
+  let rejectedDirectionalGeometry = 0;
   let rejectedPoi = 0;
   let rejectedPrematureLtf = 0;
   let rejectedEntryDistance = 0;
@@ -420,7 +426,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setup2RaidTs,
     });
     const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
-    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) continue;
+    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) { rejectedDuplicateSetup++; continue; }
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
@@ -490,6 +496,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) {
       diagnostic.status = "REJECTED_INVALID_RISK";
       diagnostic.detail = "Entry, stop, target or risk is non-finite/invalid";
+      rejectedInvalidRisk++;
       filtered++;
       continue;
     }
@@ -540,6 +547,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) {
       diagnostic.status = "REJECTED_DIRECTIONAL_GEOMETRY";
       diagnostic.detail = "Stop/target is on the wrong side of entry";
+      rejectedDirectionalGeometry++;
       filtered++;
       continue;
     }
@@ -758,6 +766,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     timedOutTrades: timedOut,
     unfilledRunners,
     rejectedHtfBias,
+    rejectedDuplicateSetup,
+    rejectedInvalidRisk,
+    rejectedDirectionalGeometry,
     rejectedPoi,
     rejectedPrematureLtf,
     rejectedEntryDistance,
