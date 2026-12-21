@@ -12,6 +12,8 @@ import {
   removeActiveSetup,
   updateSetupScore,
   claimConsumedPoi,
+  releaseConsumedPoi,
+  updateActiveSetupPhase,
   type ActiveSetupRow,
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
@@ -33,34 +35,21 @@ let loaded = false;
 let fetchOhlcv: OhlcvFetcher | null = null;
 let fastTimer: ReturnType<typeof setInterval> | null = null;
 
-// ---- SCOB lifecycle (Pre-Entry → Confirmed | ❌ ⚠️ CANCELLED TRADE, held 120 s) ----
+// ---- SCOB lifecycle is persisted in active_setups; localStorage is not authoritative. ----
 export const CANCEL_HOLD_MS = 120_000;
-type PhaseEntry = { phase: "PRE_ENTRY" | "CONFIRMED" | "CANCELLED"; cancelledAt?: number };
-const PHASE_KEY = "bioti.setupPhase.v1";
-const phases: Record<string, PhaseEntry> = (() => {
-  try { return typeof localStorage !== "undefined" ? JSON.parse(localStorage.getItem(PHASE_KEY) ?? "{}") : {}; } catch { return {}; }
-})();
-function savePhases() {
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(PHASE_KEY, JSON.stringify(phases)); } catch { /* storage full */ }
-}
-function setPhase(key: string, p: PhaseEntry) { phases[key] = p; savePhases(); }
 function withPhase(r: ActiveSetupRow): ActiveSetupRow {
-  const p = phases[r.setupKey];
-  return p ? { ...r, phase: p.phase, cancelledAt: p.cancelledAt } : { ...r, phase: r.phase ?? "CONFIRMED" };
+  return { ...r, phase: r.phase ?? "CONFIRMED" };
 }
 async function dropSetup(s: ActiveSetupRow) {
   await removeActiveSetup(s.id).catch((e) => console.error("[scan-runner] remove", e));
-  delete phases[s.setupKey];
-  savePhases();
   state.setups = state.setups.filter((p) => p.id !== s.id);
   emit();
 }
-/** Purge engine: cancelled cards are removed exactly 120 s after the cancellation. */
+/** Purge cancelled cards after their persisted cancellation timestamp. */
 async function purgeCancelled() {
   const now = Date.now();
   for (const s of [...state.setups]) {
-    const p = phases[s.setupKey];
-    if (p?.phase === "CANCELLED" && p.cancelledAt != null && now - p.cancelledAt >= CANCEL_HOLD_MS) await dropSetup(s);
+    if (s.phase === "CANCELLED" && s.cancelledAt != null && now - s.cancelledAt >= CANCEL_HOLD_MS) await dropSetup(s);
   }
 }
 
@@ -100,17 +89,21 @@ export async function runScan() {
         continue;
       }
       try {
-        // A cancelled card keeps its label until the purge window ends.
-        if (phases[ev.setup.setupKey]?.phase === "CANCELLED") { emit(); continue; }
-        // PRE_ENTRY SCOBs are not consumed until monitor observes their actual trigger.
-        if (ev.setup.phase !== "PRE_ENTRY") {
-          const claimed = await claimConsumedPoi(ev.setup.poiKey);
-          if (!claimed) { emit(); continue; }
-        }
-        const row = await persistActiveSetup(ev.setup);
-        if (row) {
-          setPhase(row.setupKey, { phase: ev.setup.phase ?? "CONFIRMED" });
-          state.setups = [withPhase(row), ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+        // Existing persisted cancellation remains authoritative until its hold window expires.
+        const existing = state.setups.find((p) => p.setupKey === ev.setup.setupKey);
+        if (existing?.phase === "CANCELLED") { emit(); continue; }
+        // Claim first to avoid overwriting an existing setup with an already-consumed POI.
+        // If the subsequent setup write fails, release only the claim created by this call.
+        const shouldClaim = (ev.setup.phase ?? "CONFIRMED") !== "PRE_ENTRY";
+        const claimed = shouldClaim ? await claimConsumedPoi(ev.setup.poiKey) : false;
+        if (shouldClaim && !claimed) { emit(); continue; }
+        try {
+          const row = await persistActiveSetup(ev.setup);
+          if (row) state.setups = [withPhase(row), ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+          else if (claimed) await releaseConsumedPoi(ev.setup.poiKey);
+        } catch (error) {
+          if (claimed) await releaseConsumedPoi(ev.setup.poiKey).catch((releaseError) => console.error("[scan-runner] claim rollback", releaseError));
+          throw error;
         }
       } catch (e) {
         console.error("[scan-runner] persist", e);
@@ -176,12 +169,18 @@ async function monitor(onlyPreEntry = false) {
             await dropSetup(s);
             continue;
           }
-          setPhase(s.setupKey, { phase: "CONFIRMED" });
-          state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED" } : p));
+          try {
+            await updateActiveSetupPhase(s.id, "CONFIRMED");
+          } catch (error) {
+            // Keep the pending row retryable if the phase write fails.
+            await releaseConsumedPoi(s.poiKey).catch((releaseError) => console.error("[scan-runner] claim rollback", releaseError));
+            throw error;
+          }
+          state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED", cancelledAt: undefined } : p));
           emit();
         } else if (!stillPre) {
           const cancelledAt = Date.now();
-          setPhase(s.setupKey, { phase: "CANCELLED", cancelledAt });
+          await updateActiveSetupPhase(s.id, "CANCELLED", cancelledAt);
           state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CANCELLED", cancelledAt } : p));
           emit();
           continue;
