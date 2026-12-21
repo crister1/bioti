@@ -637,21 +637,19 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     let slotReleaseIdx = exitIdx;
     if (!exitReason) {
+      // The configured holding window is a hard close boundary. Do not inspect later
+      // candles for TP/SL: doing so leaks future price action into this trade and can
+      // release the one-position slot before the trade is actually closed.
       const releaseIdx = Math.min(lastIdx, candles.length - 1);
+      exitIdx = releaseIdx;
       slotReleaseIdx = releaseIdx;
-      for (let j = releaseIdx + 1; j < candles.length; j++) {
-        exitIdx = j;
-        if (processExitCandle(candles[j])) break;
-      }
-      if (!exitReason) {
-        const closeCandle = candles[releaseIdx];
-        exit = closeCandle.close;
-        exitTs = closeCandle.ts;
-        exitReason = "TIMEOUT";
-        realizedGrossR += realize(exit, remainingPct);
-        remainingPct = 0;
-        timedOut++;
-      }
+      const closeCandle = candles[releaseIdx];
+      exit = closeCandle.close;
+      exitTs = closeCandle.ts;
+      exitReason = "TIMEOUT";
+      realizedGrossR += realize(exit, remainingPct);
+      remainingPct = 0;
+      timedOut++;
     }
     consumedPoiKeys.add(poiLifecycleKey);
     diagnostic.status = "TRADED";
