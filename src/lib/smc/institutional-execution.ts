@@ -50,8 +50,8 @@ export function evaluateLTFExecution(
   const scobRes = evaluateScob(ltfCandles, direction, undefined, { high: htfPoiHigh, low: htfPoiLow });
   if (scobRes.phase === "TRIGGERED" && scobRes.entry != null && scobRes.anchor != null) {
     const refinedSL = direction === "LONG"
-      ? Math.min(scobRes.anchor, htfPoiLow) - atr14 * 0.5
-      : Math.max(scobRes.anchor, htfPoiHigh) + atr14 * 0.5;
+      ? Math.min(scobRes.anchor, htfPoiLow)
+      : Math.max(scobRes.anchor, htfPoiHigh);
     return {
       triggered: true,
       model: "SCOB",
@@ -132,13 +132,13 @@ export function evaluateLTFExecution(
           };
         }
 
-        const refinedSL = Math.min(sweepCandleLow, htfPoiLow) - atr14 * 0.5;
+        const refinedSL = Math.min(sweepCandleLow, htfPoiLow);
         return {
           triggered: true,
           model: "CHOCH_FVG",
           entryPrice: fvgMid,
           refinedStopLoss: refinedSL,
-          structuralStopLoss: htfPoiLow - atr14 * 0.5,
+          structuralStopLoss: htfPoiLow,
           trapDetected: "NONE",
           detail: "Valid CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
         };
@@ -198,13 +198,13 @@ export function evaluateLTFExecution(
           };
         }
 
-        const refinedSL = Math.max(sweepCandleHigh, htfPoiHigh) + atr14 * 0.5;
+        const refinedSL = Math.max(sweepCandleHigh, htfPoiHigh);
         return {
           triggered: true,
           model: "CHOCH_FVG",
           entryPrice: fvgMid,
           refinedStopLoss: refinedSL,
-          structuralStopLoss: htfPoiHigh + atr14 * 0.5,
+          structuralStopLoss: htfPoiHigh,
           trapDetected: "NONE",
           detail: "Valid Bearish CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
         };
