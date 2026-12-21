@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveMatrixHtfDealingRange, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -430,13 +430,37 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
+  // Matrix-specific HTF dealing range: same native HTF stream that supplies
+  // institutional OBs and protected swings. Do not use the MTF PD default here.
+  const htfFibWindow = views.htf.slice(-50);
+  const htfPd = pdArrayFor(matrix.htf, views.htf);
+  const htfPdOk = !!htfPd && Number.isFinite(htfPd.state.highestHigh) &&
+    Number.isFinite(htfPd.state.lowestLow) && htfPd.state.highestHigh > htfPd.state.lowestLow;
+  const macroHigh = htfPdOk ? htfPd!.state.highestHigh : Math.max(...htfFibWindow.map((c) => c.high));
+  const macroLow = htfPdOk ? htfPd!.state.lowestLow : Math.min(...htfFibWindow.map((c) => c.low));
+  const activeRange = resolveMatrixHtfDealingRange(
+    direction, last.close, views.htf, structure.extLevels.protectedHigh,
+    structure.extLevels.protectedLow, macroHigh, macroLow,
+  );
+  if (!activeRange) throw new DealingRangeUnavailableError();
+  const swingHigh = activeRange.high;
+  const swingLow = activeRange.low;
+  const pdSource = activeRange.source;
+  const dealingRange = calculateDealingRange(swingHigh, swingLow, last.close, direction);
+
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
   markProfilePhase("phase.structureAndMarketPrep");
 
     // ---- STEP 2: One protected POI source — matrix HTF only ----------------
   // No MTF decisional POI is constructed, selected, or used as a fallback.
   const extremeOrigin = "HTF" as const;
-  const extremePoi = structure.extremePois[direction];
+  const selectedExtremePoi = structure.extremePois[direction];
+  // An HTF OB outside this matrix's active HTF dealing range is not a valid
+  // POI for that range. Keep it visible as pending rather than mixing structures.
+  const extremePoi: POI = selectedExtremePoi.ob.low >= swingLow &&
+    selectedExtremePoi.ob.high <= swingHigh
+      ? selectedExtremePoi
+      : { ...selectedExtremePoi, status: "PENDING" };
 
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
@@ -470,7 +494,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
       extS2.raidExtreme != null && extS2.raidTs != null) {
     const zone = profileStage(input, "latestZone", () => latestZoneBefore(views.htf, direction, extS2.raidTs!));
-    if (zone) {
+    if (zone && zone.low >= swingLow && zone.high <= swingHigh) {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       setupState = extS2.state;
       setupDetail = extS2.detail;
@@ -485,7 +509,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       };
       poiOrigin = extremeOrigin;
     } else {
-      setupDetail = "valid external HTF raid found, but no non-invalidated directional HTF OB was confirmed before the raid";
+      setupDetail = zone
+        ? "qualifying HTF OB falls outside this matrix's active HTF dealing range"
+        : "valid external HTF raid found, but no non-invalidated directional HTF OB was confirmed before the raid";
     }
   } else {
     setupDetail = extS2.detail;
@@ -715,52 +741,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
-  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
-  const fibWindow = fibSource.slice(-50);
-  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
-  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
-    && pd.state.highestHigh > pd.state.lowestLow;
-  const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
-  const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-  // Protected pivots are paired directionally; unrelated or out-of-order levels
-  // must not silently become a dealing range.
-  const protectedHighLevel = structure.extLevels.protectedHigh;
-  const protectedLowLevel = structure.extLevels.protectedLow;
-  const resolvedRange = resolveDealingRangeBounds(
-    direction,
-    last.close,
-    protectedHighLevel,
-    protectedLowLevel,
-    macroHigh,
-    macroLow,
-  );
-  // If protected/macro bounds are unusable, derive the fallback strictly from
-  // real candle highs/lows. Prefer the MTF window only when it contains price;
-  // otherwise use the LTF window, which includes the current closed candle.
-  const observedRange =
-    resolveObservedDealingRangeBounds(last.close, fibWindow, macroHigh, macroLow) ??
-    resolveObservedDealingRangeBounds(last.close, ltfCandles.slice(-50), NaN, NaN);
-  const activeRange = resolvedRange ?? observedRange;
-  if (!activeRange) {
-    throw new DealingRangeUnavailableError();
-  }
-  let swingHigh = activeRange.high;
-  let swingLow = activeRange.low;
-  let pdSource = activeRange.source;
-
-  if ((poiTrack as POITrack) === "DECISIONAL") {
-    const decisionalRange = resolveObservedDealingRangeBounds(last.close, fibWindow, NaN, NaN);
-    if (decisionalRange) {
-      swingHigh = decisionalRange.high;
-      swingLow = decisionalRange.low;
-      pdSource = "MTF decisional dealing range";
-    }
-  }
-
-  // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate
-  const dealingRange = calculateDealingRange(swingHigh, swingLow, last.close, direction);
-
   const marketFib = fibLevel(last.close, swingHigh, swingLow);
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
@@ -892,7 +872,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
-      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${htfPdOk ? ` · ${matrix.htf} PD · ${htfPd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
