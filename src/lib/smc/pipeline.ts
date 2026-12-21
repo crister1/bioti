@@ -788,7 +788,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
-  const minTargetR = Math.max(riskAmount * 1.5, atr14 * 2);
   const targetStructure = tpSource.length >= 30 ? tpSource : views.mtf;
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
     majorSwingTarget(targetStructure, entryB, direction));
