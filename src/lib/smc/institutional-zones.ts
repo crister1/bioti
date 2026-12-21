@@ -3,6 +3,44 @@ import { InstitutionalOB, BreakerBlock, InversionFVG, UnicornZone } from "./inst
 
 const MIN_SWEEP_PIPS = 0.0001; // ≥0.1 pip buffer
 
+export interface ObLifecycleAssessment {
+  tapCount: number;
+  isMitigated: boolean;
+  isInvalidated: boolean;
+  isSpent: boolean;
+}
+
+/** Count distinct visits, not every consecutive candle that remains inside the zone.
+ * Rule 6 invalidation is a body close through the zone's 50% body mean threshold.
+ */
+export function assessObLifecycle(
+  candles: Candle[],
+  fromIndex: number,
+  direction: Direction,
+  high: number,
+  low: number,
+  midpoint: number,
+): ObLifecycleAssessment {
+  let tapCount = 0;
+  let isMitigated = false;
+  let isInvalidated = false;
+  let wasInside = false;
+  for (let i = fromIndex; i < candles.length; i++) {
+    const c = candles[i];
+    const inside = c.low <= high && c.high >= low;
+    if (inside && !wasInside) {
+      tapCount++;
+      isMitigated = true;
+    }
+    wasInside = inside;
+    if (direction === "LONG" ? c.close < midpoint : c.close > midpoint) {
+      isInvalidated = true;
+      break;
+    }
+  }
+  return { tapCount, isMitigated, isInvalidated, isSpent: tapCount > 1 || isInvalidated };
+}
+
 /**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
@@ -41,22 +79,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       if (!hasBodyBOS) continue;
 
       // 4. Tap and Mitigation Tracking
-      let tapCount = 0;
-      let isMitigated = false;
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-
-      for (let m = (bosIdx > 0 ? bosIdx + 1 : i + 3); m < candles.length; m++) {
-        const c = candles[m];
-        if (c.low <= obHigh && c.high >= obLow) {
-          tapCount++;
-          isMitigated = true;
-          if (c.close < obLow) {
-            tapCount = 99;
-            break;
-          }
-        }
-      }
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow, (obCandle.open + obCandle.close) / 2);
+      const { tapCount, isMitigated } = lifecycle;
 
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
@@ -78,7 +104,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
         tapCount,
         isMitigated,
         isSpent: tapCount > 1,
-        isValid: tapCount <= 1,
+        isValid: !lifecycle.isInvalidated && tapCount <= 1,
       });
     } else {
       // BEARISH ORDER BLOCK ANATOMY
@@ -100,22 +126,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       }
       if (!hasBodyBOS) continue;
 
-      let tapCount = 0;
-      let isMitigated = false;
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-
-      for (let m = (bosIdx > 0 ? bosIdx + 1 : i + 3); m < candles.length; m++) {
-        const c = candles[m];
-        if (c.high >= obLow && c.low <= obHigh) {
-          tapCount++;
-          isMitigated = true;
-          if (c.close > obHigh) {
-            tapCount = 99;
-            break;
-          }
-        }
-      }
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow, (obCandle.open + obCandle.close) / 2);
+      const { tapCount, isMitigated } = lifecycle;
 
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
