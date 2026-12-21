@@ -125,6 +125,16 @@ export interface BacktestSetupDiagnostic {
   checklist?: { key: string; label: string; passed: boolean; detail: string }[];
   confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
   stopAtrTimeframe?: string;
+  stopAudit?: {
+    anchorPrice: number;
+    anchorSource: string;
+    atrBuffer: number;
+    spreadBuffer: number;
+    totalBuffer: number;
+    protectedLevel?: number;
+    stopBeyondProtectedLevel: boolean | null;
+    stopDistanceFromProtectedLevel?: number;
+  };
   atrAtSignal?: number;
   exit?: number;
   realizedR?: number;
@@ -423,6 +433,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
+      stopAudit: res.stopAudit ? { ...res.stopAudit } : undefined,
       atrAtSignal,
     };
     if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
