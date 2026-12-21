@@ -41,8 +41,8 @@ export interface ControlledComparisonReport {
   provider: string;
   from: number;
   to: number;
-  baseline: { mode: "strict"; trades: number; winRate: number; profitFactor: number; avgR: number; netR: number; maxDrawdownR: number };
-  candidate: { mode: "frequency"; trades: number; winRate: number; profitFactor: number; avgR: number; netR: number; maxDrawdownR: number };
+  baseline: { mode: "strict"; trades: number; winRate: number; profitFactor: number | null; avgR: number; netR: number; maxDrawdownR: number };
+  candidate: { mode: "frequency"; trades: number; winRate: number; profitFactor: number | null; avgR: number; netR: number; maxDrawdownR: number };
   delta: { trades: number; winRate: number; profitFactor: number; avgR: number; netR: number; maxDrawdownR: number };
   caveat: string;
 }
@@ -85,7 +85,7 @@ export function buildControlledComparisonReport(input: {
   }
   const baseline = metrics(input.strict);
   const candidate = metrics(input.frequency);
-  const safe = (value: number | null) => value ?? 0;
+
   return {
     method: "SAME_NATIVE_SNAPSHOT",
     snapshotId: input.snapshotId,
@@ -94,12 +94,12 @@ export function buildControlledComparisonReport(input: {
     provider: input.provider,
     from: input.from,
     to: input.to,
-    baseline: { mode: "strict", ...baseline, profitFactor: safe(baseline.profitFactor) },
-    candidate: { mode: "frequency", ...candidate, profitFactor: safe(candidate.profitFactor) },
+    baseline: { mode: "strict", ...baseline },
+    candidate: { mode: "frequency", ...candidate },
     delta: {
       trades: candidate.trades - baseline.trades,
       winRate: candidate.winRate - baseline.winRate,
-      profitFactor: safe(candidate.profitFactor) - safe(baseline.profitFactor),
+      profitFactor: candidate.profitFactor == null || baseline.profitFactor == null ? null : candidate.profitFactor - baseline.profitFactor,
       avgR: candidate.avgR - baseline.avgR,
       netR: candidate.netR - baseline.netR,
       maxDrawdownR: candidate.maxDrawdownR - baseline.maxDrawdownR,
