@@ -336,7 +336,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const cutoff = slice[slice.length - 1].ts;
     if (opts.evaluationStartTs != null && cutoff < opts.evaluationStartTs) continue;
     if (opts.evaluationEndTs != null) {
-      const resolutionBar = candles[Math.min(candles.length - 1, i + fillWindow + holdWindow)];
+      const resolutionIndex = i + fillWindow + holdWindow;
+      const resolutionBar = candles[resolutionIndex];
       if (!resolutionBar || resolutionBar.ts > opts.evaluationEndTs) break;
     }
     let res: ReturnType<typeof processSMCStream>;
