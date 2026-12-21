@@ -57,6 +57,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     const prevCandle = candles[i - 1];
 
     if (direction === "LONG") {
+      // A bullish OB must be the final bearish candle before bullish displacement.
+      // Reject bullish candles and dojis: neither is the opposing candle required by the model.
+      if (obCandle.close >= obCandle.open) continue;
+
       // 1. SSL Sweep Check: OB candle wicks below previous swing low by ≥0.1 pip
       const swept = obCandle.low < prevCandle.low - MIN_SWEEP_PIPS;
       if (!swept) continue;
@@ -103,10 +107,14 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
         bosCandleIndex: bosIdx,
         tapCount,
         isMitigated,
-        isSpent: tapCount > 1,
-        isValid: !lifecycle.isInvalidated && tapCount <= 1,
+        isSpent: lifecycle.isSpent,
+        isValid: !lifecycle.isSpent,
       });
     } else {
+      // A bearish OB must be the final bullish candle before bearish displacement.
+      // Reject bearish candles and dojis: neither is the opposing candle required by the model.
+      if (obCandle.close <= obCandle.open) continue;
+
       // BEARISH ORDER BLOCK ANATOMY
       const swept = obCandle.high > prevCandle.high + MIN_SWEEP_PIPS;
       if (!swept) continue;
@@ -150,8 +158,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
         bosCandleIndex: bosIdx,
         tapCount,
         isMitigated,
-        isSpent: tapCount > 1,
-        isValid: tapCount <= 1,
+        isSpent: lifecycle.isSpent,
+        isValid: !lifecycle.isSpent,
       });
     }
   }
