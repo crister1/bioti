@@ -11,6 +11,7 @@ import {
   persistActiveSetup,
   removeActiveSetup,
   updateSetupScore,
+  claimConsumedPoi,
   type ActiveSetupRow,
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
@@ -101,6 +102,11 @@ export async function runScan() {
       try {
         // A cancelled card keeps its label until the purge window ends.
         if (phases[ev.setup.setupKey]?.phase === "CANCELLED") { emit(); continue; }
+        // PRE_ENTRY SCOBs are not consumed until monitor observes their actual trigger.
+        if (ev.setup.phase !== "PRE_ENTRY") {
+          const claimed = await claimConsumedPoi(ev.setup.poiKey);
+          if (!claimed) { emit(); continue; }
+        }
         const row = await persistActiveSetup(ev.setup);
         if (row) {
           setPhase(row.setupKey, { phase: ev.setup.phase ?? "CONFIRMED" });
@@ -163,6 +169,13 @@ async function monitor(onlyPreEntry = false) {
         const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
         const stillPre = analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY";
         if (triggered) {
+          // Persist the consumption at the actionable confirmation boundary. If another
+          // browser/session claimed it first, retire this duplicate pending card.
+          const claimed = await claimConsumedPoi(s.poiKey);
+          if (!claimed) {
+            await dropSetup(s);
+            continue;
+          }
           setPhase(s.setupKey, { phase: "CONFIRMED" });
           state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED" } : p));
           emit();
