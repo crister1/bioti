@@ -626,7 +626,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : Math.max(...reactionWin.map((c) => c.high))
     : undefined;
 
-    let safeAnchorSource =
+    let safeAnchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY" | "PROTECTED_SWING" =
     setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
       ? "SETUP_2_RAID_WICK"
       : ltfTrigger === "SCOB" && scob.anchor != null
