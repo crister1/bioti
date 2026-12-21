@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveMatrixHtfDealingRange, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -438,12 +438,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     Number.isFinite(htfPd.state.lowestLow) && htfPd.state.highestHigh > htfPd.state.lowestLow;
   const macroHigh = htfPdOk ? htfPd!.state.highestHigh : Math.max(...htfFibWindow.map((c) => c.high));
   const macroLow = htfPdOk ? htfPd!.state.lowestLow : Math.min(...htfFibWindow.map((c) => c.low));
-  const resolvedRange = resolveDealingRangeBounds(
-    direction, last.close, structure.extLevels.protectedHigh, structure.extLevels.protectedLow,
-    macroHigh, macroLow,
+  const activeRange = resolveMatrixHtfDealingRange(
+    direction, last.close, views.htf, structure.extLevels.protectedHigh,
+    structure.extLevels.protectedLow, macroHigh, macroLow,
   );
-  const observedRange = resolveObservedDealingRangeBounds(last.close, htfFibWindow, macroHigh, macroLow);
-  const activeRange = resolvedRange ?? observedRange;
   if (!activeRange) throw new DealingRangeUnavailableError();
   const swingHigh = activeRange.high;
   const swingLow = activeRange.low;
