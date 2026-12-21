@@ -344,34 +344,13 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       direction,
       ts: validOB.candle.ts,
     };
-        // Standard instructional IDM: the first genuine internal pullback pivot
-    // after the OB displacement, inside the POI structure. It is NOT anchored to
-    // the aggressive Entry A / FVG boundary or an ATR-distance from Entry A.
-    let inducementPrice: number | undefined;
-    let inducementTs: number | undefined;
-    const obIdx = candles.findIndex((c) => c.ts === validOB.candle.ts);
-    if (obIdx >= 0) {
-      const maxBars = Math.min(candles.length - 1, obIdx + 12);
-      for (let i = obIdx + 2; i < maxBars; i++) {
-        const p = candles[i - 1], c = candles[i], n = candles[i + 1];
-        if (direction === "LONG" && c.low < p.low && c.low <= n.low && c.low >= validOB.low) {
-          inducementPrice = c.low;
-          inducementTs = c.ts;
-          break;
-        } else if (direction === "SHORT" && c.high > p.high && c.high >= n.high && c.high <= validOB.high) {
-          inducementPrice = c.high;
-          inducementTs = c.ts;
-          break;
-        }
-      }
-    }
+    // IDM is intentionally not precomputed on HTF. evaluateSetup1 derives
+    // the instructional internal pivot independently on each native MTF/LTF feed.
     return {
       ob,
       fvg,
       status: "VALID_PROTECTED",
       label,
-      inducementPrice,
-      inducementTs,
     };
   }
   return buildPOI(candles, direction);

@@ -190,6 +190,32 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("uses each native timeframe's own internal IDM instead of reusing an HTF pivot", () => {
+    const mtf = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6), // MTF IDM = 101.2
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.21, 101.7), // no MTF sweep
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const ltf = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.6, 101.9, 101.4, 101.6), // LTF IDM = 101.4
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.3999, 101.7), // sweep LTF IDM only
+      mk(4, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
+    ];
+    const result = evaluateSetup1([
+      { tf: "M15", candles: mtf },
+      { tf: "M5", candles: ltf },
+    ], { ...poi, inducementPrice: 100, inducementTs: 0 }, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idmTf).toBe("M5");
+    expect(result.idm).toBe(101.4);
+    expect(result.idmTs).toBe(1);
+    expect(result.sweepTs).toBe(3);
+  });
+
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
       mk(0, 101.5, 102, 101, 101.5),

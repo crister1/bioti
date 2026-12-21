@@ -410,48 +410,28 @@ export function evaluateSetup1(
     const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
-        let idm = poi.inducementPrice;
-    let idmTs = poi.inducementTs;
+    // Derive the instructional IDM independently on THIS native tracking
+    // timeframe. Never import a price pivot selected from HTF candles into an
+    // MTF/LTF feed: each timeframe has its own internal pullback structure.
+    let idm: number | undefined;
+    let idmTs: number | undefined;
     let idmIdx = -1;
-        if (idm == null || !Number.isFinite(idm)) {
-      // Standard instructional IDM: first genuine internal pullback pivot
-      // after the POI origin, bounded by the POI structure. Do not anchor it
-      // to Entry A / the FVG outer boundary.
-      const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
-      for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
-        const prev = c[i - 1];
-        const cur = c[i];
-        const next = c[i + 1];
-        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
-          idm = cur.low;
-          idmIdx = i;
-          idmTs = cur.ts;
-          break;
-        }
-        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
-          idm = cur.high;
-          idmIdx = i;
-          idmTs = cur.ts;
-          break;
-        }
+    const maxPivotBars = Math.min(c.length - 1, startIdx + 12);
+    for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
+      const prev = c[i - 1];
+      const cur = c[i];
+      const next = c[i + 1];
+      if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
+        idm = cur.low;
+        idmIdx = i;
+        idmTs = cur.ts;
+        break;
       }
-        }
-    else {
-      // Locate the exact bar where the provided IDM pivot was established
-      for (let i = Math.max(startIdx + 1, 1); i < c.length - 1; i++) {
-        const prev = c[i - 1];
-        const cur = c[i];
-        const next = c[i + 1];
-        if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && Math.abs(cur.low - idm) <= pip * 2) {
-          idmIdx = i;
-          idmTs = cur.ts;
-          break;
-        }
-        if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && Math.abs(cur.high - idm) <= pip * 2) {
-          idmIdx = i;
-          idmTs = cur.ts;
-          break;
-        }
+      if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
+        idm = cur.high;
+        idmIdx = i;
+        idmTs = cur.ts;
+        break;
       }
     }
     if (idm == null || !Number.isFinite(idm)) continue;

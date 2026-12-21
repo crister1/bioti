@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import type { Candle, POI } from "./types";
+import { evaluateSetup1 } from "./institutional";
+import { unsweptHtfPoolsBeyondSL } from "./liquidity";
+
+const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({
+  ts, open: o, high: h, low: l, close: c, volume: v,
+});
+
+const poi: POI = {
+  ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
+  fvg: { high: 102.5, low: 102, mid: 102.25, direction: "LONG", ts: 0 },
+  status: "VALID_PROTECTED",
+  label: "Protected Low",
+  inducementPrice: 100,
+};
+
+describe("native-timeframe Setup 1 inducement", () => {
+  it("uses the standard internal POI pullback pivot, not Entry A proximity", () => {
+    const feed = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6),
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.19, 101.7),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], { ...poi, inducementPrice: undefined }, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
+    expect(result.idmTs).toBe(1);
+    expect(result.sweepTs).toBe(3);
+    expect(result.poiTapTs).toBe(4);
+  });
+
+  it("derives an independent IDM on each timeframe instead of reusing the HTF pivot", () => {
+    const mtf = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6),
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.21, 101.7),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const ltf = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.6, 101.9, 101.4, 101.6),
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.39, 101.7),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const result = evaluateSetup1([
+      { tf: "M15", candles: mtf },
+      { tf: "M5", candles: ltf },
+    ], { ...poi, inducementPrice: 100, inducementTs: 0 }, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idmTf).toBe("M5");
+    expect(result.idm).toBe(101.4);
+    expect(result.idmTs).toBe(1);
+    expect(result.sweepTs).toBe(3);
+  });
+
+  it("does not count a sweep that occurred before the actual IDM pivot", () => {
+    const feed = [
+      mk(0, 101.5, 102, 101.4, 101.5),
+      mk(1, 101.5, 102, 101.3, 101.6),
+      mk(2, 101.5, 102, 101.2, 101.6), // genuine internal pivot
+      mk(3, 101.8, 102.2, 101.5, 101.9),
+      mk(4, 101.8, 102.5, 101.19, 102.2), // sweep after pivot
+      mk(5, 101.8, 102.2, 101.5, 101.9), // later POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, inducementTs: 2 }, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
+    expect(result.idmTs).toBe(2);
+    expect(result.sweepTs).toBe(4);
+    expect(result.poiTapTs).toBe(5);
+  });
+});
+
+describe("HTF-only protective liquidity beyond stop", () => {
+  it("detects an unswept HTF swing pool beyond the stop", () => {
+    const htf = [
+      mk(0, 96, 98, 94, 96),
+      mk(1, 96, 97, 92, 95),
+      mk(2, 95, 96, 89, 94),
+      mk(3, 94, 97, 93, 96),
+      mk(4, 96, 98, 94, 97),
+      mk(5, 97, 99, 95, 98),
+    ];
+    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG");
+    expect(beyond.some((pool) => pool.side === "SSL" && pool.price === 89 && !pool.swept)).toBe(true);
+  });
+});
