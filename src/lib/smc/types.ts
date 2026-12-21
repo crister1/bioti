@@ -197,6 +197,7 @@ export interface AnalysisResult {
   /** Actual directional liquidity sweep used by the pipeline. */
   liquiditySweep?: {
     swept: boolean;
+    timeframe?: Timeframe;
     price?: number;
     level?: number;
     index?: number;
