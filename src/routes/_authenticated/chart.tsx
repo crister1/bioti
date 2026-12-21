@@ -510,6 +510,8 @@ function ChartPage() {
                       {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
                       <p className="font-medium text-foreground">Most common failed checklist rules</p>
                       {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
+                      <p className="font-medium text-foreground">Failure reasons within each checklist rule</p>
+                      {Object.entries(d.checklistFailureDetails).sort((a, b) => b[1].failed - a[1].failed).slice(0, 12).map(([key, stat]) => <p key={key}>{stat.label}: {stat.detail} · {stat.failed}</p>)}
                     </div>;
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
