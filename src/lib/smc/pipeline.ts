@@ -467,6 +467,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let setupDetail = setup1.detail;
   let raidExtreme: number | undefined;
   let raidTs: number | undefined;
+  let raidCandle: Candle | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
   if (poiTrack === "EXTREME" && setupModel === "NONE" && extS2) {
     const s2 = extS2;
@@ -475,6 +476,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       raidExtreme = s2.raidExtreme;
       raidTs = s2.raidTs;
+      raidCandle = s2.raidCandle;
       const hi = Math.max(s2.protectedLevel, s2.raidExtreme);
       const lo = Math.min(s2.protectedLevel, s2.raidExtreme);
       poi = {
@@ -944,7 +946,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     poi,
     poiTrack,
     poiOrigin,
-    liquiditySweep: sweep,
+    liquiditySweep: {
+      ...sweep,
+      candle: sweep.index != null && ck[sweep.index] ? {
+        ts: ck[sweep.index].ts, open: ck[sweep.index].open, high: ck[sweep.index].high,
+        low: ck[sweep.index].low, close: ck[sweep.index].close,
+      } : undefined,
+    },
     mtfBias: bias.mtfBias,
     setupModel,
     setupState,
@@ -964,6 +972,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       protectedLevelTs: direction === "LONG" ? levels.protectedLow?.ts : levels.protectedHigh?.ts,
       raidTs,
       raidExtreme,
+      raidCandle: raidCandle ? {
+        ts: raidCandle.ts, open: raidCandle.open, high: raidCandle.high,
+        low: raidCandle.low, close: raidCandle.close,
+      } : undefined,
     } : undefined,
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
