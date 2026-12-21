@@ -425,7 +425,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       trigger: res.ltfTrigger === "SCOB" ? "SCOB" : "CHOCH",
       poiTs: res.poi.ob.ts,
       confluence: res.confluence.total,
-      setupQuality: { ...res.setupQuality, reasons: [...res.setupQuality.reasons] },
+      setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
       entry, sl, tp1, tp,
       status: "PENDING",
       htfBias: res.htfBias,
