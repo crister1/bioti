@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, pushedThrough, riskBuffer,
+  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   validateProtectedLevels, setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -429,8 +429,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Exclusively track and execute from the HTF Protected POI
   const extLevels = structure.extLevels;
   const extS1 = profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
-  const extZone = profileStage(input, "latestZone", () => latestZone(extremeSrc, direction));
-  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
+  // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
+  const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
 
   let poiTrack: POITrack = "EXTREME";
   let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
@@ -458,49 +458,67 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Protected High / Low of the HTF dealing range
   const levels = extLevels;
 
-  // Setup 1 — Induced OB mitigation (respected POI).
-  // Keep setup-state evaluation on the same POI track that was selected above.
-  const setup1 = poiTrack === "DECISIONAL"
-    ? profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("DECISIONAL"), poi, direction))
-    : extS1;
-  let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
-  let setupState: SetupState = setup1.state;
-  let setupDetail = setup1.detail;
+  // Setup 2 wins only when the external HTF raid and a genuine, non-invalidated
+  // directional HTF OB confirmed before that raid are both present. Otherwise Setup 1
+  // remains the fallback and retains its existing qualification rules.
+  let poiTrack: POITrack = "EXTREME";
+  let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
+  let poiOrigin = extremeOrigin;
+  const poiTolerance = atr14 * 0.5;
+  let setupModel: SetupModel = "NONE";
+  let setupState: SetupState = "TRACKING";
+  let setupDetail = "waiting for a qualifying Setup 1 or Setup 2 lifecycle";
   let raidExtreme: number | undefined;
   let raidTs: number | undefined;
   let raidCandle: Candle | undefined;
-  // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
-  if (poiTrack === "EXTREME" && setupModel === "NONE" && extS2) {
-    const s2 = extS2;
-    const zone = extZone;
-    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null &&
-        s2.raidExtreme != null && s2.raidTs != null) {
-      const zoneConfirmedTs = zone ? extremeSrc[zone.displacementIndex]?.ts : undefined;
-      const zoneEstablishedBeforeRaid = zone != null && !zone.invalidated &&
-        zoneConfirmedTs != null && zoneConfirmedTs <= s2.raidTs;
-      if (zoneEstablishedBeforeRaid) {
-        setupModel = "SETUP_2_LIQUIDITY_RAID";
-        raidExtreme = s2.raidExtreme;
-        raidTs = s2.raidTs;
-        raidCandle = s2.raidCandle;
-        // Setup 2 must use a genuine, non-invalidated institutional OB. The band
-        // between the protected level and raid wick is not itself an order block.
-        poi = {
-          ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
-          status: "VALID_PROTECTED",
-          label: direction === "LONG" ? "Protected Low" : "Protected High",
-          inducementPrice: s2.protectedLevel,
-        };
-        poiOrigin = extremeOrigin;
-      } else {
-        setupState = "TRACKING";
-        setupDetail = "valid post-raid Setup 2 is waiting for a genuine, non-invalidated HTF order block established before the raid";
+
+  if (extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
+      extS2.raidExtreme != null && extS2.raidTs != null) {
+    const zone = profileStage(input, "latestZone", () => latestZoneBefore(extremeSrc, direction, extS2.raidTs!));
+    if (zone) {
+      setupModel = "SETUP_2_LIQUIDITY_RAID";
+      setupState = extS2.state;
+      setupDetail = extS2.detail;
+      raidExtreme = extS2.raidExtreme;
+      raidTs = extS2.raidTs;
+      raidCandle = extS2.raidCandle;
+      poi = {
+        ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
+        status: "VALID_PROTECTED",
+        label: direction === "LONG" ? "Protected Low" : "Protected High",
+        inducementPrice: extS2.protectedLevel,
+      };
+      poiOrigin = extremeOrigin;
+    } else {
+      setupDetail = "valid external HTF raid found, but no non-invalidated directional HTF OB was confirmed before the raid";
+    }
+  } else {
+    setupDetail = extS2.detail;
+  }
+
+  if (setupModel === "NONE") {
+    // Setup 1 — Induced OB mitigation remains the fallback when Setup 2 is not complete.
+    const decPoi = structure.decisionalPois[direction];
+    const extReach = Math.abs(extremePoi.ob.mid - last.close);
+    const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, true);
+    const extTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
+    if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
+      const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, true);
+      const decTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
+      if (decInReach || decTapped) {
+        poiTrack = "DECISIONAL";
+        poi = { ...decPoi, ob: { ...decPoi.ob } };
+        poiOrigin = "MTF";
       }
     }
-    if (s2.state !== "TRACKING" || setupModel !== "NONE") {
-      if (setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
-    }
-    }
+    const setup1 = poiTrack === "DECISIONAL"
+      ? profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("DECISIONAL"), poi, direction))
+      : extS1;
+    setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
+    setupState = setup1.state;
+    setupDetail = setup1.detail;
+  }
+
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
   markProfilePhase("phase.poiAndSetupRouting");
 
