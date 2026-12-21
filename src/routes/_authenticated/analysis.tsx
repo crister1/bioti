@@ -292,12 +292,12 @@ function AnalysisPage() {
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confidence: <span className={analysis.confluence.total >= 70 ? "text-bull" : analysis.confluence.total >= 50 ? "text-warn" : "text-bear"}>{analysis.confluence.total >= 70 ? "HIGH" : analysis.confluence.total >= 50 ? "MED" : "LOW"}</span></span>
+             <span>Confluence tier: <span className={analysis.confluence.total >= 70 ? "text-bull" : analysis.confluence.total >= 50 ? "text-warn" : "text-bear"}>{analysis.confluence.total >= 70 ? "QUALIFIED" : analysis.confluence.total >= 50 ? "DEVELOPING" : "LOW"}</span></span>
         </div>
       </div>
 
       <div className="mx-3 mb-3 grid grid-cols-2 gap-3">
-        <StatCard label="Win-rate projection" value={`${analysis.winRateProjection.toFixed(0)}%`} sub="from confluence" />
+        <StatCard label="Setup quality" value={analysis.setupQuality.grade.replace("_", " ")} sub={analysis.setupQuality.status} />
         <StatCard
           label="Killzone"
           value={analysis.killzone.name}
