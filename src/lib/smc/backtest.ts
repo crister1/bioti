@@ -79,7 +79,7 @@ export interface BacktestSetupDiagnostic {
   poiLabel?: string;
   setupModel?: string;
   setupState?: string;
-  sweep?: { swept: boolean; level?: number; price?: number; ts?: number; message: string };
+  sweep?: { swept: boolean; level?: number; price?: number; index?: number; preRaidMinor?: number; message: string; candle?: { ts: number; open: number; high: number; low: number; close: number } };
   choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
   scob?: {
     phase: string;
@@ -88,7 +88,7 @@ export interface BacktestSetupDiagnostic {
     candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
   };
   /** Exact protected-level/raid chronology used by Setup 2 at this signal cutoff. */
-  setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number };
+  setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number; raidCandle?: { ts: number; open: number; high: number; low: number; close: number } };
   checklist?: { key: string; label: string; passed: boolean; detail: string }[];
   confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
   stopAtrTimeframe?: string;
@@ -354,7 +354,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         candle1Ts: res.scob.candle1Ts,
         candles: res.scob.candles?.map((c) => ({ ...c })),
       } : undefined,
-      setup2: res.setup2 ? { ...res.setup2 } : undefined,
+      setup2: res.setup2 ? { ...res.setup2, raidCandle: res.setup2.raidCandle ? { ...res.setup2.raidCandle } : undefined } : undefined,
       checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
