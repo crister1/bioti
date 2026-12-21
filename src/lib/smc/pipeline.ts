@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -717,7 +717,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     resolveObservedDealingRangeBounds(last.close, ltfCandles.slice(-50), NaN, NaN);
   const activeRange = resolvedRange ?? observedRange;
   if (!activeRange) {
-    throw new RangeError("Cannot calculate premium/discount: no valid observed candle range contains current price");
+    throw new DealingRangeUnavailableError();
   }
   let swingHigh = activeRange.high;
   let swingLow = activeRange.low;
