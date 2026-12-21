@@ -136,21 +136,23 @@ describe("Setup 1 and protected-level Setup 2", () => {
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
       mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 101.2, 101.7),
-      mk(2, 101.8, 102.5, 99.999, 102.2), // inducement sweep
-      mk(3, 101.8, 102.2, 101.5, 101.9),   // later POI interaction
+      mk(1, 101.5, 102, 100, 101.7),      // inducement pivot
+      mk(2, 101.8, 102.5, 100.5, 102.2),
+      mk(3, 101.8, 102.5, 99.999, 102.2), // inducement sweep
+      mk(4, 101.8, 102.2, 101.5, 101.9),  // later POI interaction
     ];
     const valid = evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG");
     expect(valid.state).toBe("AWAITING_LTF_CONFIRMATION");
     expect(valid.idmTs).toBe(1);
-    expect(valid.sweepTs).toBe(2);
-    expect(valid.poiTapTs).toBe(3);
+    expect(valid.sweepTs).toBe(3);
+    expect(valid.poiTapTs).toBe(4);
 
     const shallowFeed = [
       mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 101.2, 101.7),
-      mk(2, 101.8, 102.5, 99.9995, 102.2),
-      mk(3, 101.8, 102.2, 101.5, 101.9),
+      mk(1, 101.5, 102, 100, 101.7),
+      mk(2, 101.8, 102, 100.5, 101.7),
+      mk(3, 101.8, 102.5, 99.9995, 102.2),
+      mk(4, 101.8, 102.2, 101.5, 101.9),
     ];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
   });
