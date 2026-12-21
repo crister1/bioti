@@ -473,22 +473,33 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (poiTrack === "EXTREME" && setupModel === "NONE" && extS2) {
     const s2 = extS2;
     const zone = extZone;
-    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
-      setupModel = "SETUP_2_LIQUIDITY_RAID";
-      raidExtreme = s2.raidExtreme;
-      raidTs = s2.raidTs;
-      raidCandle = s2.raidCandle;
-      const hi = Math.max(s2.protectedLevel, s2.raidExtreme);
-      const lo = Math.min(s2.protectedLevel, s2.raidExtreme);
-      poi = {
-        ob: { high: hi, low: lo, mid: (hi + lo) / 2, direction, ts: zone?.ts ?? last.ts },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-        inducementPrice: s2.protectedLevel,
-      };
-      poiOrigin = extremeOrigin;
+    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null &&
+        s2.raidExtreme != null && s2.raidTs != null) {
+      const zoneConfirmedTs = zone ? extremeSrc[zone.displacementIndex]?.ts : undefined;
+      const zoneEstablishedBeforeRaid = zone != null && !zone.invalidated &&
+        zoneConfirmedTs != null && zoneConfirmedTs <= s2.raidTs;
+      if (zoneEstablishedBeforeRaid) {
+        setupModel = "SETUP_2_LIQUIDITY_RAID";
+        raidExtreme = s2.raidExtreme;
+        raidTs = s2.raidTs;
+        raidCandle = s2.raidCandle;
+        // Setup 2 must use a genuine, non-invalidated institutional OB. The band
+        // between the protected level and raid wick is not itself an order block.
+        poi = {
+          ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
+          status: "VALID_PROTECTED",
+          label: direction === "LONG" ? "Protected Low" : "Protected High",
+          inducementPrice: s2.protectedLevel,
+        };
+        poiOrigin = extremeOrigin;
+      } else {
+        setupState = "TRACKING";
+        setupDetail = "valid post-raid Setup 2 is waiting for a genuine, non-invalidated HTF order block established before the raid";
+      }
     }
-    if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
+    if (s2.state !== "TRACKING" || setupModel !== "NONE") {
+      if (setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
+    }
     }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
   markProfilePhase("phase.poiAndSetupRouting");
