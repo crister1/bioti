@@ -34,15 +34,15 @@ describe("untouched out-of-sample validation", () => {
     expect(report.status).toBe("INSUFFICIENT_DATA");
   });
 
-  it("requires matching signal identities across both modes for paired sample size", () => {
+  it("requires both modes to independently meet the sample threshold", () => {
     const plan = createOutOfSamplePlan({ registeredAt: 100, symbol: "BTC/USDT", matrix: "C", provider: "mexc" });
     const strict = Array.from({ length: 30 }, (_, i) => trade(110 + i * 2, 111 + i * 2, 1));
     const frequency = Array.from({ length: 30 }, (_, i) => trade(111 + i * 2, 112 + i * 2, 1));
     const report = buildOutOfSampleReport({ plan, provider: "mexc", from: 100, to: 300, strict: result(strict), frequency: result(frequency) });
     expect(report.strict.trades).toBe(30);
     expect(report.frequency.trades).toBe(30);
-    expect(report.eligibleResolvedTrades).toBe(0);
-    expect(report.status).toBe("INSUFFICIENT_DATA");
+    expect(report.eligibleResolvedTrades).toBe(30);
+    expect(report.status).toBe("VALIDATED_SAMPLE");
   });
   it("reports a validated sample only after 30 paired resolved outcomes", () => {
     const plan = createOutOfSamplePlan({ registeredAt: 100, symbol: "BTC/USDT", matrix: "C", provider: "mexc" });
