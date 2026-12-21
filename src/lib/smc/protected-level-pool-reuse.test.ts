@@ -11,4 +11,10 @@ describe("fallback protected-level pool reuse", () => {
     expect(wasPoolAlreadySwept("HIGH", 100, 99, 100.1, 0.1)).toBe(true);
     expect(wasPoolAlreadySwept("HIGH", 100, 99, 100.09, 0.1)).toBe(false);
   });
+
+  it("does not treat invalid numeric inputs or negative tolerance as a sweep", () => {
+    expect(wasPoolAlreadySwept("LOW", 100, Number.NaN, 101, 0.1)).toBe(false);
+    expect(wasPoolAlreadySwept("HIGH", 100, 99, Number.POSITIVE_INFINITY, 0.1)).toBe(false);
+    expect(wasPoolAlreadySwept("LOW", 100, 99, 101, -0.1)).toBe(false);
+  });
 });
