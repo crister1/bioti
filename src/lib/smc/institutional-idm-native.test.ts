@@ -60,16 +60,19 @@ describe("native-timeframe Setup 1 inducement", () => {
 
   it("does not count a sweep that occurred before the actual IDM pivot", () => {
     const feed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 99.999, 101.7),
-      mk(2, 101.5, 102, 100, 101.6),
-      mk(3, 101.8, 102.5, 99.999, 102.2),
-      mk(4, 101.8, 102.2, 101.5, 101.9),
+      mk(0, 101.5, 102, 101.4, 101.5),
+      mk(1, 101.5, 102, 101.3, 101.6),
+      mk(2, 101.5, 102, 101.2, 101.6), // genuine internal pivot
+      mk(3, 101.8, 102.2, 101.5, 101.9),
+      mk(4, 101.8, 102.5, 101.19, 102.2), // sweep after pivot
+      mk(5, 101.8, 102.2, 101.5, 101.9), // later POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, inducementTs: 2 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
     expect(result.idmTs).toBe(2);
-    expect(result.sweepTs).toBe(3);
+    expect(result.sweepTs).toBe(4);
+    expect(result.poiTapTs).toBe(5);
   });
 });
 
