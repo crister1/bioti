@@ -85,6 +85,7 @@ export interface BacktestSetupDiagnostic {
   trigger: "SCOB" | "CHOCH";
   poiTs: number;
   confluence: number;
+  setupQuality?: AnalysisResult["setupQuality"];
   entry: number;
   sl: number;
   tp1: number;
@@ -424,6 +425,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       trigger: res.ltfTrigger === "SCOB" ? "SCOB" : "CHOCH",
       poiTs: res.poi.ob.ts,
       confluence: res.confluence.total,
+      setupQuality: { ...res.setupQuality, reasons: [...res.setupQuality.reasons] },
       entry, sl, tp1, tp,
       status: "PENDING",
       htfBias: res.htfBias,
