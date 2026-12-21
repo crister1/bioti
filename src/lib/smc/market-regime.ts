@@ -3,7 +3,7 @@ import type { BiasDirection, Candle } from "./types";
 export type MarketRegimeKind = "TRENDING" | "RANGING" | "TRANSITIONAL" | "UNKNOWN";
 export type MarketVolatilityState = "EXPANDING" | "NORMAL" | "CONTRACTING" | "UNKNOWN";
 
-export interface MarketRegime {
+export interface MarketRegimeClassification {
   regime: MarketRegimeKind;
   direction: "LONG" | "SHORT" | null;
   volatility: MarketVolatilityState;
@@ -63,7 +63,7 @@ export function classifyMarketRegime(input: {
   mtfCandles: Candle[];
   htfBias: BiasDirection;
   mtfBias: BiasDirection;
-}): MarketRegime {
+}): MarketRegimeClassification {
   const { htfCandles, mtfCandles, htfBias, mtfBias } = input;
   const base = {
     direction: null as "LONG" | "SHORT" | null,
@@ -104,7 +104,7 @@ export function classifyMarketRegime(input: {
   const bothRanging = htfBias === "RANGING" && mtfBias === "RANGING";
   let regime: MarketRegimeKind;
   let direction: "LONG" | "SHORT" | null = null;
-  let confidence: MarketRegime["confidence"];
+  let confidence: MarketRegimeClassification["confidence"];
   let reason: string;
 
   if (aligned && efficiencyRatio >= 0.30) {
@@ -124,7 +124,7 @@ export function classifyMarketRegime(input: {
       : `HTF/MTF structure is mixed (HTF ${htfBias}, MTF ${mtfBias}); trend or range conditions are not confirmed.`;
   }
 
-  const volatility: MarketRegime["volatility"] =
+  const volatility: MarketRegimeClassification["volatility"] =
     volatilityRatio >= 1.35 ? "EXPANDING" :
     volatilityRatio <= 0.75 ? "CONTRACTING" : "NORMAL";
 
