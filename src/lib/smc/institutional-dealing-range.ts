@@ -114,7 +114,7 @@ export function validateInducementBridge(
 export interface DealingRangeBounds {
   high: number;
   low: number;
-  source: "protected structural range" | "macro dealing range";
+  source: "protected structural range" | "macro dealing range" | "observed candle range";
 }
 
 /**
@@ -151,4 +151,41 @@ export function resolveDealingRangeBounds(
     return { high: macroHigh, low: macroLow, source: "macro dealing range" };
   }
   return null;
+}
+
+
+/**
+ * Build a fallback only from real, finite candle extremes. A macro range is
+ * included only when it is itself valid and contains the current price.
+ * Returns null when the supplied history cannot establish an observed range.
+ */
+export function resolveObservedDealingRangeBounds(
+  currentPrice: number,
+  candles: Candle[],
+  macroHigh: number,
+  macroLow: number,
+): DealingRangeBounds | null {
+  if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
+  const validCandles = candles.filter((c) =>
+    Number.isFinite(c.high) && Number.isFinite(c.low) &&
+    c.high > 0 && c.low > 0 && c.high >= c.low,
+  );
+  if (validCandles.length === 0) return null;
+
+  const observedHigh = Math.max(...validCandles.map((c) => c.high));
+  const observedLow = Math.min(...validCandles.map((c) => c.low));
+  if (!(observedHigh > observedLow) ||
+      currentPrice < observedLow || currentPrice > observedHigh) return null;
+
+  const validMacro = Number.isFinite(macroHigh) && Number.isFinite(macroLow) &&
+    macroHigh > macroLow && macroLow > 0 &&
+    currentPrice >= macroLow && currentPrice <= macroHigh;
+
+  return validMacro
+    ? {
+        high: Math.max(observedHigh, macroHigh),
+        low: Math.min(observedLow, macroLow),
+        source: "macro dealing range",
+      }
+    : { high: observedHigh, low: observedLow, source: "observed candle range" };
 }
