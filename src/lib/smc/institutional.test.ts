@@ -124,6 +124,25 @@ describe("POI zone tap and Rule 6 lifecycle", () => {
   });
 });
 
+describe("Setup lifecycle identity", () => {
+  it("distinguishes a genuinely new inducement sweep on the same POI", async () => {
+    const { setupLifecycleKey } = await import("./backtest");
+    const base = {
+      direction: "LONG" as const,
+      setup2: false,
+      poiTs: 100,
+      poiHigh: 102,
+      poiLow: 101,
+      setup1IdmTf: "M5",
+      setup1IdmTs: 200,
+      setup1SweepTs: 210,
+      sweepLevel: 100,
+    };
+    expect(setupLifecycleKey(base)).not.toBe(setupLifecycleKey({ ...base, setup1IdmTs: 220, setup1SweepTs: 230 }));
+    expect(setupLifecycleKey(base)).toBe(setupLifecycleKey(base));
+  });
+});
+
 describe("Setup 1 and protected-level Setup 2", () => {
   const poi: POI = {
     ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
