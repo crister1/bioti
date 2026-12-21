@@ -452,9 +452,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
-  // Protective liquidity beyond the stop is always assessed from the matrix HTF.
-  // Keep decisional pools separate for targets and other checklist calculations.
-  const htfStopLiquidityPools = profileStage(input, "htfStopLiquidityPools", () => buildLiquidityPools(views.htf));
   markProfilePhase("phase.structureAndMarketPrep");
 
     // ---- STEP 2: One protected POI source — matrix HTF only ----------------
