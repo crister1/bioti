@@ -183,7 +183,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (opts.shared) {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
-            if (hit.found && hit.setup) {
+            if (hit.found && hit.setup?.poiKey) {
               metrics.setupsEmitted++;
               if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
               push({ type: "setup", metrics: snapshot(), setup: hit.setup });
