@@ -28,7 +28,9 @@ describe("protected raid origin and reclaim ordering", () => {
   });
 
   it("does not accept a reclaim outside the configured rejection window", () => {
-    const candles = [c(100), c(100), c(100), c(100), c(101)];
+    // Closes equal to the pool are not a reclaim; the first reclaim is
+    // deliberately placed at index 4, outside the three-bar window.
+    const candles = [c(100), c(99.5), c(99.5), c(99.5), c(101)];
     expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 99.5, 0.1, 3)).toBe(-1);
   });
 });
