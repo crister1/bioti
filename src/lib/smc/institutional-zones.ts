@@ -90,6 +90,20 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
   for (let i = 2; i < candles.length - 2; i++) {
     const confirmationLimit = i - 3;
+    // Apply the prior closed candle to pivots that were already confirmed then.
+    // A newly confirmed pivot's two right-hand candles cannot have swept it.
+    const previousCandle = candles[i - 1];
+    if (confirmedHigh >= 0) {
+      const highLevel = candles[confirmedHigh].high;
+      if (previousCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
+      if (previousCandle.close > highLevel) confirmedHighBroken = true;
+    }
+    if (confirmedLow >= 0) {
+      const lowLevel = candles[confirmedLow].low;
+      if (previousCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
+      if (previousCandle.close < lowLevel) confirmedLowBroken = true;
+    }
+
     // Keep the most recent confirmed pivots and their lifecycle flags in one
     // forward pass. This preserves linear scan cost inside the historical engine.
     while (highCursor < highs.length && highs[highCursor] <= confirmationLimit) {
@@ -233,19 +247,6 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     }
   }
 
-    // Record whether this closed candle spends the currently selected pivots.
-    // Candidate checks above deliberately happen first, so the origin candle can
-    // perform the first sweep but cannot pre-empt its own post-origin BOS.
-    if (confirmedHigh >= 0) {
-      const highLevel = candles[confirmedHigh].high;
-      if (obCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
-      if (obCandle.close > highLevel) confirmedHighBroken = true;
-    }
-    if (confirmedLow >= 0) {
-      const lowLevel = candles[confirmedLow].low;
-      if (obCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
-      if (obCandle.close < lowLevel) confirmedLowBroken = true;
-    }
   }
 
   return obs.filter((o) => o.isValid);
