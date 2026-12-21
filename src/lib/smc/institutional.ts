@@ -78,6 +78,26 @@ export function findProtectedBosIndex(
   return -1;
 }
 
+/** A valid liquidity raid must extend beyond the pool by at least the configured tolerance. */
+export function sweepsLiquidityPool(
+  side: "LOW" | "HIGH",
+  wickExtreme: number,
+  poolPrice: number,
+  tolerance: number,
+): boolean {
+  if (
+    !Number.isFinite(wickExtreme) ||
+    !Number.isFinite(poolPrice) ||
+    !Number.isFinite(tolerance) ||
+    tolerance < 0
+  ) return false;
+  const scale = Math.max(1, Math.abs(wickExtreme), Math.abs(poolPrice), tolerance);
+  const epsilon = Number.EPSILON * scale * 4;
+  return side === "LOW"
+    ? poolPrice - wickExtreme >= tolerance - epsilon
+    : wickExtreme - poolPrice >= tolerance - epsilon;
+}
+
 /** Check whether a pool was already swept between its formation and a later candidate. */
 export function wasPoolAlreadySwept(
   side: "LOW" | "HIGH",
@@ -201,9 +221,9 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
-        // Equal highs/lows or old structural swings breached by wick
-        const isEqLvl = Math.abs(tip - pool) <= tol * 2;
-        if (!beyond(tip, pool) && !isEqLvl) continue;
+        // Equal highs/lows and prior structural swings both require a real
+        // wick breach; merely touching an equal pool is not a liquidity sweep.
+        if (!sweepsLiquidityPool(side, tip, pool, tol)) continue;
 
         const alreadyTaken = qi + 1 < pi && (
           side === "LOW"
