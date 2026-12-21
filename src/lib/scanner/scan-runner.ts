@@ -17,6 +17,7 @@ import {
   type ActiveSetupRow,
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
+import { createAsyncRunGuard } from "./async-run-guard";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -118,7 +119,9 @@ export async function runScan() {
 }
 
 /** Real-time confluence monitoring of persisted setups — removal only below 75. */
+const runMonitor = createAsyncRunGuard();
 async function monitor(onlyPreEntry = false) {
+  return runMonitor(async () => {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
   // Only setups produced by the mode the user is currently running are monitored/shown.
@@ -208,6 +211,7 @@ async function monitor(onlyPreEntry = false) {
       console.error("[scan-runner] monitor", s.symbol, e);
     }
   }
+  });
 }
 
 /** Called by the UI with the current favourites/settings; keeps the loop alive across navigation. */
