@@ -11,7 +11,7 @@ import { buildLiquidityPools } from "./liquidity";
 import { bestZone, detectSMCZones } from "./zones";
 import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
-import { processSMCStream } from "./pipeline";
+import { processSMCStream, nearestDirectionalTarget } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -598,5 +598,23 @@ describe("Backtester", () => {
     expect(res.noFillSetups).toBe(0);
     expect(res.totalTrades).toBe(1);
     expect(res.trades[0]?.ts).toBe(31);
+  });
+});
+
+
+describe("OB / SL / TP placement", () => {
+  it("selects the nearest valid opposing liquidity target for both directions", () => {
+    expect(nearestDirectionalTarget([120, 108, 115], 100, "LONG", 5)).toBe(108);
+    expect(nearestDirectionalTarget([80, 92, 85], 100, "SHORT", 5)).toBe(92);
+  });
+
+  it("does not select a target that is too close to meet the minimum reward distance", () => {
+    expect(nearestDirectionalTarget([103, 108, 115], 100, "LONG", 5)).toBe(108);
+    expect(nearestDirectionalTarget([97, 92, 85], 100, "SHORT", 5)).toBe(92);
+  });
+
+  it("returns null when no correctly-sided target meets the minimum distance", () => {
+    expect(nearestDirectionalTarget([99, 102, 104], 100, "LONG", 5)).toBeNull();
+    expect(nearestDirectionalTarget([101, 98, 96], 100, "SHORT", 5)).toBeNull();
   });
 });

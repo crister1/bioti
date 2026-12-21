@@ -35,19 +35,32 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
-/** Major recent swing high/low used as the TP2 magnet. */
+/** Select the nearest valid opposing liquidity objective without reaching through it. */
+export function nearestDirectionalTarget(
+  candidates: number[],
+  entry: number,
+  direction: Direction,
+  minimumDistance = 0,
+): number | null {
+  const valid = candidates.filter((price) =>
+    Number.isFinite(price) && price > 0 &&
+    (direction === "LONG" ? price >= entry + minimumDistance : price <= entry - minimumDistance),
+  );
+  if (!valid.length) return null;
+  return direction === "LONG" ? Math.min(...valid) : Math.max(...valid);
+}
+
+/** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
 function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 200));
   const { highs, lows } = findSwings(window);
   const lastClose = candles[candles.length - 1]?.close ?? entry;
-  if (direction === "LONG") {
-    const minTarget = Math.max(entry, lastClose);
-    const cands = highs.map((i) => window[i].high).filter((p) => p > minTarget);
-    return cands.length ? Math.max(...cands) : null;
-  }
-  const maxTarget = Math.min(entry, lastClose);
-  const cands = lows.map((i) => window[i].low).filter((p) => p < maxTarget);
-  return cands.length ? Math.min(...cands) : null;
+  const boundary = direction === "LONG" ? Math.max(entry, lastClose) : Math.min(entry, lastClose);
+  const candidates = direction === "LONG"
+    ? highs.map((i) => window[i].high).filter((price) => price > boundary)
+    : lows.map((i) => window[i].low).filter((price) => price < boundary);
+  return direction === "LONG" ? (candidates.length ? Math.min(...candidates) : null)
+    : (candidates.length ? Math.max(...candidates) : null);
 }
 
 /**
@@ -726,30 +739,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
   const minTargetR = Math.max(riskAmount * 1.5, atr14 * 2);
-  let tp2: number;
-  if (direction === "LONG") {
-    const minTarget = Math.max(entryB, last.close);
-    const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingHigh > minTarget
-      ? swingHigh
-      : Math.max(macroHigh, swingHigh, bslPool?.price ?? 0);
-    if (structTarget > minTarget + minTargetR * 0.5) {
-      tp2 = Math.max(structTarget, entryB + minTargetR);
-    } else {
-      const swingTarget = profileStage(input, "majorSwingTarget", () => majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
-      tp2 = swingTarget && swingTarget > entryB + minTargetR ? swingTarget : entryB + Math.max(riskAmount * 2, atr14 * 3);
-    }
-  } else {
-    const maxTarget = Math.min(entryB, last.close);
-    const structTarget = (poiTrack as POITrack) === "DECISIONAL" && swingLow < maxTarget
-      ? swingLow
-      : Math.min(macroLow, swingLow, sslPool?.price ?? Infinity);
-    if (structTarget < maxTarget - minTargetR * 0.5) {
-      tp2 = Math.min(structTarget, entryB - minTargetR);
-    } else {
-      const swingTarget = profileStage(input, "majorSwingTarget", () => majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
-      tp2 = swingTarget && swingTarget < entryB - minTargetR ? swingTarget : entryB - Math.max(riskAmount * 2, atr14 * 3);
-    }
-  }
+  const swingTarget = profileStage(input, "majorSwingTarget", () =>
+    majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
+  const structuralCandidates = direction === "LONG"
+    ? [macroHigh, swingHigh, bslPool?.price ?? NaN]
+    : [macroLow, swingLow, sslPool?.price ?? NaN];
+  // Do not extend TP beyond a nearer liquidity level just to manufacture a minimum R.
+  // Select the nearest opposing objective that still satisfies the minimum reward distance.
+  const structuralTarget = nearestDirectionalTarget(structuralCandidates, entryB, direction, minTargetR);
+  const validSwingTarget = nearestDirectionalTarget(
+    swingTarget == null ? [] : [swingTarget], entryB, direction, minTargetR,
+  );
+  const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
+  const tp2 = structuralTarget ?? validSwingTarget ??
+    (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
     // Lock in TP1 at 1.0R to 1.5R internal structural banking target to trigger breakeven early
   const tp1 = direction === "LONG"
     ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
