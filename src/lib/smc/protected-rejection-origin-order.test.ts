@@ -9,12 +9,12 @@ const c = (close: number): Candle => ({
 describe("protected raid origin and reclaim ordering", () => {
   it("accepts a LOW reclaim before origin invalidation", () => {
     const candles = [c(100), c(101), c(100)];
-    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 100.5, 0.1, 3)).toBe(1);
+    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 99.5, 0.1, 3)).toBe(1);
   });
 
   it("cancels a LOW raid if origin closes through before a later reclaim", () => {
     const candles = [c(100), c(94), c(101)];
-    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 100.5, 0.1, 3)).toBe(-1);
+    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 99.5, 0.1, 3)).toBe(-1);
   });
 
   it("accepts a HIGH reclaim before origin invalidation", () => {
@@ -29,6 +29,6 @@ describe("protected raid origin and reclaim ordering", () => {
 
   it("does not accept a reclaim outside the configured rejection window", () => {
     const candles = [c(100), c(100), c(100), c(100), c(101)];
-    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 100.5, 0.1, 3)).toBe(-1);
+    expect(findProtectedRejectionIndex(candles, "LOW", 0, 95, 99.5, 0.1, 3)).toBe(-1);
   });
 });
