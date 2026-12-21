@@ -297,6 +297,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
+  // An HTF POI/OB can authorize one completed setup lifecycle only.
+  const consumedPoiKeys = new Set<string>();
   const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
@@ -389,7 +391,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setup2ProtectedLevelTs: res.setup2?.protectedLevelTs,
       setup2RaidTs,
     });
-    if (seenSetups.has(setupKey)) continue;
+    const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
+    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) continue;
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
@@ -539,6 +542,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       diagnostic.detail = "Setup 2 POI invalidated: a candle body closed beyond the POI before the limit entry filled";
       noFill++;
       seenSetups.add(setupKey);
+      consumedPoiKeys.add(poiLifecycleKey);
       busyUntil = setup2InvalidatedIdx;
       continue;
     }
@@ -548,6 +552,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       noFill++;
       unfilledRunners++;
       seenSetups.add(setupKey); // the setup expired without a fill after price ran to target
+      consumedPoiKeys.add(poiLifecycleKey);
       busyUntil = runnerIdx;
       continue;
     }
@@ -556,6 +561,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       diagnostic.detail = "OB mean-threshold limit entry was not reached inside the fill window";
       noFill++;
       seenSetups.add(setupKey); // the configured fill window elapsed (or pre-entry invalidation fired)
+      consumedPoiKeys.add(poiLifecycleKey);
       continue;
     }
 
@@ -631,6 +637,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         timedOut++;
       }
     }
+    consumedPoiKeys.add(poiLifecycleKey);
     diagnostic.status = "TRADED";
     diagnostic.fillTs = candles[fillIdx].ts;
     diagnostic.exitReason = exitReason!;
