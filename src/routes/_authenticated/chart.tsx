@@ -1,5 +1,6 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
+import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
@@ -218,20 +219,19 @@ function ChartPage() {
       const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
       const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
       // Timestamp overlap cannot make candles from different exchanges equivalent.
-      const providerRows = [
-        { timeframe: matrix.ltf, source: ltfRes.source, candles: ltfRes.candles, requested: historyLimit(matrix.ltf) },
-        { timeframe: matrix.mtf, source: mtfRes.source, candles: mtfRes.candles, requested: historyLimit(matrix.mtf) },
-        { timeframe: matrix.htf, source: htfRes.source, candles: htfRes.candles, requested: historyLimit(matrix.htf) },
-      ];
-      const providerNames = [...new Set(providerRows.map((row) => row.source))];
-      if (providerNames.length !== 1 || providerNames[0] === "none") {
+      const providerCheck = validateBacktestProviderStreams([
+        { timeframe: matrix.ltf, source: ltfRes.source, candleCount: ltfRes.candles.length, requestedCount: historyLimit(matrix.ltf) },
+        { timeframe: matrix.mtf, source: mtfRes.source, candleCount: mtfRes.candles.length, requestedCount: historyLimit(matrix.mtf) },
+        { timeframe: matrix.htf, source: htfRes.source, candleCount: htfRes.candles.length, requestedCount: historyLimit(matrix.htf) },
+      ]);
+      if (!providerCheck.valid) {
         throw new Error(
-          "Backtest stopped: native timeframe provider mismatch. " +
-          providerRows.map((row) => `${row.timeframe}: ${row.source} (${row.candles.length}/${row.requested} candles)`).join(" · ") +
-          ". All market timeframes must use one provider; no mixed-feed backtest was run.",
+          "Backtest stopped: native timeframe provider mismatch or insufficient provider data. " +
+          providerCheck.diagnostics.join(" · ") +
+          ". All market timeframes must use one provider and return native candles; no mixed-feed backtest was run.",
         );
       }
-      setBacktestProviders(providerRows.map((row) => `${row.timeframe} ${row.source}: ${row.candles.length}/${row.requested}`));
+      setBacktestProviders(providerCheck.diagnostics);
       // Provider history is authoritative: use only native candles and the shared
       // time window. Shorter history is valid; it must never be padded or resampled.
       const btcRequired = needsBtcFilter(symbol, asset.type);
