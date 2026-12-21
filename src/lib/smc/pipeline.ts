@@ -9,7 +9,7 @@ import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver
 import { scoreConfluence, CONFLUENCE_THRESHOLD, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
-import { resolveBias, structuralBias, type BiasResult } from "./bias";
+import { isMtfHtfAligned, resolveBias, structuralBias, type BiasResult } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
@@ -781,15 +781,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.counterTrendAllowed ||
-        (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction),
+      passed: isMtfHtfAligned(bias.htfBias, bias.mtfBias, bias.counterTrendAllowed),
       detail: bias.counterTrendAllowed
-        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
+        ? `${bias.counterTrendReason}`
         : bias.htfBias === "RANGING"
         ? bias.mtfBias === direction
-          ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
-          : `${bias.htfReason} — no directional mandate`
-        : `${bias.htfReason} → HTF ${direction} authorized (MTF alignment optional)`,
+          ? `${bias.htfReason} — trading ${matrix.mtf} internal structure ${direction}`
+          : `${bias.htfReason} — MTF has no directional structure`
+        : bias.mtfBias === bias.htfBias
+        ? `${bias.htfReason} · MTF ${matrix.mtf} confirms ${bias.htfBias}`
+        : `${bias.htfReason} · BLOCKED: MTF ${matrix.mtf} is ${bias.mtfBias}; waiting for alignment`,
     },
     {
       key: "liq_sweep",
