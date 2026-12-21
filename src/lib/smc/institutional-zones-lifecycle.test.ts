@@ -248,7 +248,7 @@ describe("institutional OB freshness and confirmation chronology", () => {
   });
 
   it("does not count a touch of only the bearish FVG lower boundary as mitigation", () => {
-    const candles = [ohlc(1, 105, 108, 103, 104)];
+    const candles = [ohlc(1, 103, 105, 101, 104)];
     expect(isFvgMitigated(candles, 0, 108, 105)).toBe(false);
   });
 });
