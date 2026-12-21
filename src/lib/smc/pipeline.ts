@@ -1,4 +1,4 @@
-import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap } from "./types";
+import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
@@ -48,6 +48,28 @@ export function nearestDirectionalTarget(
   );
   if (!valid.length) return null;
   return direction === "LONG" ? Math.min(...valid) : Math.max(...valid);
+}
+
+/** Prefer the nearest unswept opposing liquidity pool; only use structural levels when no pool exists. */
+export function selectDirectionalTp2(
+  pools: LiquidityPool[],
+  structuralCandidates: Array<{ price: number; source: "DEALING_RANGE" | "STRUCTURAL_SWING" }>,
+  entry: number,
+  direction: Direction,
+): { price: number; source: "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING"; liquidityTs?: number } | null {
+  if (!(entry > 0) || !Number.isFinite(entry)) return null;
+  const targetSide = direction === "LONG" ? "BSL" : "SSL";
+  const isBeyondEntry = (price: number) => direction === "LONG" ? price > entry : price < entry;
+  const liquidity = pools
+    .filter((pool) => pool.side === targetSide && !pool.swept && Number.isFinite(pool.price) && pool.price > 0 && isBeyondEntry(pool.price))
+    .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price);
+  if (liquidity.length) {
+    return { price: liquidity[0].price, source: "UNSWEPT_LIQUIDITY", liquidityTs: liquidity[0].ts };
+  }
+  const structural = structuralCandidates
+    .filter((candidate) => Number.isFinite(candidate.price) && candidate.price > 0 && isBeyondEntry(candidate.price))
+    .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price);
+  return structural.length ? { price: structural[0].price, source: structural[0].source } : null;
 }
 
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
@@ -766,25 +788,50 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
-  const minTargetR = Math.max(riskAmount * 1.5, atr14 * 2);
+  const hasNativeTargetHistory = tpSource.length >= 30;
+  const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
+  const targetTimeframe = hasNativeTargetHistory
+    ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
+    : matrix.mtf;
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
-    majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf, entryB, direction));
+    majorSwingTarget(targetStructure, entryB, direction));
+  // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
+  // HTF for EXTREME), not on the unrelated checklist timeframe.
+  const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   const structuralCandidates = direction === "LONG"
-    ? [macroHigh, swingHigh, bslPool?.price ?? NaN]
-    : [macroLow, swingLow, sslPool?.price ?? NaN];
-  // Do not extend TP beyond a nearer liquidity level just to manufacture a minimum R.
-  // Select the nearest opposing objective that still satisfies the minimum reward distance.
-  const structuralTarget = nearestDirectionalTarget(structuralCandidates, entryB, direction, minTargetR);
-  const validSwingTarget = nearestDirectionalTarget(
-    swingTarget == null ? [] : [swingTarget], entryB, direction, minTargetR,
-  );
+    ? [
+        { price: macroHigh, source: "DEALING_RANGE" as const },
+        { price: swingHigh, source: "STRUCTURAL_SWING" as const },
+        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
+      ]
+    : [
+        { price: macroLow, source: "DEALING_RANGE" as const },
+        { price: swingLow, source: "STRUCTURAL_SWING" as const },
+        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
+      ];
+  // Never skip a nearer unswept opposing pool just because it is closer than a
+  // reward threshold. The backtester should reject inadequate reward, not reach
+  // through real liquidity to manufacture a larger R multiple.
+  const selectedTarget = selectDirectionalTp2(targetPools, structuralCandidates, entryB, direction);
   const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = structuralTarget ?? validSwingTarget ??
+  const tp2 = selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
-    // Lock in TP1 at 1.0R to 1.5R internal structural banking target to trigger breakeven early
+  const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
+  // Preserve the existing internal TP1 scale-out, capped at 1.5R.
   const tp1 = direction === "LONG"
     ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
     : Math.max(entryB - (entryB - tp2) * 0.6, entryB - riskAmount * 1.5);
+  const targetAudit = {
+    tp1Source: "INTERNAL_SCALE" as const,
+    tp2Source,
+    targetTimeframe,
+    targetLiquidityTs: selectedTarget?.liquidityTs,
+    targetLiquidityPrice: selectedTarget?.source === "UNSWEPT_LIQUIDITY" ? selectedTarget.price : undefined,
+    availableOpposingPools: targetPools.filter((pool) =>
+      pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
+      (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
+    ).length,
+  };
   markProfilePhase("phase.riskAndTargets");
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
@@ -995,6 +1042,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     tp1,
     tp2,
+    targetAudit,
     bsl,
     ssl,
     bslDistancePct: distancePct(last.close, bsl),

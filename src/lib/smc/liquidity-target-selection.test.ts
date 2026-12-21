@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AnalysisResult, Candle, LiquidityPool } from "./types";
+import { MATRIX_B } from "./matrix";
+import { runBacktest } from "./backtest";
+import { processSMCStream, selectDirectionalTp2 } from "./pipeline";
+
+vi.mock("./pipeline", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./pipeline")>();
+  return { ...actual, processSMCStream: vi.fn() };
+});
+
+const candle = (ts: number): Candle => ({
+  ts, open: 100, high: 101, low: 99, close: 100, volume: 100,
+});
+
+function analysis(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
+  return {
+    symbol: "TEST/USD",
+    matrix: MATRIX_B,
+    mode: "strict",
+    direction: "LONG",
+    currentPrice: 100,
+    atr14: 1,
+    entryAggressive: 100,
+    entryConservative: 100,
+    stopLoss: 90,
+    inducement: { price: 99, state: "pending" },
+    tp1: 102,
+    tp2: 130,
+    bsl: 120,
+    ssl: 80,
+    bslDistancePct: 20,
+    sslDistancePct: 20,
+    unsweptPools: 0,
+    killzone: { name: "OFF", active: false },
+    htfBias: "LONG",
+    biasReason: "test",
+    biasTimeframe: "1H",
+    counterTrendAllowed: false,
+    counterTrendReason: "",
+    fibLevel: 0.4,
+    fibZone: "DISCOUNT",
+    checklist: [{ key: "htf_bias", label: "HTF", passed: true, detail: "pass" }],
+    confluence: { modules: [], total: 80, threshold: 75, triggered: true },
+    rr: { profile: "B_STRUCTURAL", entry: 100, stopLoss: 90, tp1: 102, tp2: 130, rr: 3 },
+    winRateProjection: 70,
+    criticalFilterFailed: false,
+    failureReasons: [],
+    tradeStatus: "Execution Triggered",
+    choch: { valid: true, direction: "LONG", ts: 29, validationType: "BODY_CHOCH_STRICT", message: "confirmed" },
+    poi: { ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 }, status: "VALID_PROTECTED", label: "Protected Low" },
+    poiTrack: "DECISIONAL",
+    setupModel: "NONE",
+    setupState: "TRACKING",
+    ltfTrigger: "CHOCH",
+    ...overrides,
+  };
+}
+
+describe("liquidity-based take-profit selection", () => {
+  it("selects the nearest unswept opposing pool before farther pools", () => {
+    const pools: LiquidityPool[] = [
+      { price: 112, side: "BSL", swept: false, ts: 2 },
+      { price: 108, side: "BSL", swept: false, ts: 1 },
+      { price: 105, side: "BSL", swept: true, ts: 3 },
+      { price: 95, side: "SSL", swept: false, ts: 4 },
+    ];
+    expect(selectDirectionalTp2(pools, [{ price: 120, source: "DEALING_RANGE" }], 100, "LONG"))
+      .toEqual({ price: 108, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
+  });
+
+  it("mirrors target-side selection for SHORT and ignores swept or wrong-side pools", () => {
+    const pools: LiquidityPool[] = [
+      { price: 92, side: "SSL", swept: false, ts: 1 },
+      { price: 88, side: "SSL", swept: false, ts: 2 },
+      { price: 95, side: "SSL", swept: true, ts: 3 },
+      { price: 108, side: "BSL", swept: false, ts: 4 },
+    ];
+    expect(selectDirectionalTp2(pools, [{ price: 80, source: "DEALING_RANGE" }], 100, "SHORT"))
+      .toEqual({ price: 92, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
+  });
+
+  it("uses the nearest directional structural level only when no opposing pool exists", () => {
+    const pools: LiquidityPool[] = [
+      { price: 108, side: "BSL", swept: true, ts: 1 },
+      { price: 95, side: "SSL", swept: false, ts: 2 },
+    ];
+    expect(selectDirectionalTp2(pools, [
+      { price: 120, source: "DEALING_RANGE" },
+      { price: 115, source: "STRUCTURAL_SWING" },
+    ], 100, "LONG")).toEqual({ price: 115, source: "STRUCTURAL_SWING" });
+  });
+
+  it("returns no target rather than accepting invalid prices", () => {
+    expect(selectDirectionalTp2([], [
+      { price: Number.NaN, source: "DEALING_RANGE" },
+      { price: -1, source: "STRUCTURAL_SWING" },
+    ], 100, "LONG")).toBeNull();
+    expect(selectDirectionalTp2([], [{ price: 110, source: "DEALING_RANGE" }], 0, "LONG")).toBeNull();
+  });
+
+  it("validates M5 fast-tier reward against TP1, not an unreachable TP2 runner", () => {
+    vi.mocked(processSMCStream).mockReturnValue(analysis({
+      tp1: 102, // 0.2R; not sufficient after friction
+      tp2: 130, // 3R; would pass if the backtester incorrectly checked TP2
+    }));
+    const candles = Array.from({ length: 40 }, (_, i) => candle(i));
+    const result = runBacktest({
+      symbol: "TEST/USD",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles,
+      window: 30,
+    });
+    expect(result.rejectedTargetReward).toBeGreaterThan(0);
+    expect(result.setupDiagnostics[0]?.grossTargetR).toBeCloseTo(0.2, 6);
+    expect(result.setupDiagnostics[0]?.status).toBe("REJECTED_TARGET_REWARD");
+  });
+});

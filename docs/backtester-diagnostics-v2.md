@@ -12,15 +12,18 @@ The corrected backtester is intentionally stricter than the legacy simulation.
 | POI tap timing | Tap must precede the confirmation timestamp | Prevents a later POI tap from retroactively validating an earlier LTF trigger. |
 | Entry distance | ≤ 3.0 LTF ATR | Avoids chasing stale/far-away entries. |
 | Stop distance | Minimum 0.5 × matrix-routed stop ATR | Rejects stops that are too tight to represent meaningful structure. There is deliberately no arbitrary upper cap: a valid protected swing takes precedence, and wide risk is exposed to reward/friction gates and diagnostics. |
-| Net TP2 reward | ≥ 1.5R after modeled friction | Avoids targets that cannot pay for the risk and costs. |
-| TP2 distance | ≤ 8.0 LTF ATR | Rejects structurally overextended targets unlikely to be reached within the execution horizon. |
-| Friction share | ≤ 15% of gross TP2 reward | Rejects setups whose spread and fees consume too much of the opportunity. |
+| Net execution-target reward | ≥ 1.0R after modeled friction by default | M5 fast tier is validated against TP1 because it closes the full position there; other tiers are validated against TP2. |
+| Target distance | Recorded in LTF ATR | Diagnostic only; no hard distance cap is applied because valid liquidity objectives can sit beyond a fixed ATR threshold. |
+| Friction share | ≤ 15% of gross execution-target reward | Uses TP1 on M5 fast tiers and TP2 on M15 tiers. |
 
 The minimum is configurable through `BacktestOptions`. Stop distance is reported in both the matrix-routed ATR used to construct the stop and LTF ATR for comparison. A hard 3-ATR ceiling is intentionally not applied: it could reject a legitimate structural invalidation level or silently encourage a stop to be moved inside structure. Wide stops must still pass the net-reward and friction checks. These are diagnostic starting thresholds, not optimized values.
 
 ## Outcome accounting
 
-- TP1 realizes the configured partial size (default 50%).
+- TP1 realizes the configured partial size (default 50%) on M15 tiers; M5 fast tiers close the full position at TP1.
+- TP2 prefers the nearest unswept opposing liquidity pool on the POI track's native target timeframe (MTF for DECISIONAL, HTF for EXTREME). If that native feed has fewer than 30 bars, the existing MTF fallback is used and recorded. Structural swing/dealing-range levels are fallbacks; an ATR projection is used only when no valid structural objective exists.
+- The engine does not skip a nearer liquidity pool to force a minimum R. If that objective cannot pay the configured reward after friction, the backtester rejects the setup rather than targeting through it.
+- Target provenance is included in setup diagnostics so an ATR fallback is distinguishable from a real liquidity objective.
 - The remaining position moves to break-even after TP1.
 - If TP1 and the original stop are both inside the same OHLC candle, the simulator assumes the stop happened first.
 - Net R is realized gross R minus modeled spread and round-trip fees.
