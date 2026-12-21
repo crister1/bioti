@@ -201,6 +201,15 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         for (let k = oi + 1; k < pi; k++) {
           const pool = ext(candles[k]);
           if (!beyond(tip, pool)) continue;
+          // The fallback pool must still be unswept immediately before this
+          // candidate. Otherwise an old wick raid can be reused as fresh
+          // liquidity for a later protected-level sequence.
+          const alreadyTaken = k + 1 < pi && (
+            side === "LOW"
+              ? pool - rangeMin(k + 1, pi - 1) >= tol
+              : rangeMax(k + 1, pi - 1) - pool >= tol
+          );
+          if (alreadyTaken) continue;
           for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
             const cl = candles[m].close;
             if (side === "LOW" ? cl > pool : cl < pool) {
