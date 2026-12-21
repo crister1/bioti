@@ -233,6 +233,10 @@ export interface BacktestOptions {
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
+  /** Optional preregistered out-of-sample signal window; candles before start remain warm-up only. */
+  evaluationStartTs?: number;
+  /** Optional final timestamp; signals without enough in-window resolution bars are not evaluated. */
+  evaluationEndTs?: number;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -330,6 +334,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
+    if (opts.evaluationStartTs != null && cutoff < opts.evaluationStartTs) continue;
+    if (opts.evaluationEndTs != null) {
+      const resolutionBar = candles[Math.min(candles.length - 1, i + fillWindow + holdWindow)];
+      if (!resolutionBar || resolutionBar.ts > opts.evaluationEndTs) break;
+    }
     let res: ReturnType<typeof processSMCStream>;
     try {
       res = processSMCStream({
