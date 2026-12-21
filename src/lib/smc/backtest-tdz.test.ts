@@ -74,6 +74,7 @@ describe("runBacktest setup diagnostics", () => {
   });
 
   it("skips only candles with unavailable observed dealing ranges and continues the backtest", () => {
+    processSMCStreamMock.mockClear();
     const now = Date.now();
     const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
       ts: now - (210 - index) * 5 * 60_000,
