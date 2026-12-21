@@ -23,9 +23,9 @@ function makeExternalSweepFixture(sweep: boolean, reclaim = true, invalidateAfte
     candles[i] = { ...candles[i], high: 113, close: 112 };
   }
   if (!reclaim) {
-    candles[17] = { ...candles[17], close: 89 };
-    candles[18] = { ...candles[18], close: 89 };
-    candles[20] = { ...candles[20], close: 89 };
+    for (const i of [17, 18, 19, 20]) {
+      candles[i] = { ...candles[i], low: 88.5, close: 89 };
+    }
     candles[21] = { ...candles[21], high: 112, close: 111 };
   }
   if (invalidateAfterBos) candles[25] = { ...candles[25], low: 86, close: 87 };
