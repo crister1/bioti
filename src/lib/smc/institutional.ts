@@ -676,12 +676,17 @@ export function evaluateScob(
 /**
  * Diagram 12: SL Trap Protection — checks if the stop anchor sits behind unmitigated Equal Highs / Equal Lows.
  */
-export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direction: Direction, tolerancePips = 0.0002): boolean {
+export function isAnchorEqualLevelTrap(candles: Candle[], anchor: number, direction: Direction, tolerancePrice?: number): boolean {
+  if (!(anchor > 0) || !Number.isFinite(anchor)) return false;
+  // Two instrument-scaled pips preserve the FX default while correctly scaling JPY,
+  // metals and crypto. A caller-supplied price tolerance remains available for tests.
+  const tolerance = tolerancePrice ?? pipSize(anchor) * 2;
+  if (!(tolerance >= 0) || !Number.isFinite(tolerance)) return false;
   const recent = candles.slice(-20);
   let touchCount = 0;
   for (const c of recent) {
     const price = direction === "LONG" ? c.low : c.high;
-    if (Math.abs(price - anchor) <= tolerancePips) {
+    if (Number.isFinite(price) && Math.abs(price - anchor) <= tolerance) {
       touchCount++;
     }
   }
@@ -703,13 +708,39 @@ export const spreadBuffer = (spread: number) => spread * 1.5;
  * Route 1 (A/B): 2.0 × ATR(MTF). Route 2 (C/D): 1.8 × ATR(LTF). Plus the spread buffer.
  */
 export function riskBuffer(matrix: TimeframeMatrix, ltf: Candle[], mtf: Candle[], spread: number): { atrBuffer: number; atrReference: number; atrTimeframe: Timeframe; total: number; route: 1 | 2 } {
+  if (!Number.isFinite(spread) || spread < 0) {
+    throw new Error("Cannot construct structural stop: spread must be finite and non-negative");
+  }
   const route1 = matrix.name === "A" || matrix.name === "B";
   const mtfAtr = route1 ? atr(mtf, 14) : 0;
-  const useMtfAtr = route1 && mtfAtr > 0;
-  const atrReference = useMtfAtr ? mtfAtr : atr(ltf, 14);
+  const useMtfAtr = route1 && Number.isFinite(mtfAtr) && mtfAtr > 0;
+  const ltfAtr = useMtfAtr ? 0 : atr(ltf, 14);
+  const atrReference = useMtfAtr ? mtfAtr : ltfAtr;
   const atrTimeframe = useMtfAtr ? matrix.mtf : matrix.ltf;
+  if (!(atrReference > 0) || !Number.isFinite(atrReference)) {
+    throw new Error("Cannot construct structural stop: no valid positive ATR on the routed or fallback timeframe");
+  }
   const atrBuffer = (route1 ? 2.0 : 1.8) * atrReference;
-  return { atrBuffer, atrReference, atrTimeframe, total: atrBuffer + spreadBuffer(spread), route: route1 ? 1 : 2 };
+  const total = atrBuffer + spreadBuffer(spread);
+  if (!(total > 0) || !Number.isFinite(total)) {
+    throw new Error("Cannot construct structural stop: calculated risk buffer is invalid");
+  }
+  return { atrBuffer, atrReference, atrTimeframe, total, route: route1 ? 1 : 2 };
+}
+
+/** Push a stop anchor beyond the active protected swing when that swing is more extreme. */
+export function constrainStopAnchorToProtectedLevel(direction: Direction, anchor: number, protectedLevel?: number): number {
+  if (!Number.isFinite(anchor) || !(protectedLevel != null && protectedLevel > 0 && Number.isFinite(protectedLevel))) {
+    return anchor;
+  }
+  return direction === "LONG" ? Math.min(anchor, protectedLevel) : Math.max(anchor, protectedLevel);
+}
+
+/** Null means no usable protected swing was supplied; otherwise validate strict structural invalidation. */
+export function isStopBeyondProtectedLevel(direction: Direction, stop: number, protectedLevel?: number): boolean | null {
+  if (!(protectedLevel != null && protectedLevel > 0 && Number.isFinite(protectedLevel))) return null;
+  if (!Number.isFinite(stop)) return false;
+  return direction === "LONG" ? stop < protectedLevel : stop > protectedLevel;
 }
 
 /** Flat round-trip transaction fee in fractional terms (4 bps). */
