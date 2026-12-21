@@ -300,6 +300,30 @@ function ChartPage() {
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
       });
+      // Counterfactual diagnostic only: a separate sequential pass tests sub-70
+      // candidates whose Core SMC module passed, using unchanged entry/SL/TP rules.
+      // Its trades are never merged into the production Strict/Frequency ledgers.
+      setBacktestPhase("Running Core SMC sub-threshold shadow check");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const coreShadow = runBacktest({
+        symbol, matrix, candles: slice,
+        mtfCandles: mtfHistory, htfCandles: htfHistory,
+        assetType: asset.type, btc: alignedBtc, mode: "strict",
+        shadowCoreSMCOnly: true,
+      });
+      const shadowWins = coreShadow.trades.filter((trade) => trade.outcome === "WIN");
+      const shadowLosses = coreShadow.trades.filter((trade) => trade.outcome === "LOSS");
+      strict.coreSMCShadow = {
+        candidateEvaluations: coreShadow.confluenceDiagnostics?.coreSMCPassed ?? 0,
+        qualifiedSetups: coreShadow.qualifiedSignals,
+        trades: coreShadow.totalTrades,
+        wins: shadowWins.length,
+        losses: shadowLosses.length,
+        noFills: coreShadow.noFillSetups,
+        winRate: coreShadow.winRate,
+        netR: coreShadow.trades.reduce((sum, trade) => sum + trade.r, 0),
+        avgR: coreShadow.avgR,
+      };
       setBacktestPhase("Running Frequency comparison on the same snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
       const frequency = runBacktest({
@@ -329,7 +353,9 @@ function ChartPage() {
       setBacktestPhase("Saving paired results");
       setBtResult({ strict, frequency });
       const runCoverage = { from: aligned.from, to: aligned.to };
-      for (const [runModeForSave, result] of [["strict", strict], ["frequency", frequency]] as const) {
+      const strictLedgerResult = { ...strict };
+      delete strictLedgerResult.coreSMCShadow;
+      for (const [runModeForSave, result] of [["strict", strictLedgerResult], ["frequency", frequency]] as const) {
         const runKeyForSave = ledgerKey({ symbol, matrix: matrix.name, mode: runModeForSave });
         mergeIntoLedger(runKeyForSave, result, runCoverage);
       }
@@ -510,9 +536,18 @@ function ChartPage() {
                       {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
                       <p className="font-medium text-foreground">Most common failed checklist rules</p>
                       {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
+                      <p className="font-medium text-foreground">Failure reasons within each checklist rule</p>
+                      {Object.entries(d.checklistFailureDetails).sort((a, b) => b[1].failed - a[1].failed).slice(0, 12).map(([key, stat]) => <p key={key}>{stat.label}: {stat.detail} · {stat.failed}</p>)}
                     </div>;
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
+                {backtest.coreSMCShadow && <div className="mt-2 rounded border border-dashed p-2">
+                  <p className="font-medium text-foreground">Core SMC sub-70 shadow check (Strict mode)</p>
+                  <p>Core SMC-passing sub-70 evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
+                  <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
+                  <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
+                  <p className="text-xs text-muted-foreground">Counterfactual diagnostic only. These outcomes do not count as real Strict/Frequency trades and do not change the live 70-point threshold.</p>
+                </div>}
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
                   Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·

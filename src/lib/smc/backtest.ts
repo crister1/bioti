@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
+import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
@@ -206,6 +206,18 @@ export interface BacktestResult {
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
   /** Per-module, score-distribution and checklist failure counts across every scored candle. */
   confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
+  /** Counterfactual Strict-mode outcomes for below-threshold candles where Core SMC passed. */
+  coreSMCShadow?: {
+    candidateEvaluations: number;
+    qualifiedSetups: number;
+    trades: number;
+    wins: number;
+    losses: number;
+    noFills: number;
+    winRate: number;
+    netR: number;
+    avgR: number;
+  };
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
   /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
@@ -239,6 +251,8 @@ export interface BacktestOptions {
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
+  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
+  shadowCoreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -388,7 +402,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules[module.key] = stat;
     }
     recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
-    if (res.confluence.total < CONFLUENCE_THRESHOLD) { rejectedConfluence++; continue; }
+    if (opts.shadowCoreSMCOnly) {
+      // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
+      if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
+    } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
+      rejectedConfluence++;
+      continue;
+    }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
