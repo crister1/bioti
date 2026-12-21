@@ -457,6 +457,7 @@ function ChartPage() {
                           CHoCH: {setup.choch.valid ? "valid" : "not valid"} · {setup.choch.validationType} · {setup.choch.message}
                         </p> : null}
                         {setup.scob ? <p>SCOB: {setup.scob.phase} · {setup.scob.reason}</p> : null}
+                        {setup.setup2 ? <p>Setup 2 chronology: protected level {setup.setup2.protectedLevel?.toPrecision(7) ?? "—"} · active {setup.setup2.protectedLevelTs != null ? new Date(setup.setup2.protectedLevelTs).toLocaleString() : "—"} · raid {setup.setup2.raidTs != null ? new Date(setup.setup2.raidTs).toLocaleString() : "—"} · raid extreme {setup.setup2.raidExtreme?.toPrecision(7) ?? "—"} · chronology {setup.setup2.protectedLevelTs != null && setup.setup2.raidTs != null ? (setup.setup2.raidTs > setup.setup2.protectedLevelTs ? "PASS" : "FAIL") : "INCOMPLETE"}</p> : null}
                         {setup.checklist?.length ? <div>
                           {setup.checklist.map((rule) => (
                             <p key={rule.key}>
