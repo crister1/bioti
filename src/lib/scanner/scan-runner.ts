@@ -12,6 +12,7 @@ import {
   removeActiveSetup,
   updateSetupScore,
   claimConsumedPoi,
+  getConsumedPoiOwner,
   releaseConsumedPoi,
   updateActiveSetupPhase,
   type ActiveSetupRow,
@@ -167,9 +168,13 @@ async function monitor(onlyPreEntry = false) {
         if (triggered) {
           // Persist the consumption at the actionable confirmation boundary. If another
           // browser/session claimed it first, retire this duplicate pending card.
-          const claimed = await claimConsumedPoi(s.poiKey);
+          const claimed = await claimConsumedPoi(s.poiKey, s.id);
           if (!claimed) {
-            await dropSetup(s);
+            // A competing browser may have claimed this very same setup and be about to
+            // persist CONFIRMED. Never delete that shared row on a unique-claim conflict.
+            // Retire only when the winning claim is explicitly owned by a different setup.
+            const ownerId = await getConsumedPoiOwner(s.poiKey);
+            if (ownerId && ownerId !== s.id) await dropSetup(s);
             continue;
           }
           try {
