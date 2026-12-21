@@ -353,7 +353,9 @@ function ChartPage() {
       setBacktestPhase("Saving paired results");
       setBtResult({ strict, frequency });
       const runCoverage = { from: aligned.from, to: aligned.to };
-      for (const [runModeForSave, result] of [["strict", strict], ["frequency", frequency]] as const) {
+      const strictLedgerResult = { ...strict };
+      delete strictLedgerResult.coreSMCShadow;
+      for (const [runModeForSave, result] of [["strict", strictLedgerResult], ["frequency", frequency]] as const) {
         const runKeyForSave = ledgerKey({ symbol, matrix: matrix.name, mode: runModeForSave });
         mergeIntoLedger(runKeyForSave, result, runCoverage);
       }
