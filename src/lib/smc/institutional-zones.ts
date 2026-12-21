@@ -103,7 +103,7 @@ function latestUnbrokenBosPivot(
     if (index > confirmationLimit) continue;
     const level = direction === "LONG" ? candles[index].high : candles[index].low;
     let brokenEarlier = false;
-    for (let k = index + 1; k < confirmationLimit + 3; k++) {
+    for (let k = index + 1; k < confirmationLimit + 4; k++) {
       if (direction === "LONG" ? candles[k].close > level : candles[k].close < level) {
         brokenEarlier = true;
         break;
