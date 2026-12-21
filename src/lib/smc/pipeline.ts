@@ -432,29 +432,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
   const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
 
-  let poiTrack: POITrack = "EXTREME";
-  let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
-  let poiOrigin = extremeOrigin;
-  const poiTolerance = atr14 * 0.5;
-
-  // Institutional Decisional Fallback:
-  // If the HTF Extreme POI is out of striking distance (>3× ATR) or invalid,
-  // rotate to the MTF Decisional POI so the engine captures internal range reversals.
-  const decPoi = structure.decisionalPois[direction];
-  const extReach = Math.abs(extremePoi.ob.mid - last.close);
-  const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, true);
-  const extTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
-
-  if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
-    const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, true);
-    const decTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
-    if (decInReach || decTapped) {
-      poiTrack = "DECISIONAL";
-      poi = { ...decPoi, ob: { ...decPoi.ob } };
-      poiOrigin = "MTF";
-    }
-  }
-
   // Protected High / Low of the HTF dealing range
   const levels = extLevels;
 
