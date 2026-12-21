@@ -28,7 +28,14 @@ function makeExternalSweepFixture(sweep: boolean, reclaim = true, invalidateAfte
     }
     candles[21] = { ...candles[21], high: 112, close: 111 };
   }
-  if (invalidateAfterBos) candles[25] = { ...candles[25], low: 86, close: 87 };
+  if (invalidateAfterBos) {
+    candles[25] = { ...candles[25], low: 86, close: 87 };
+    // Keep subsequent candles below the swept pool so the invalidation bar cannot
+    // be misclassified as a fresh, independently reclaimed protected low.
+    for (let i = 26; i < candles.length; i++) {
+      candles[i] = { ...candles[i], open: 90, high: 91, low: 88, close: 89 };
+    }
+  }
   return candles;
 }
 
