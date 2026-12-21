@@ -323,6 +323,15 @@ function ChartPage() {
         winRate: coreShadow.winRate,
         netR: coreShadow.trades.reduce((sum, trade) => sum + trade.r, 0),
         avgR: coreShadow.avgR,
+        executionRejections: {
+          invalidRisk: coreShadow.rejectedInvalidRisk ?? 0,
+          entryDistance: coreShadow.rejectedEntryDistance ?? 0,
+          stopGeometry: coreShadow.rejectedStopGeometry ?? 0,
+          targetReward: coreShadow.rejectedTargetReward ?? 0,
+          friction: coreShadow.rejectedFriction ?? 0,
+          directionalGeometry: coreShadow.rejectedDirectionalGeometry ?? 0,
+        },
+        candidateOutcomes: (coreShadow.setupDiagnostics ?? []).map(({ ts, status, detail }) => ({ ts, status, detail })),
       };
       setBacktestPhase("Running Frequency comparison on the same snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -546,6 +555,10 @@ function ChartPage() {
                   <p>Core SMC-passing sub-70 evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
                   <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
                   <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
+                  <p className="font-medium text-foreground">Why shadow candidates did not trade</p>
+                  <p>Invalid risk: {backtest.coreSMCShadow.executionRejections.invalidRisk} · Entry distance: {backtest.coreSMCShadow.executionRejections.entryDistance} · Stop geometry: {backtest.coreSMCShadow.executionRejections.stopGeometry}</p>
+                  <p>Target reward: {backtest.coreSMCShadow.executionRejections.targetReward} · Friction: {backtest.coreSMCShadow.executionRejections.friction} · Wrong-side geometry: {backtest.coreSMCShadow.executionRejections.directionalGeometry}</p>
+                  {backtest.coreSMCShadow.candidateOutcomes.map((candidate) => <p key={candidate.ts}>Candidate {new Date(candidate.ts).toLocaleString()}: {candidate.status}{candidate.detail ? " — " + candidate.detail : ""}</p>)}
                   <p className="text-xs text-muted-foreground">Counterfactual diagnostic only. These outcomes do not count as real Strict/Frequency trades and do not change the live 70-point threshold.</p>
                 </div>}
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
