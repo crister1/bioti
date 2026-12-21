@@ -31,6 +31,7 @@ export interface BacktestTrade {
   barsHeld?: number;
   ltfModel?: "SCOB" | "CHOCH_FVG" | "NONE";
   htfBias?: string;
+  marketRegime?: AnalysisResult["marketRegime"];
   biasTimeframe?: string;
   poiTrack?: string;
   poiStatus?: string;
@@ -426,6 +427,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       poiTs: res.poi.ob.ts,
       confluence: res.confluence.total,
       setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
+      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
       entry, sl, tp1, tp,
       status: "PENDING",
       htfBias: res.htfBias,
@@ -702,6 +704,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       barsHeld: exitIdx - fillIdx,
       ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
       htfBias: res.htfBias,
+      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
       biasTimeframe: res.biasTimeframe,
       poiTrack: res.poiTrack,
       poiStatus: res.poi.status,
