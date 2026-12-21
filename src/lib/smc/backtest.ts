@@ -48,6 +48,30 @@ export interface BacktestTrade {
   realizedGrossR?: number;
 }
 
+/** Stable identity for a qualified setup lifecycle. A new POI or new sweep creates a new identity. */
+export function setupLifecycleKey(input: {
+  direction: "LONG" | "SHORT";
+  setup2: boolean;
+  poiTs: number;
+  poiHigh: number;
+  poiLow: number;
+  sweepTs?: number;
+  sweepTimeframe?: string;
+  sweepLevel?: number;
+  setup2ProtectedLevelTs?: number;
+  setup2RaidTs?: number;
+}): string {
+  const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
+  if (input.setup2) {
+    return `${input.direction}|SETUP2|${input.setup2ProtectedLevelTs ?? "na"}|${input.setup2RaidTs ?? "na"}`;
+  }
+  return [
+    input.direction, "SETUP1",
+    input.poiTs, price(input.poiHigh), price(input.poiLow),
+    input.sweepTimeframe ?? "na", input.sweepTs ?? "na", price(input.sweepLevel),
+  ].join("|");
+}
+
 export interface BacktestSetupDiagnostic {
   ts: number;
   direction: "LONG" | "SHORT";
@@ -331,11 +355,18 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
     const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
-    const setupKey = setup2Active
-      ? `${res.direction}|SETUP2|${res.setup2?.protectedLevelTs}|${setup2RaidTs}`
-      : res.ltfTrigger === "SCOB"
-        ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
-        : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    const setupKey = setupLifecycleKey({
+      direction: res.direction,
+      setup2: setup2Active,
+      poiTs: res.poi.ob.ts,
+      poiHigh: res.poi.ob.high,
+      poiLow: res.poi.ob.low,
+      sweepTs: res.liquiditySweep?.ts,
+      sweepTimeframe: res.liquiditySweep?.timeframe,
+      sweepLevel: res.liquiditySweep?.level,
+      setup2ProtectedLevelTs: res.setup2?.protectedLevelTs,
+      setup2RaidTs,
+    });
     if (seenSetups.has(setupKey)) continue;
     qualified++;
     // Capture ATR before building the diagnostic; referencing a later const here
@@ -450,7 +481,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       continue;
     }
 
-        // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
+        // The order has now passed all execution gates. Consume this POI/sweep lifecycle
+    // even if the limit never fills; a later SCOB/CHoCH cannot submit a duplicate order.
+    seenSetups.add(setupKey);
+
+    // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
     let fillIdx = -1;
     let runnerIdx = -1;
     // Setup 2 remains active until TP2 is reached unfilled or a candle body closes
