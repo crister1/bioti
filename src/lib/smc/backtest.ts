@@ -250,7 +250,9 @@ export interface BacktestOptions {
   minNetTargetR?: number;
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
-  requirePoiReach?: boolean;\n  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */\n  shadowCoreSMCOnly?: boolean;
+  requirePoiReach?: boolean;
+  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
+  shadowCoreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
