@@ -18,6 +18,17 @@ export interface BiasResult {
   mtfBias?: BiasDirection;
 }
 
+/** Directional MTF confirmation is mandatory when HTF has a clear bias. */
+export function isMtfHtfAligned(
+  htfBias: BiasDirection,
+  mtfBias: BiasDirection | undefined,
+  counterTrendAllowed = false,
+): boolean {
+  if (counterTrendAllowed) return true;
+  if (htfBias === "RANGING") return mtfBias !== "RANGING" && mtfBias != null;
+  return mtfBias === htfBias;
+}
+
 export interface TrendRead {
   dir: BiasDirection;
   reason: string;
@@ -131,9 +142,9 @@ export function resolveBias(
   let counterTrendReason = "";
   if (counterDir && mtfCandles.length >= 20 && majorHtfSweep(htfCandles, sweptSide)) {
     const mtfChoch = detectCHoCH(mtfCandles, counterDir, mode);
-    if (mtfChoch.valid) {
+    if (mtfChoch.valid && mtfRead.dir === counterDir) {
       counterTrendAllowed = true;
-      counterTrendReason = `HTF (${htfTf ?? "HTF"}) swept a major ${sweptSide.toLowerCase()} and the MTF (${mtfTf ?? "MTF"}) confirmed a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH — bias source switched to the ${mtfTf ?? "MTF"} structure.`;
+      counterTrendReason = `HTF (${htfTf ?? "HTF"}) swept a major ${sweptSide.toLowerCase()} and the MTF (${mtfTf ?? "MTF"}) confirmed both a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH and matching ${counterDir} structure — counter-trend execution unlocked.`;
     }
   }
 
@@ -142,7 +153,7 @@ export function resolveBias(
   let biasTimeframe: Timeframe = htfTf ?? "1D";
   let biasBosTs: number | undefined = htfRead.ts;
   if (counterTrendAllowed && counterDir) {
-    direction = mtfRead.dir === "RANGING" ? counterDir : (mtfRead.dir as Direction);
+    direction = counterDir;
     biasTimeframe = mtfTf ?? "1H";
     biasBosTs = mtfRead.ts;
   } else if (htfBias !== "RANGING") {
