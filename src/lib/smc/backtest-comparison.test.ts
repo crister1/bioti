@@ -46,7 +46,7 @@ describe("controlled historical comparison", () => {
       snapshotId: "a", baselineSnapshotId: "a", candidateSnapshotId: "b",
       symbol: "BTC/USDT", matrix: "C", provider: "mexc", from: 1, to: 2,
       strict: result([1]), frequency: result([1]),
-    })).toThrow(/same exact native candle snapshot/);
+    })).toThrow(/exact same native candle snapshot/);
     expect(() => buildControlledComparisonReport({
       snapshotId: "a", baselineSnapshotId: "a", candidateSnapshotId: "a",
       symbol: "BTC/USDT", matrix: "C", provider: "none", from: 2, to: 1,
