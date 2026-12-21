@@ -247,8 +247,6 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     }
   }
 
-  }
-
   return obs.filter((o) => o.isValid);
 }
 
