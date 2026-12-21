@@ -57,6 +57,7 @@ describe("Setup 2 raid chronology", () => {
     expect(result.state).toBe("AWAITING_LTF_CHOCH");
     expect(result.raidTs).toBe(postLevelRaid.ts);
     expect(result.raidExtreme).toBe(postLevelRaid.low);
+    expect(result.raidCandle).toEqual(postLevelRaid);
   });
 
   it("retains the exact C1-C4 candles for a triggered SCOB forensic trace", () => {

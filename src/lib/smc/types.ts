@@ -197,10 +197,14 @@ export interface AnalysisResult {
   /** Actual directional liquidity sweep used by the pipeline. */
   liquiditySweep?: {
     swept: boolean;
+    timeframe?: Timeframe;
+    ts?: number;
     price?: number;
     level?: number;
     index?: number;
     preRaidMinor?: number;
+    /** Exact candle that produced the sweep; its timeframe is the detector's input timeframe. */
+    candle?: { ts: number; open: number; high: number; low: number; close: number };
     message: string;
   };
   /** Raw MTF structure read, retained separately from the final tradable direction. */
@@ -214,7 +218,13 @@ export interface AnalysisResult {
     candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
   };
   /** Setup 2 chronology captured from the active HTF protected level and its eligible raid. */
-  setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number };
+  setup2?: {
+    protectedLevel?: number;
+    protectedLevelTs?: number;
+    raidTs?: number;
+    raidExtreme?: number;
+    raidCandle?: { ts: number; open: number; high: number; low: number; close: number };
+  };
   protectedLow?: number;
   protectedHigh?: number;
   /** Estimated bid/ask spread used for SL padding and backtest friction. */
