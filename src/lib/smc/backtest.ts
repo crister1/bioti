@@ -341,6 +341,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Capture ATR before building the diagnostic; referencing a later const here
     // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
     const atrAtSignal = res.atr14;
+    const dir = res.direction;
     const diagnostic: BacktestSetupDiagnostic = {
       ts: cutoff,
       direction: res.direction,
@@ -401,7 +402,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       filtered++;
       continue;
     }
-    const dir = res.direction;
     const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
     const stopAtrAtSignal = res.stopAtr14 && res.stopAtr14 > 0 ? res.stopAtr14 : atrAtSignal;
     const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
