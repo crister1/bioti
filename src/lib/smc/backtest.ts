@@ -60,6 +60,9 @@ export function setupLifecycleKey(input: {
   sweepLevel?: number;
   setup2ProtectedLevelTs?: number;
   setup2RaidTs?: number;
+  setup1IdmTs?: number;
+  setup1SweepTs?: number;
+  setup1IdmTf?: string;
 }): string {
   const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
   if (input.setup2) {
@@ -68,7 +71,10 @@ export function setupLifecycleKey(input: {
   return [
     input.direction, "SETUP1",
     input.poiTs, price(input.poiHigh), price(input.poiLow),
-    input.sweepTimeframe ?? "na", input.sweepTs ?? "na", price(input.sweepLevel),
+    input.setup1IdmTf ?? input.sweepTimeframe ?? "na",
+    input.setup1IdmTs ?? "na",
+    input.setup1SweepTs ?? input.sweepTs ?? "na",
+    price(input.sweepLevel),
   ].join("|");
 }
 
@@ -374,6 +380,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       sweepTs: res.liquiditySweep?.ts,
       sweepTimeframe: res.liquiditySweep?.timeframe,
       sweepLevel: res.liquiditySweep?.level,
+      setup1IdmTs: res.setup1Lifecycle?.idmTs,
+      setup1SweepTs: res.setup1Lifecycle?.sweepTs,
+      setup1IdmTf: res.setup1Lifecycle?.idmTf,
       setup2ProtectedLevelTs: res.setup2?.protectedLevelTs,
       setup2RaidTs,
     });
