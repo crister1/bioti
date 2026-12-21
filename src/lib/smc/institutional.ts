@@ -66,9 +66,11 @@ export function findProtectedBosIndex(
 ): number {
   for (let i = Math.max(originIndex + 1, rejectionIndex + 1); i < candles.length; i++) {
     const close = candles[i].close;
+    // Protected-origin invalidation is a body close through the origin itself.
+    // Do not let the sweep/BOS distance tolerance create a grace zone after the close.
     const originInvalidated = side === "LOW"
-      ? close < originPrice - tolerance
-      : close > originPrice + tolerance;
+      ? close < originPrice
+      : close > originPrice;
     if (originInvalidated) return -1;
     const brokeStructure = side === "LOW"
       ? close > bosLevel + tolerance
@@ -99,9 +101,11 @@ export function findProtectedRejectionIndex(
   const end = Math.min(candles.length, originIndex + maxBars + 1);
   for (let i = start; i < end; i++) {
     const close = candles[i].close;
+    // Protected-origin invalidation is a body close through the origin itself.
+    // Do not let the sweep/BOS distance tolerance create a grace zone after the close.
     const originInvalidated = side === "LOW"
-      ? close < originPrice - tolerance
-      : close > originPrice + tolerance;
+      ? close < originPrice
+      : close > originPrice;
     if (originInvalidated) return -1;
     const reclaimed = side === "LOW" ? close > poolPrice : close < poolPrice;
     if (reclaimed) return i;
