@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
+import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
@@ -400,10 +400,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules[module.key] = stat;
     }
     recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
-    const coreSMCPassed = res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed) ?? false;
     if (opts.shadowCoreSMCOnly) {
       // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
-      if (res.confluence.total >= CONFLUENCE_THRESHOLD || !coreSMCPassed) { rejectedConfluence++; continue; }
+      if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
     } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
       rejectedConfluence++;
       continue;
