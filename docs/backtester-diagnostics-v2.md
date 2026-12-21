@@ -39,9 +39,9 @@ The analysis page reports a contextual regime using completed HTF and MTF candle
 - `TRENDING`: HTF and MTF structural reads agree directionally and the last 20 HTF closes have at least 0.30 directional efficiency.
 - `RANGING`: both structural reads are ranging and directional efficiency is at most 0.25.
 - `TRANSITIONAL`: structural reads disagree, or price efficiency does not support a trend/range label.
-- `UNKNOWN`: either feed has insufficient history (51 HTF / 30 MTF bars) or invalid candle data; the engine does not guess.
+- `UNKNOWN`: either feed has insufficient history (21 HTF / 20 MTF bars) or invalid candle data; the engine does not guess.
 
-Volatility is reported independently by comparing 14-bar average true range with its 50-bar baseline: `EXPANDING` at 1.35 or higher, `CONTRACTING` at 0.75 or lower, otherwise `NORMAL`. The efficiency and volatility ratios are diagnostics, not calibrated probabilities. Historical trades retain the regime observed at signal time and the diagnostics group net outcomes by regime. This classification is informational only: it does not change HTF bias, direction, the countertrend exception, confluence, or execution eligibility.
+Volatility is reported independently by comparing 14-bar average true range with its 20-bar baseline: `EXPANDING` at 1.35 or higher, `CONTRACTING` at 0.75 or lower, otherwise `NORMAL`. The efficiency and volatility ratios are diagnostics, not calibrated probabilities. Historical trades retain the regime observed at signal time and the diagnostics group net outcomes by regime. This classification is informational only: it does not change HTF bias, direction, the countertrend exception, confluence, or execution eligibility.
 
 ## Outcome accounting
 
