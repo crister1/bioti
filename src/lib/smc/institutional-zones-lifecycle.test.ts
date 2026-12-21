@@ -76,7 +76,7 @@ describe("institutional OB directional anatomy and validity", () => {
     ohlc(5, 99, 101, 95, 98),
     ohlc(6, 98, 102, 96, 99),
     ohlc(7, obOpen, 106, 95, obClose),
-    ohlc(8, 100, 101, 86, 88),
+    ohlc(8, 90, 94, 86, 88),
     ohlc(9, 88, 94, 86, 88),
     ohlc(10, 88, Math.max(89, postBosClose + 0.5), 85, postBosClose),
   ];
