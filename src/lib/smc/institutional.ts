@@ -444,10 +444,12 @@ export function evaluateSetup1(
         const next = c[i + 1];
         if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && Math.abs(cur.low - idm) <= pip * 2) {
           idmIdx = i;
+          idmTs = cur.ts;
           break;
         }
         if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && Math.abs(cur.high - idm) <= pip * 2) {
           idmIdx = i;
+          idmTs = cur.ts;
           break;
         }
       }
