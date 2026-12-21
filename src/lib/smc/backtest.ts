@@ -121,7 +121,10 @@ export interface BacktestSetupDiagnostic {
   setup1Lifecycle?: {
     poiAgeBars: number;
     poiKey: string;
+    inducementTs?: number;
+    inducementLevel?: number;
     sweepTs?: number;
+    poiTapTs?: number;
     sweepTimeframe?: string;
     sweepKey?: string;
     stopBeyondProtectedLevel?: boolean;
