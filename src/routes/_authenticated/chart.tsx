@@ -201,7 +201,6 @@ function ChartPage() {
   const runBacktests = async () => {
     // Do not start while a live chart load is already in progress.
     if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
-    const runMode = mode;
     exclusiveRef.current = true;
     setBtRunning(true);
     setLastBacktestCandles(0);
