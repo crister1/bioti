@@ -55,24 +55,30 @@ const ohlc = (ts: number, open: number, high: number, low: number, close: number
 });
 
 describe("institutional OB directional anatomy and validity", () => {
-  const bullishSequence = (obOpen = 103, obClose = 101, postBosClose = 106): Candle[] => [
-    ohlc(1, 101, 103, 99.5, 102),
-    ohlc(2, 101, 105, 100, 103),
-    ohlc(3, obOpen, 104, 99.8, obClose),
-    ohlc(4, 101, 105.5, 100.5, 105.2),
-    ohlc(5, 105, 106, 104.5, 105.5),
-    ohlc(6, postBosClose, 107, 105, postBosClose),
-    ohlc(7, postBosClose, 107.5, 105.5, postBosClose + 0.2),
+  const bullishSequence = (obOpen = 104, obClose = 100, postBosClose = 113): Candle[] => [
+    ohlc(1, 100, 102, 98, 100),
+    ohlc(2, 100, 104, 97, 101),
+    ohlc(3, 99, 103, 95, 100),
+    ohlc(4, 103, 110, 98, 105),
+    ohlc(5, 101, 105, 99, 102),
+    ohlc(6, 102, 104, 98, 101),
+    ohlc(7, obOpen, 105, 94, obClose),
+    ohlc(8, 100, 113, 99, 112),
+    ohlc(9, 112, 114, 106, 112),
+    ohlc(10, 112, 115, 108, postBosClose),
   ];
 
-  const bearishSequence = (obOpen = 101, obClose = 103, postBosClose = 99): Candle[] => [
-    ohlc(1, 103, 104, 101, 102),
-    ohlc(2, 103, 105, 100, 102),
-    ohlc(3, obOpen, 105.2, 100.5, obClose),
-    ohlc(4, 103, 104, 99.5, 99.8),
-    ohlc(5, 99.5, 100, 98.5, 99),
-    ohlc(6, 99, Math.max(99.5, postBosClose + 0.5), 97.5, postBosClose),
-    ohlc(7, postBosClose, Math.max(99, postBosClose + 0.5), 97, postBosClose - 0.2),
+  const bearishSequence = (obOpen = 96, obClose = 100, postBosClose = 87): Candle[] => [
+    ohlc(1, 100, 102, 98, 100),
+    ohlc(2, 100, 104, 97, 101),
+    ohlc(3, 101, 105, 97, 100),
+    ohlc(4, 97, 102, 90, 95),
+    ohlc(5, 99, 101, 95, 98),
+    ohlc(6, 98, 102, 96, 99),
+    ohlc(7, obOpen, 106, 95, obClose),
+    ohlc(8, 100, 101, 86, 88),
+    ohlc(9, 88, 94, 86, 88),
+    ohlc(10, 88, Math.max(89, postBosClose + 0.5), 85, postBosClose),
   ];
 
   it("accepts a bullish OB only when its origin candle is bearish", () => {
