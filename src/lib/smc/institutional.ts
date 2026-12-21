@@ -78,6 +78,37 @@ export function findProtectedBosIndex(
   return -1;
 }
 
+/**
+ * Find the first reclaim after a candidate raid, but cancel if the candidate
+ * origin is body-close invalidated before that reclaim. This keeps the raid,
+ * rejection and later BOS in one valid structural sequence.
+ */
+export function findProtectedRejectionIndex(
+  candles: Candle[],
+  side: "LOW" | "HIGH",
+  originIndex: number,
+  originPrice: number,
+  poolPrice: number,
+  tolerance: number,
+  maxBars: number,
+): number {
+  // The origin candle establishes the raid; only subsequent candles may
+  // provide the reclaim. Counting the origin itself can accept a reclaim
+  // before checking whether the next candle invalidates the candidate.
+  const start = Math.max(0, originIndex + 1);
+  const end = Math.min(candles.length, originIndex + maxBars + 1);
+  for (let i = start; i < end; i++) {
+    const close = candles[i].close;
+    const originInvalidated = side === "LOW"
+      ? close < originPrice - tolerance
+      : close > originPrice + tolerance;
+    if (originInvalidated) return -1;
+    const reclaimed = side === "LOW" ? close > poolPrice : close < poolPrice;
+    if (reclaimed) return i;
+  }
+  return -1;
+}
+
 /** A valid liquidity raid must extend beyond the pool by at least the configured tolerance. */
 export function sweepsLiquidityPool(
   side: "LOW" | "HIGH",
@@ -232,11 +263,9 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         );
         if (alreadyTaken) continue;
 
-        // Wick-only breach with rapid body rejection
-        for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
-          const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; rejectionIndex = k; break; }
-        }
+        // Reclaim must occur before any body-close invalidation of the raid origin.
+        rejectionIndex = findProtectedRejectionIndex(candles, side, pi, tip, pool, tol, REJECT_BARS);
+        if (rejectionIndex >= 0) swept = true;
         if (swept) break;
       }
 
@@ -253,14 +282,8 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
             side, pool, rangeMin(k + 1, pi - 1), rangeMax(k + 1, pi - 1), tol
           );
           if (alreadyTaken) continue;
-          for (let m = pi; m < Math.min(candles.length, pi + 1 + REJECT_BARS); m++) {
-            const cl = candles[m].close;
-            if (side === "LOW" ? cl > pool : cl < pool) {
-              swept = true;
-              rejectionIndex = m;
-              break;
-            }
-          }
+          rejectionIndex = findProtectedRejectionIndex(candles, side, pi, tip, pool, tol, REJECT_BARS);
+          if (rejectionIndex >= 0) swept = true;
           if (swept) break;
         }
       }

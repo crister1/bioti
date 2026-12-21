@@ -1,5 +1,5 @@
 import type { Candle } from "./types";
-import { findProtectedBosIndex, sweepsLiquidityPool, type ProtectedLevels, type StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, type ProtectedLevels, type StructuralLevel } from "./institutional";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
@@ -76,9 +76,8 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       if (!sweptExternal && !sweptEqualPool) continue;
       if (sweptPoolPrice == null) continue;
       // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
-      const rejectionIndex = candles.findIndex((c, i) =>
-        i >= index && i <= index + rejectBars &&
-        (side === "LOW" ? c.close > sweptPoolPrice! : c.close < sweptPoolPrice!)
+      const rejectionIndex = findProtectedRejectionIndex(
+        candles, side, index, tip, sweptPoolPrice, tolerance, rejectBars
       );
       if (rejectionIndex < 0) continue;
 
