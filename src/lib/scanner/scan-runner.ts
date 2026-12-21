@@ -92,19 +92,18 @@ export async function runScan() {
         // Existing persisted cancellation remains authoritative until its hold window expires.
         const existing = state.setups.find((p) => p.setupKey === ev.setup.setupKey);
         if (existing?.phase === "CANCELLED") { emit(); continue; }
-        // Save the setup first. If a confirmed setup cannot claim its POI, retire only
-        // the just-persisted row; if persistence fails after a claim, release that claim.
-        const row = await persistActiveSetup(ev.setup);
-        if (row) {
-          if ((ev.setup.phase ?? "CONFIRMED") !== "PRE_ENTRY") {
-            const claimed = await claimConsumedPoi(ev.setup.poiKey);
-            if (!claimed) {
-              if (!existing) await dropSetup(row);
-              emit();
-              continue;
-            }
-          }
-          state.setups = [withPhase(row), ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+        // Claim first to avoid overwriting an existing setup with an already-consumed POI.
+        // If the subsequent setup write fails, release only the claim created by this call.
+        const shouldClaim = (ev.setup.phase ?? "CONFIRMED") !== "PRE_ENTRY";
+        const claimed = shouldClaim ? await claimConsumedPoi(ev.setup.poiKey) : false;
+        if (shouldClaim && !claimed) { emit(); continue; }
+        try {
+          const row = await persistActiveSetup(ev.setup);
+          if (row) state.setups = [withPhase(row), ...state.setups.filter((p) => p.setupKey !== row.setupKey)];
+          else if (claimed) await releaseConsumedPoi(ev.setup.poiKey);
+        } catch (error) {
+          if (claimed) await releaseConsumedPoi(ev.setup.poiKey).catch((releaseError) => console.error("[scan-runner] claim rollback", releaseError));
+          throw error;
         }
       } catch (e) {
         console.error("[scan-runner] persist", e);
