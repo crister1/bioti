@@ -106,10 +106,8 @@ export interface ProcessInput {
 
 export interface PipelineStructuralSnapshot {
   bias: BiasResult;
-  decisionalPois: Record<Direction, POI>;
   extremePois: Record<Direction, POI>;
-  extremeOrigin: "HTF" | "MTF";
-  decLevels: ProtectedLevels;
+  extremeOrigin: "HTF";
   extLevels: ProtectedLevels;
 }
 
@@ -373,13 +371,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
   let structure = input.structureCache?.structures.get(structureKey);
   if (!structure) {
-    const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
     structure = {
-            bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
-      decisionalPois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.mtf, "SHORT")) },
-      extremePois: { LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "LONG")), SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(extremeSrc, "SHORT")) },
-      extremeOrigin: extremeSrc === views.htf ? "HTF" : "MTF",
-      decLevels: profileStage(input, "protectedLevelValidation", () => validateProtectedLevels(views.mtf)),
+      bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
+      // One POI source for every matrix: the matrix's native HTF only.
+      extremePois: {
+        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
+        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
+      },
+      extremeOrigin: "HTF",
       extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
@@ -418,9 +417,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
   markProfilePhase("phase.structureAndMarketPrep");
 
-    // ---- STEP 2: HTF POI Execution Only (Dual-POI Decommissioned) -----
-  const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
-  const extremeOrigin = structure.extremeOrigin;
+    // ---- STEP 2: One protected POI source — matrix HTF only ----------------
+  // No MTF decisional POI is constructed, selected, or used as a fallback.
+  const extremeOrigin = "HTF" as const;
   const extremePoi = structure.extremePois[direction];
 
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
@@ -477,23 +476,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   }
 
   if (setupModel === "NONE") {
-    // Setup 1 — Induced OB mitigation remains the fallback when Setup 2 is not complete.
-    const decPoi = structure.decisionalPois[direction];
-    const extReach = Math.abs(extremePoi.ob.mid - last.close);
-    const extInReach = isPoiInReach(extremePoi.ob.mid, last.close, atr14, true);
-    const extTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, extremePoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
-    if ((!extInReach && !extTapped) && decPoi && decPoi.status === "VALID_PROTECTED") {
-      const decInReach = isPoiInReach(decPoi.ob.mid, last.close, atr14, true);
-      const decTapped = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, decPoi, poiTolerance, Math.max(0, ltfCandles.length - 30))) >= 0;
-      if (decInReach || decTapped) {
-        poiTrack = "DECISIONAL";
-        poi = { ...decPoi, ob: { ...decPoi.ob } };
-        poiOrigin = "MTF";
-      }
-    }
-    setup1 = poiTrack === "DECISIONAL"
-      ? profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("DECISIONAL"), poi, direction))
-      : extS1;
+    // Setup 1 uses the same single HTF protected POI as Setup 2.
+    setup1 = extS1;
     setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
     setupState = setup1.state;
     setupDetail = setup1.detail;
@@ -696,8 +680,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
   // Diagrams 11, 13 & 14: Anchor Dealing Range to active institutional protected swings first
-  const protectedHigh = structure.extLevels.protectedHigh?.price ?? structure.decLevels.protectedHigh?.price;
-  const protectedLow = structure.extLevels.protectedLow?.price ?? structure.decLevels.protectedLow?.price;
+  const protectedHigh = structure.extLevels.protectedHigh?.price;
+  const protectedLow = structure.extLevels.protectedLow?.price;
   const hasProtectedRange = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow
     && last.close >= protectedLow && last.close <= protectedHigh;
 
