@@ -153,6 +153,28 @@ describe("Setup 1 and protected-level Setup 2", () => {
     inducementPrice: 100,
   };
 
+  it("uses the standard internal POI pullback pivot instead of an Entry A-proximity IDM", () => {
+    const poiWithoutEntryAnchoredIdm: POI = {
+      ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
+      fvg: { high: 102.5, low: 102, mid: 102.25, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected Low",
+    };
+    const feed = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6), // internal IDM pivot, well away from Entry A
+      mk(2, 101.7, 102.1, 101.5, 101.9),
+      mk(3, 101.8, 102.0, 101.19, 101.7), // strict sweep of the IDM
+      mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poiWithoutEntryAnchoredIdm, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.2);
+    expect(result.idmTs).toBe(1);
+    expect(result.sweepTs).toBe(3);
+    expect(result.poiTapTs).toBe(4);
+  });
+
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
       mk(0, 101.5, 102, 101, 101.5),
