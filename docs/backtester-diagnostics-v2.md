@@ -43,6 +43,19 @@ The analysis page reports a contextual regime using completed HTF and MTF candle
 
 Volatility is reported independently by comparing 14-bar average true range with its 20-bar baseline: `EXPANDING` at 1.35 or higher, `CONTRACTING` at 0.75 or lower, otherwise `NORMAL`. The efficiency and volatility ratios are diagnostics, not calibrated probabilities. Historical trades retain the regime observed at signal time and the diagnostics group net outcomes by regime. This classification is informational only: it does not change HTF bias, direction, the countertrend exception, confluence, or execution eligibility.
 
+## Phase 8 controlled historical comparison
+
+The Chart backtest now runs the existing Strict and Frequency modes sequentially against one immutable native-candle snapshot. It does not start concurrent backtests and it does not refetch candles between the two runs.
+
+- LTF, MTF and HTF streams must have one matching provider identity and a genuine shared timestamp window. BTC confluence streams, when required, must also use that same provider.
+- The snapshot fingerprint includes symbol, matrix, timeframe, provider, timestamps and native OHLCV values. The comparison refuses mismatched snapshot identifiers or invalid provider/window metadata.
+- Both modes receive the exact same closed LTF, MTF, HTF and BTC arrays, same asset type, same matrix, same execution assumptions, same fees/spread model, and same date window.
+- Runs are sequential under the existing exclusive backtest lock. Live chart polling and BTC polling remain paused until both results have been saved.
+- Both result ledgers are updated independently under their existing per-symbol / matrix / mode localStorage keys. No DB writes or new server workloads are introduced.
+- Reported deltas include trade count, win rate, profit factor, average R, net R and maximum equity drawdown in R. An unbounded profit factor (no gross losses) is shown as infinity, not coerced to zero.
+- The comparison is explicitly Strict versus Frequency mode. These modes are not separate historical source revisions; the result must not be described as proof that Phase 1–7 improved the engine versus its pre-repair code.
+- This is an in-sample controlled comparison. It does not tune thresholds, establish statistical significance, or replace Phase 9's untouched out-of-sample validation. No performance claim is justified until the same controlled protocol is run across multiple assets, matrices and non-overlapping windows.
+
 ## Empirical win-probability calibration
 
 A displayed probability is derived only from completed, net-R trade outcomes in the local per-symbol / matrix / mode backtest ledger. Confluence points and setup-quality grades are not converted directly into percentages.

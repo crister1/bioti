@@ -1,5 +1,6 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
+import { buildBacktestSnapshotId, buildControlledComparisonReport, type ControlledComparisonReport } from "@/lib/smc/backtest-comparison";
 import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
@@ -173,6 +174,7 @@ function ChartPage() {
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
+  const [comparisonReport, setComparisonReport] = useState<ControlledComparisonReport | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -199,12 +201,12 @@ function ChartPage() {
   const runBacktests = async () => {
     // Do not start while a live chart load is already in progress.
     if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
-    const runMode = mode;
     exclusiveRef.current = true;
     setBtRunning(true);
     setLastBacktestCandles(0);
     setBacktestTiming(null);
     setBacktestProviders(null);
+    setComparisonReport(null);
     setBacktestPhase("Waiting for pending BTC request");
     let fetchMs = 0;
     let btcMs = 0;
@@ -257,6 +259,9 @@ function ChartPage() {
       if (btcRequired && !btc) {
         throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
       }
+      if (btcRequired && btc?.source !== providerCheck.provider) {
+        throw new Error("Controlled comparison stopped: BTC confluence candles came from a different provider than the selected asset feed.");
+      }
 
       const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
       const btcOffset = supporting.length;
@@ -286,19 +291,50 @@ function ChartPage() {
       setLastBacktestCandles(slice.length);
       setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
       const computeStarted = performance.now();
-      const result = runBacktest({
+      // Phase 8: run both existing modes sequentially against one immutable provider snapshot.
+      // This is deliberately one exclusive operation; no second backtest or provider poll overlaps it.
+      setBacktestPhase("Running Strict baseline on the shared snapshot");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const strict = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: runMode,
+        assetType: asset.type, btc: alignedBtc, mode: "strict",
+      });
+      setBacktestPhase("Running Frequency comparison on the same snapshot");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const frequency = runBacktest({
+        symbol, matrix, candles: slice,
+        mtfCandles: mtfHistory, htfCandles: htfHistory,
+        assetType: asset.type, btc: alignedBtc, mode: "frequency",
       });
       computeMs = performance.now() - computeStarted;
+      const snapshotStreams = [
+        { timeframe: matrix.ltf, provider: providerCheck.provider!, candles: slice },
+        { timeframe: matrix.mtf, provider: providerCheck.provider!, candles: mtfHistory },
+        { timeframe: matrix.htf, provider: providerCheck.provider!, candles: htfHistory },
+        ...(alignedBtc ? [
+          { timeframe: matrix.ltf + " BTC", provider: btc!.source, candles: alignedBtc.micro },
+          { timeframe: matrix.mtf + " BTC", provider: btc!.source, candles: alignedBtc.inter },
+          { timeframe: matrix.htf + " BTC", provider: btc!.source, candles: alignedBtc.macro },
+        ] : []),
+      ];
+      const snapshotId = buildBacktestSnapshotId({ symbol, matrix: matrix.name, streams: snapshotStreams });
+      const report = buildControlledComparisonReport({
+        snapshotId, baselineSnapshotId: snapshotId, candidateSnapshotId: snapshotId,
+        symbol, matrix: matrix.name, provider: providerCheck.provider!,
+        from: aligned.from, to: aligned.to, strict, frequency,
+      });
+      setComparisonReport(report);
       setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
-      setBacktestPhase("Saving results");
-      setBtResult((previous) => ({ ...previous, [runMode]: result }));
+      setBacktestPhase("Saving paired results");
+      setBtResult({ strict, frequency });
       const runCoverage = { from: aligned.from, to: aligned.to };
-      const runKey = ledgerKey({ symbol, matrix: matrix.name, mode: runMode });
-      mergeIntoLedger(runKey, result, runCoverage);
-      const l = loadLedger(runKey);
+      for (const [runModeForSave, result] of [["strict", strict], ["frequency", frequency]] as const) {
+        const runKeyForSave = ledgerKey({ symbol, matrix: matrix.name, mode: runModeForSave });
+        mergeIntoLedger(runKeyForSave, result, runCoverage);
+      }
+      const selectedKey = ledgerKey({ symbol, matrix: matrix.name, mode });
+      const l = loadLedger(selectedKey);
       setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
       setCumulativeAt(l?.updatedAt ?? 0);
     } catch (e) {
@@ -318,7 +354,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setComparisonReport(null); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
@@ -568,6 +604,16 @@ function ChartPage() {
           ) : null}
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
+          ) : null}
+          {comparisonReport ? (
+            <div className="mt-3 rounded-lg border border-border p-2 text-[11px] space-y-1">
+              <p className="font-medium">Phase 8 controlled comparison · same native snapshot</p>
+              <p>{comparisonReport.symbol} · Matrix {comparisonReport.matrix} · {comparisonReport.provider} · {new Date(comparisonReport.from).toLocaleDateString()}–{new Date(comparisonReport.to).toLocaleDateString()}</p>
+              <p>Strict baseline: {comparisonReport.baseline.trades} trades · {comparisonReport.baseline.winRate.toFixed(1)}% WR · {comparisonReport.baseline.profitFactor == null ? "∞" : comparisonReport.baseline.profitFactor.toFixed(2)} PF · {comparisonReport.baseline.avgR.toFixed(2)} avg R · {comparisonReport.baseline.netR.toFixed(2)} net R · {comparisonReport.baseline.maxDrawdownR.toFixed(2)}R max DD.</p>
+              <p>Frequency: {comparisonReport.candidate.trades} trades · {comparisonReport.candidate.winRate.toFixed(1)}% WR · {comparisonReport.candidate.profitFactor == null ? "∞" : comparisonReport.candidate.profitFactor.toFixed(2)} PF · {comparisonReport.candidate.avgR.toFixed(2)} avg R · {comparisonReport.candidate.netR.toFixed(2)} net R · {comparisonReport.candidate.maxDrawdownR.toFixed(2)}R max DD.</p>
+              <p>Frequency − Strict: {comparisonReport.delta.trades} trades · {comparisonReport.delta.winRate >= 0 ? "+" : ""}{comparisonReport.delta.winRate.toFixed(1)} pp WR · {comparisonReport.delta.profitFactor == null ? "—" : `${comparisonReport.delta.profitFactor >= 0 ? "+" : ""}${comparisonReport.delta.profitFactor.toFixed(2)}`} PF · {comparisonReport.delta.avgR >= 0 ? "+" : ""}{comparisonReport.delta.avgR.toFixed(2)} avg R · {comparisonReport.delta.netR >= 0 ? "+" : ""}{comparisonReport.delta.netR.toFixed(2)} net R · {comparisonReport.delta.maxDrawdownR >= 0 ? "+" : ""}{comparisonReport.delta.maxDrawdownR.toFixed(2)}R max DD.</p>
+              <p className="text-muted-foreground">Snapshot {comparisonReport.snapshotId}. {comparisonReport.caveat}</p>
+            </div>
           ) : null}
           {strictResult || frequencyResult ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
