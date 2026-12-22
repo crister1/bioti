@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 
 describe("resolveDealingRangeBounds", () => {
   const high = { price: 120, index: 20, ts: 2000 };
@@ -31,6 +31,82 @@ describe("resolveDealingRangeBounds", () => {
 
   it("returns null rather than inventing bounds when neither range is valid", () => {
     expect(resolveDealingRangeBounds("LONG", 100, undefined, undefined, 90, 110)).toBeNull();
+  });
+});
+
+
+describe("resolveContinuationReentryDealingRangeBounds", () => {
+  const make = (i: number, open: number, high: number, low: number, close: number) =>
+    ({ ts: i * 60_000, open, high, low, close, volume: 1 });
+
+  it("builds a fresh LONG re-entry range from the preceding BOS through the newer continuation leg", () => {
+    const candles = [
+      make(0, 100, 102, 99, 101),
+      make(1, 101, 103, 100, 102),
+      make(2, 102, 104, 101, 103), // first confirmed swing high
+      make(3, 103, 103.5, 100, 101),
+      make(4, 101, 102, 98, 99),
+      make(5, 99, 101, 97, 100), // swing low
+      make(6, 100, 102, 99, 101),
+      make(7, 101, 105, 100, 104.5), // first BOS above 104
+      make(8, 104, 104.5, 101, 102),
+      make(9, 102, 103, 99, 100),
+      make(10, 100, 103, 98, 102), // pullback low inside new leg
+      make(11, 102, 106, 101, 105), // later swing high
+      make(12, 105, 105.5, 102, 104),
+      make(13, 104, 104.5, 100, 101),
+      make(14, 101, 107, 100, 106.5), // second BOS
+      make(15, 106, 108, 103, 107),
+    ];
+    const result = resolveContinuationReentryDealingRangeBounds(candles, "LONG");
+    expect(result).toEqual({
+      high: 108,
+      low: 98,
+      source: "continuation re-entry range",
+      startIndex: 7,
+      startTs: 7 * 60_000,
+      latestBosIndex: 14,
+      latestBosTs: 14 * 60_000,
+    });
+  });
+
+  it("mirrors the continuation range for SHORT", () => {
+    const candles = [
+      make(0, 100, 101, 98, 99),
+      make(1, 99, 100, 97, 98),
+      make(2, 98, 99, 96, 97), // first confirmed swing low
+      make(3, 97, 100, 97.5, 99),
+      make(4, 99, 102, 98, 101),
+      make(5, 101, 103, 99, 100), // swing high
+      make(6, 100, 101, 98, 99),
+      make(7, 99, 100, 94, 95), // first BOS below 96
+      make(8, 95, 98, 94.5, 97),
+      make(9, 97, 100, 96, 99),
+      make(10, 99, 101, 96, 97), // pullback high inside new leg
+      make(11, 97, 98, 93, 94), // later swing low
+      make(12, 94, 97, 93.5, 96),
+      make(13, 96, 100, 95, 99),
+      make(14, 99, 100, 91, 92), // second BOS
+      make(15, 92, 96, 90, 91),
+    ];
+    const result = resolveContinuationReentryDealingRangeBounds(candles, "SHORT");
+    expect(result).toEqual({
+      high: 101,
+      low: 90,
+      source: "continuation re-entry range",
+      startIndex: 7,
+      startTs: 7 * 60_000,
+      latestBosIndex: 14,
+      latestBosTs: 14 * 60_000,
+    });
+  });
+
+  it("does not create a re-entry range without two confirmed directional BOS events", () => {
+    const candles = Array.from({ length: 16 }, (_, i) =>
+      make(i, 100, 101 + (i % 2) * 0.1, 99 - (i % 2) * 0.1, 100)
+    );
+    expect(resolveContinuationReentryDealingRangeBounds(candles, "LONG")).toBeNull();
+    expect(resolveContinuationReentryDealingRangeBounds(candles, "SHORT")).toBeNull();
   });
 });
 
