@@ -441,11 +441,12 @@ export function evaluateSetup1(
     let feedBest: Setup1Result | undefined;
     for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < maxPivotBars; pivotIdx++) {
       const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
+      // Inducement must sit on the approach side of the active POI:
+      // LONG IDM is above the bullish OB; SHORT IDM is below the bearish OB.
+      // A pivot inside or beyond the far side of the OB is not this POI's IDM.
       const isIdm = direction === "LONG"
-        ? pivot.low < prev.low && pivot.low <= next.low &&
-          pivot.low >= poi.ob.low && pivot.low <= poi.ob.high
-        : pivot.high > prev.high && pivot.high >= next.high &&
-          pivot.high >= poi.ob.low && pivot.high <= poi.ob.high;
+        ? pivot.low < prev.low && pivot.low <= next.low && pivot.low > poi.ob.high
+        : pivot.high > prev.high && pivot.high >= next.high && pivot.high < poi.ob.low;
       if (!isIdm) continue;
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;
