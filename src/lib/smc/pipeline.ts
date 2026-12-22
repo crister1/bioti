@@ -683,7 +683,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Structural invalidation takes precedence over a nearer POI/trigger wick:
   // LONG stops must sit below the active protected low; SHORT stops above the protected high.
-  const protectedStopLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const protectedStopLevel = protectedStopRecord?.price;
   const protectedConstrainedAnchor = constrainStopAnchorToProtectedLevel(direction, safeAnchor, protectedStopLevel);
   if (protectedConstrainedAnchor !== safeAnchor) safeAnchorSource = "PROTECTED_SWING";
   safeAnchor = protectedConstrainedAnchor;
@@ -724,6 +725,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     totalBuffer: rb.total,
     protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
       ? protectedStopLevel
+      : undefined,
+    protectedLevelTs: protectedStopRecord?.ts,
+    protectedLevelIndex: protectedStopRecord?.index,
+    protectedLevelAgeBars: protectedStopRecord && Number.isInteger(protectedStopRecord.index)
+      ? Math.max(0, views.htf.length - 1 - protectedStopRecord.index)
+      : undefined,
+    protectedLevelTimeframe: protectedStopRecord ? matrix.htf : undefined,
+    poiOriginTs: poi.ob.ts,
+    protectedLevelAfterPoi: protectedStopRecord ? protectedStopRecord.ts >= poi.ob.ts : undefined,
+    protectedLevelDistanceFromPoi: protectedStopLevel != null && Number.isFinite(protectedStopLevel)
+      ? Math.abs(protectedStopLevel - poi.ob.mid)
+      : undefined,
+    protectedLevelDistanceFromEntry: protectedStopLevel != null && Number.isFinite(protectedStopLevel)
+      ? Math.abs(protectedStopLevel - entryB)
       : undefined,
     stopBeyondProtectedLevel: isStopBeyondProtectedLevel(direction, stopLoss, protectedStopLevel),
     stopDistanceFromProtectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
