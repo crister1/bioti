@@ -571,9 +571,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : setupModel === "SETUP_2_LIQUIDITY_RAID"
       ? (raidTs ?? Infinity)
       : Infinity;
-  const lastPoiTap = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs)
-    : undefined;
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
   const tapFrom = Math.max(0, ltfCandles.length - 30);
   const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
@@ -619,6 +616,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scob = profileStage(input, "scobEvaluation", () => evaluateScob(
     ltfCandles, direction, input.formingCandle, { high: poi.ob.high, low: poi.ob.low },
   ));
+  // Bound the tap candle to the actual confirmation event; a later POI revisit
+  // must never be used retroactively as the stop anchor for an earlier trigger.
+  const lastPoiTapBeforeChoch = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, choch.ts ?? Infinity)
+    : undefined;
+  const lastPoiTapBeforeScob = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, scob.candle3?.ts ?? Infinity)
+    : undefined;
   const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
     ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle3 == null || c.ts <= scob.candle3.ts))
     : ltfCandles;
@@ -633,8 +638,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
   // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
-  const conservativeObTapped = !setup2PoiInvalidated && lastPoiTap != null &&
-    Number.isFinite(direction === "LONG" ? lastPoiTap.low : lastPoiTap.high);
+  const conservativeObTappedForChoch = !setup2PoiInvalidated && lastPoiTapBeforeChoch != null &&
+    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
+  const conservativeObTappedForScob = !setup2PoiInvalidated && lastPoiTapBeforeScob != null &&
+    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeScob.low : lastPoiTapBeforeScob.high);
 
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
@@ -642,10 +649,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // CHoCH is a mandatory structural authorization for EVERY execution model.
   // SCOB is only an entry trigger; it cannot bypass a missing, invalid, opposing,
   // or POI-disconnected body-close CHoCH.
-  if (setupReady && conservativeObTapped && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
+  if (setupReady && conservativeObTappedForChoch && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
       ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTapped && !setup2PoiInvalidated &&
+  } else if (setupReady && conservativeObTappedForScob && !setup2PoiInvalidated &&
       (chochQualified || (setupModel === "SETUP_1_INDUCED_OB" && ltfStructuralBias.dir === poi.ob.direction)) &&
       (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
@@ -674,8 +681,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Stop anchor is the wick extreme of the last LTF candle that actually tapped
   // the active protected POI after the IDM sweep / Setup 2 raid.
-  const ltfReactionExtreme = lastPoiTap
-    ? (direction === "LONG" ? lastPoiTap.low : lastPoiTap.high)
+  const activeLastPoiTap = ltfTrigger === "CHOCH"
+    ? lastPoiTapBeforeChoch
+    : ltfTrigger === "SCOB"
+      ? lastPoiTapBeforeScob
+      : undefined;
+  const ltfReactionExtreme = activeLastPoiTap
+    ? (direction === "LONG" ? activeLastPoiTap.low : activeLastPoiTap.high)
     : undefined;
   const hasLtfPoiAnchor = ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme);
   const safeAnchorSource = hasLtfPoiAnchor ? "LTF_LAST_POI_TAP" as const : "NO_ACTIVE_POI_TAP" as const;
