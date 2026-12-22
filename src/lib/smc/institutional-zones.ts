@@ -308,35 +308,64 @@ export function detectBreakersAndIFVG(
     }
   }
 
-  // Diagrams 7 & 8: Breakers & Unicorn Model (Breaker + FVG overlap)
+  // A failed OB becomes a breaker only after a source-timeframe close
+  // through its far boundary followed by a retest that rejects the zone
+  // from the opposite side. Failure alone is not role-reversal confirmation.
   for (const fob of failedOBs) {
-    if (fob.direction !== direction) {
-      const breakerHigh = fob.high;
-      const breakerLow = fob.low;
-      const breaker: BreakerBlock = {
-        id: `BRK_${fob.id}`,
-        direction,
-        high: breakerHigh,
-        low: breakerLow,
-        midpoint: (breakerHigh + breakerLow) / 2,
-        originOB: fob,
-        flippedAtTs: fob.candle.ts,
-        mitigated: false,
-      };
-      breakers.push(breaker);
+    if (fob.direction === direction) continue;
+    const originIndex = candles.findIndex((c) => c.ts === fob.candle.ts);
+    if (originIndex < 0) continue;
 
-      if (fob.fvg) {
-        const overlapTop = Math.min(breakerHigh, fob.fvg.top);
-        const overlapBottom = Math.max(breakerLow, fob.fvg.bottom);
-        if (overlapTop > overlapBottom) {
-          unicorns.push({
-            direction,
-            high: overlapTop,
-            low: overlapBottom,
-            breaker,
-            fvg: fob.fvg,
-          });
-        }
+    let flippedAtIndex = -1;
+    for (let i = originIndex + 1; i < candles.length; i++) {
+      const closeThrough = direction === "LONG"
+        ? candles[i].close > fob.high
+        : candles[i].close < fob.low;
+      if (closeThrough) {
+        flippedAtIndex = i;
+        break;
+      }
+    }
+    if (flippedAtIndex < 0) continue;
+
+    let confirmed = false;
+    for (let i = flippedAtIndex + 1; i < candles.length; i++) {
+      const retestsZone = candles[i].low <= fob.high && candles[i].high >= fob.low;
+      const rejectsFromNewSide = direction === "LONG"
+        ? candles[i].close > fob.high
+        : candles[i].close < fob.low;
+      if (retestsZone && rejectsFromNewSide) {
+        confirmed = true;
+        break;
+      }
+    }
+    if (!confirmed) continue;
+
+    const breakerHigh = fob.high;
+    const breakerLow = fob.low;
+    const breaker: BreakerBlock = {
+      id: `BRK_${fob.id}`,
+      direction,
+      high: breakerHigh,
+      low: breakerLow,
+      midpoint: (breakerHigh + breakerLow) / 2,
+      originOB: fob,
+      flippedAtTs: candles[flippedAtIndex].ts,
+      mitigated: false,
+    };
+    breakers.push(breaker);
+
+    if (fob.fvg) {
+      const overlapTop = Math.min(breakerHigh, fob.fvg.top);
+      const overlapBottom = Math.max(breakerLow, fob.fvg.bottom);
+      if (overlapTop > overlapBottom) {
+        unicorns.push({
+          direction,
+          high: overlapTop,
+          low: overlapBottom,
+          breaker,
+          fvg: fob.fvg,
+        });
       }
     }
   }
