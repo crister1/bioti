@@ -155,7 +155,7 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
     }
     if (!fvg) continue;
 
-    // 3. Separate wick interaction from Rule 6 invalidation.
+    // 3. Separate wick interaction from full-boundary invalidation.
     let tapped = false;
     let mitigatedIndex: number | undefined;
     for (let i = d + 1; i < n; i++) {
@@ -216,7 +216,7 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
   };
 }
 
-/** Fresh untouched zone first; otherwise the freshest tapped zone still valid under Rule 6. */
+/** Fresh untouched zone first; otherwise the freshest tapped zone still valid within its full boundary. */
 export function bestZone(candles: Candle[], direction: Direction, options?: ZoneScanOptions): SMCZone | null {
   const { zones } = detectSMCZones(candles, options);
   const matching = zones.filter((z) => z.direction === direction && !z.invalidated);
