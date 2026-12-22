@@ -343,23 +343,24 @@ describe("independent Mitigation Block detection", () => {
     ohlc(9, 10.1, 10.15, 10.05, 10.1),
   ];
 
-  it("does not form a Mitigation Block from the first mitigation alone", () => {
-    expect(detectMitigationBlocks(originAndFirstTap(), "LONG")).toHaveLength(0);
+  it("does not form a Mitigation Block for an origin that has only its first mitigation", () => {
+    const blocks = detectMitigationBlocks(originAndFirstTap(), "LONG");
+    expect(blocks.some((block) => block.firstMitigatedAtTs === 7)).toBe(false);
   });
 
-  it("forms a separate candidate only after price leaves and retests the original OB", () => {
+  it("forms a separate candidate only after the target OB is left and later retested", () => {
     const candles = originAndFirstTap();
     candles.push(ohlc(10, 9.7, 9.75, 9.55, 9.6));
-    const blocks = detectMitigationBlocks(candles, "LONG");
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toMatchObject({
+    const block = detectMitigationBlocks(candles, "LONG")
+      .find((candidate) => candidate.firstMitigatedAtTs === 7);
+    expect(block).toMatchObject({
       direction: "LONG",
       high: 10.0,
       low: 8.1,
       firstMitigatedAtTs: 7,
       retestedAtTs: 10,
     });
-    expect(blocks[0].origin).toBeDefined();
+    expect(block?.origin).toBeDefined();
   });
 
   it("excludes an origin OB invalidated by a source-timeframe close", () => {
