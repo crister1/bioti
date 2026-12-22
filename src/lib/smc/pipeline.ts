@@ -191,25 +191,35 @@ export function isPremiumDiscountAligned(
 }
 
 /**
- * Move the displayed/execution POI so its stop-side OB edge lands on the
- * current stop, then extend the stop outward by the same original gap.
- * The caller keeps using the source POI for all detection and confirmation.
+ * Replace the execution OB with the full range of the LTF candle that confirmed
+ * the mandatory CHoCH. Translate the stop by the same directional edge delta so
+ * the existing OB-to-SL spacing is preserved. Source POI remains untouched for
+ * setup qualification, taps, and all confirmation logic.
  */
-export function shiftPoiToStopAndExtendStop(
+export function movePoiToChochConfirmationCandle(
   poi: POI,
+  confirmationCandle: Candle | undefined,
   stopLoss: number,
 ): { poi: POI; stopLoss: number; shiftDistance: number } {
-  const stopSideEdge = poi.ob.direction === "LONG" ? poi.ob.low : poi.ob.high;
   if (
     poi.status !== "VALID_PROTECTED" ||
-    !Number.isFinite(stopLoss) || !(stopLoss > 0) ||
-    !Number.isFinite(stopSideEdge) || !(stopSideEdge > 0) ||
-    !(poi.ob.high > poi.ob.low)
+    !confirmationCandle ||
+    !Number.isFinite(confirmationCandle.high) ||
+    !Number.isFinite(confirmationCandle.low) ||
+    !(confirmationCandle.high > confirmationCandle.low) ||
+    !Number.isFinite(confirmationCandle.ts) ||
+    !Number.isFinite(stopLoss) || !(stopLoss > 0)
   ) return { poi, stopLoss, shiftDistance: 0 };
 
-  const shiftDistance = stopLoss - stopSideEdge;
-  const movesOutward = poi.ob.direction === "LONG" ? shiftDistance < 0 : shiftDistance > 0;
-  if (!movesOutward || !Number.isFinite(shiftDistance)) {
+  const oldStopSideEdge = poi.ob.direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const newStopSideEdge = poi.ob.direction === "LONG" ? confirmationCandle.low : confirmationCandle.high;
+  if (!Number.isFinite(oldStopSideEdge) || !(oldStopSideEdge > 0)) {
+    return { poi, stopLoss, shiftDistance: 0 };
+  }
+
+  const shiftDistance = newStopSideEdge - oldStopSideEdge;
+  const translatedStop = stopLoss + shiftDistance;
+  if (!Number.isFinite(shiftDistance) || !Number.isFinite(translatedStop) || !(translatedStop > 0)) {
     return { poi, stopLoss, shiftDistance: 0 };
   }
 
@@ -217,13 +227,15 @@ export function shiftPoiToStopAndExtendStop(
     poi: {
       ...poi,
       ob: {
-        ...poi.ob,
-        high: poi.ob.high + shiftDistance,
-        low: poi.ob.low + shiftDistance,
-        mid: poi.ob.mid + shiftDistance,
+        high: confirmationCandle.high,
+        low: confirmationCandle.low,
+        mid: (confirmationCandle.high + confirmationCandle.low) / 2,
+        direction: poi.ob.direction,
+        ts: confirmationCandle.ts,
       },
+      fvg: undefined,
     },
-    stopLoss: stopLoss + shiftDistance,
+    stopLoss: translatedStop,
     shiftDistance,
   };
 }
@@ -790,19 +802,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
 
-  // Preserve the source POI above for detection, tap chronology, and confirmation.
-  // Only the final execution geometry is shifted: the OB's stop-side edge is
-  // placed at the former SL, and the SL is extended by the exact same gap.
+  // The execution OB is the complete high-low range of the candle that
+  // confirmed the mandatory LTF CHoCH. Preserve the prior OB-to-SL spacing by
+  // translating SL by the same directional-edge displacement. Keep source POI
+  // unchanged for every qualification, tap, and confirmation decision above.
   const originalStopLoss = stopLoss;
-  const shiftedGeometry = shiftPoiToStopAndExtendStop(poi, originalStopLoss);
-  const executionPoi = shiftedGeometry.poi;
-  stopLoss = shiftedGeometry.stopLoss;
+  const confirmationCandle = choch.valid && choch.index != null
+    ? ltfCandles[choch.index]
+    : undefined;
+  const confirmationGeometry = ltfTrigger !== "NONE"
+    ? movePoiToChochConfirmationCandle(poi, confirmationCandle, originalStopLoss)
+    : { poi, stopLoss: originalStopLoss, shiftDistance: 0 };
+  const executionPoi = confirmationGeometry.poi;
+  stopLoss = confirmationGeometry.stopLoss;
 
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
     originalStopLoss,
-    obShiftDistance: shiftedGeometry.shiftDistance,
+    obShiftDistance: confirmationGeometry.shiftDistance,
     atrBuffer: rb.atrBuffer,
     spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
     totalBuffer: rb.total,
