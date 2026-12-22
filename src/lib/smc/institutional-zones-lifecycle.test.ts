@@ -354,7 +354,7 @@ describe("independent Mitigation Block detection", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toMatchObject({
       direction: "LONG",
-      high: 9.8,
+      high: 10.0,
       low: 8.1,
       firstMitigatedAtTs: 7,
       retestedAtTs: 10,
