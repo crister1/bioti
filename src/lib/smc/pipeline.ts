@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  constrainStopAnchorToProtectedLevel, evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isAnchorEqualLevelTrap, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -557,7 +557,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
   // HTF/MTF Point of Interest — an LTF shift in open space is noise.
-  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
+  const htfPoiValid = poi.status === "VALID_PROTECTED" &&
+    poi.ob.direction === direction &&
+    Number.isFinite(poi.ob.ts) &&
+    Number.isFinite(poi.ob.high) && Number.isFinite(poi.ob.low) &&
+    poi.ob.high > poi.ob.low &&
+    (poiOrigin === "HTF" || poiOrigin === "MTF");
+  // The active protected POI owns both the IDM lifecycle and the stop anchor.
+  // Only a real LTF candle overlapping this exact POI after the IDM sweep / raid
+  // can authorize execution; a stale HTF protected swing is never a substitute.
+  const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
+    ? (setup1.sweepTs ?? Infinity)
+    : setupModel === "SETUP_2_LIQUIDITY_RAID"
+      ? (raidTs ?? Infinity)
+      : Infinity;
+  const lastPoiTap = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs)
+    : undefined;
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
   const tapFrom = Math.max(0, ltfCandles.length - 30);
   const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
@@ -620,9 +636,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const conservativeObCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
     ? ltfCandles.filter((c) => c.ts > raidTs)
     : ltfCandles.slice(tapFrom);
-  const conservativeObTapped = !setup2PoiInvalidated && (direction === "LONG"
-    ? conservativeObCandles.some((c) => c.low <= poi.ob.high + poiTolerance)
-    : conservativeObCandles.some((c) => c.high >= poi.ob.low - poiTolerance));
+  const conservativeObTapped = !setup2PoiInvalidated && lastPoiTap != null;
 
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
@@ -662,60 +676,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  // Anchor only to an actual LTF POI-overlap candle from the active lifecycle.
-  // Setup 1 starts after its IDM sweep; Setup 2 starts after its protected-level raid.
-  const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
-    ? (setup1.sweepTs ?? Infinity)
-    : setupModel === "SETUP_2_LIQUIDITY_RAID"
-      ? (raidTs ?? Infinity)
-      : Infinity;
-  const lastPoiTap = Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs)
-    : undefined;
   const ltfReactionExtreme = lastPoiTap
     ? (direction === "LONG" ? lastPoiTap.low : lastPoiTap.high)
     : undefined;
+  // No fallback to a distant protected swing or the opposite POI boundary:
+  // a confirmed setup must have the active POI's last LTF tap candle as its anchor.
+  const safeAnchorSource = "LTF_LAST_POI_TAP" as const;
+  const safeAnchor = ltfReactionExtreme!;
 
-    let safeAnchorSource: "LTF_LAST_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" =
-    ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme) ? "LTF_LAST_POI_TAP" : "POI_BOUNDARY";
-    let safeAnchor =
-    ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme) ? ltfReactionExtreme : obExtreme;
-
-  // Structural invalidation takes precedence over a nearer POI/trigger wick:
-  // LONG stops must sit below the active protected low; SHORT stops above the protected high.
+  // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
+  // Keep only directional separation from the selected entry; do not widen the
+  // stop to an unrelated historical protected swing or the far POI boundary.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  const protectedConstrainedAnchor = constrainStopAnchorToProtectedLevel(direction, safeAnchor, protectedStopLevel);
-  if (protectedConstrainedAnchor !== safeAnchor) safeAnchorSource = "PROTECTED_SWING";
-  safeAnchor = protectedConstrainedAnchor;
-
-  // Institutional Anchor Safety Guard (Diagram 12):
-  // For SHORT: safeAnchor MUST sit at or above the highest entry level and OB high.
-  // For LONG: safeAnchor MUST sit at or below the lowest entry level and OB low.
-  const maxEntry = Math.max(entryA, entryB, poi.ob.high);
-  const minEntry = Math.min(entryA, entryB, poi.ob.low);
-    if (direction === "SHORT") {
-    safeAnchor = Math.max(safeAnchor, maxEntry);
-    // Diagram 12: If anchor sits at an Equal Highs pool, shift anchor above the trap
-    if (profileStage(input, "equalLevelTrapCheck", () => isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction))) {
-      safeAnchor += rb.atrBuffer;
-    }
-  } else {
-    safeAnchor = Math.min(safeAnchor, minEntry);
-    // Diagram 12: If anchor sits at an Equal Lows pool, shift anchor below the trap
-    if (isAnchorEqualLevelTrap(ltfCandles, safeAnchor, direction)) {
-      safeAnchor -= rb.atrBuffer;
-    }
-    }
-
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
-
-  // Final directional validation: Stop Loss MUST sit strictly outside entry and POI boundaries
-  if (direction === "LONG") {
-    stopLoss = Math.min(stopLoss, minEntry - rb.total);
-  } else {
-    stopLoss = Math.max(stopLoss, maxEntry + rb.total);
-  }
+  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
+  else stopLoss = Math.max(stopLoss, entryB + rb.total);
 
   const stopAudit = {
     anchorPrice: safeAnchor,
