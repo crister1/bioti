@@ -201,7 +201,9 @@ export interface LtfEntryLevelsInput {
 }
 
 export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservative: number; aggressive: number } {
-  const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.high : input.poi.ob.low;
+  // Entry B rests on the OB edge nearest the protective stop:
+  // LONG stops sit below demand (use OB low); SHORT stops sit above supply (use OB high).
+  const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.low : input.poi.ob.high;
   
   if (input.trigger === "SCOB") {
     // 4-Candle SCOB: Entry anchored to Candle 2 boundary
