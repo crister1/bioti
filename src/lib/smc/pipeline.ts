@@ -190,6 +190,56 @@ export function isPremiumDiscountAligned(
   return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
 }
 
+/**
+ * Replace the execution OB with the full range of the LTF candle that confirmed
+ * the mandatory CHoCH. Translate the stop by the same directional edge delta so
+ * the existing OB-to-SL spacing is preserved. Source POI remains untouched for
+ * setup qualification, taps, and all confirmation logic.
+ */
+export function movePoiToChochConfirmationCandle(
+  poi: POI,
+  confirmationCandle: Candle | undefined,
+  stopLoss: number,
+): { poi: POI; stopLoss: number; shiftDistance: number } {
+  if (
+    poi.status !== "VALID_PROTECTED" ||
+    !confirmationCandle ||
+    !Number.isFinite(confirmationCandle.high) ||
+    !Number.isFinite(confirmationCandle.low) ||
+    !(confirmationCandle.high > confirmationCandle.low) ||
+    !Number.isFinite(confirmationCandle.ts) ||
+    !Number.isFinite(stopLoss) || !(stopLoss > 0)
+  ) return { poi, stopLoss, shiftDistance: 0 };
+
+  const oldStopSideEdge = poi.ob.direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const newStopSideEdge = poi.ob.direction === "LONG" ? confirmationCandle.low : confirmationCandle.high;
+  if (!Number.isFinite(oldStopSideEdge) || !(oldStopSideEdge > 0)) {
+    return { poi, stopLoss, shiftDistance: 0 };
+  }
+
+  const shiftDistance = newStopSideEdge - oldStopSideEdge;
+  const translatedStop = stopLoss + shiftDistance;
+  if (!Number.isFinite(shiftDistance) || !Number.isFinite(translatedStop) || !(translatedStop > 0)) {
+    return { poi, stopLoss, shiftDistance: 0 };
+  }
+
+  return {
+    poi: {
+      ...poi,
+      ob: {
+        high: confirmationCandle.high,
+        low: confirmationCandle.low,
+        mid: (confirmationCandle.high + confirmationCandle.low) / 2,
+        direction: poi.ob.direction,
+        ts: confirmationCandle.ts,
+      },
+      fvg: undefined,
+    },
+    stopLoss: translatedStop,
+    shiftDistance,
+  };
+}
+
 export interface LtfEntryLevelsInput {
   trigger: "CHOCH" | "SCOB" | "NONE";
   poi: POI;
@@ -752,9 +802,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
 
+  // The execution OB is the complete high-low range of the candle that
+  // confirmed the mandatory LTF CHoCH. Preserve the prior OB-to-SL spacing by
+  // translating SL by the same directional-edge displacement. Keep source POI
+  // unchanged for every qualification, tap, and confirmation decision above.
+  const originalStopLoss = stopLoss;
+  const confirmationCandle = choch.valid && choch.index != null
+    ? ltfCandles[choch.index]
+    : undefined;
+  const confirmationGeometry = ltfTrigger !== "NONE"
+    ? movePoiToChochConfirmationCandle(poi, confirmationCandle, originalStopLoss)
+    : { poi, stopLoss: originalStopLoss, shiftDistance: 0 };
+  const executionPoi = confirmationGeometry.poi;
+  stopLoss = confirmationGeometry.stopLoss;
+
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
+    originalStopLoss,
+    obShiftDistance: confirmationGeometry.shiftDistance,
     atrBuffer: rb.atrBuffer,
     spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
     totalBuffer: rb.total,
@@ -1145,7 +1211,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     failureReasons,
     tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
     choch,
-    poi,
+    poi: executionPoi,
     poiTrack,
     poiOrigin,
     liquiditySweep: {
