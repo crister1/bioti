@@ -407,7 +407,14 @@ export function evaluateSetup1(
   poi: POI,
   direction: Direction,
 ): Setup1Result {
-  if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
+  if (
+    poi.status !== "VALID_PROTECTED" ||
+    poi.ob.direction !== direction ||
+    !Number.isFinite(poi.ob.ts) ||
+    !Number.isFinite(poi.ob.low) ||
+    !Number.isFinite(poi.ob.high) ||
+    !(poi.ob.high > poi.ob.low)
+  ) return { state: "TRACKING", detail: "no active direction-matched protected POI" };
   const poiLow = Math.min(poi.ob.low, poi.fvg?.low ?? Infinity);
   const poiHigh = Math.max(poi.ob.high, poi.fvg?.high ?? -Infinity);
   if (!(poiLow <= poiHigh) || !Number.isFinite(poiLow) || !Number.isFinite(poiHigh)) {
