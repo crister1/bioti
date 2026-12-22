@@ -179,7 +179,7 @@ export interface BacktestResult {
   signalsScored: number;
   /** Historical candles skipped because no observed dealing range could be established. */
   skippedDealingRangeCandles?: number;
-  /** Scored candles that reached the shared 70-point threshold and passed execution gates. */
+  /** Scored candles that passed the Core SMC 35-point gate and execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
@@ -418,7 +418,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     } else if (opts.shadowCoreSMCOnly) {
       // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
       if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
-    } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
+    } else if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) {
       rejectedConfluence++;
       continue;
     }
