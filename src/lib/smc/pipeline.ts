@@ -1208,9 +1208,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
-    slRoute: rb.route,
-    stopAtr14: rb.atrReference,
-    stopAtrTimeframe: rb.atrTimeframe,
+    // ATR routing is not used when SL is anchored exactly to the active OB boundary.
+    slRoute: undefined,
+    stopAtr14: undefined,
+    stopAtrTimeframe: undefined,
   };
 }
 
