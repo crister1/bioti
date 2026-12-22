@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { POI } from "./types";
-import { shiftPoiToStopAndExtendStop } from "./pipeline";
+import type { Candle, POI } from "./types";
+import { movePoiToChochConfirmationCandle } from "./pipeline";
 
 function poi(direction: "LONG" | "SHORT"): POI {
   return {
@@ -10,36 +10,35 @@ function poi(direction: "LONG" | "SHORT"): POI {
     label: direction === "LONG" ? "Protected Low" : "Protected High",
   };
 }
+function candle(high: number, low: number): Candle {
+  return { ts: 456, open: low + (high - low) * 0.25, high, low, close: low + (high - low) * 0.75, volume: 10 };
+}
 
-describe("equal-distance OB and stop translation", () => {
-  it("moves a LONG OB stop-side edge to the former SL and extends SL by the same gap", () => {
+describe("execution OB uses the full CHoCH confirmation candle", () => {
+  it("replaces a LONG OB with the full candle range and translates SL by the low-edge displacement", () => {
     const source = poi("LONG");
-    const result = shiftPoiToStopAndExtendStop(source, 95);
-
+    const result = movePoiToChochConfirmationCandle(source, candle(125, 95), 90);
+    expect(result.poi.ob).toEqual({ high: 125, low: 95, mid: 110, direction: "LONG", ts: 456 });
     expect(result.shiftDistance).toBe(-5);
-    expect(result.poi.ob).toEqual({ high: 105, low: 95, mid: 100, direction: "LONG", ts: 123 });
-    expect(result.stopLoss).toBe(90);
-    expect(result.poi.ob.high - result.poi.ob.low).toBe(10);
-    expect(result.poi.ob.low - result.stopLoss).toBe(5);
+    expect(result.stopLoss).toBe(85);
+    expect(result.poi.ob.low - result.stopLoss).toBe(10);
+    expect(result.poi.fvg).toBeUndefined();
     expect(source.ob).toEqual({ high: 110, low: 100, mid: 105, direction: "LONG", ts: 123 });
   });
 
-  it("moves a SHORT OB stop-side edge to the former SL and extends SL by the same gap", () => {
-    const result = shiftPoiToStopAndExtendStop(poi("SHORT"), 115);
-
+  it("replaces a SHORT OB with the full candle range and translates SL by the high-edge displacement", () => {
+    const result = movePoiToChochConfirmationCandle(poi("SHORT"), candle(115, 85), 120);
+    expect(result.poi.ob).toEqual({ high: 115, low: 85, mid: 100, direction: "SHORT", ts: 456 });
     expect(result.shiftDistance).toBe(5);
-    expect(result.poi.ob).toEqual({ high: 115, low: 105, mid: 110, direction: "SHORT", ts: 123 });
-    expect(result.stopLoss).toBe(120);
-    expect(result.poi.ob.high - result.stopLoss).toBe(-5);
+    expect(result.stopLoss).toBe(125);
+    expect(result.stopLoss - result.poi.ob.high).toBe(10);
   });
 
-  it("leaves invalid, malformed, or inward-facing geometry unchanged", () => {
-    const pending = { ...poi("LONG"), status: "PENDING" as const };
-    expect(shiftPoiToStopAndExtendStop(pending, 95)).toEqual({
-      poi: pending, stopLoss: 95, shiftDistance: 0,
-    });
-    expect(shiftPoiToStopAndExtendStop(poi("LONG"), 105).shiftDistance).toBe(0);
-    expect(shiftPoiToStopAndExtendStop(poi("SHORT"), 105).shiftDistance).toBe(0);
-    expect(shiftPoiToStopAndExtendStop(poi("LONG"), Number.NaN).stopLoss).toBe(Number.NaN);
+  it("does not alter the POI or stop without a valid confirmation candle or protected POI", () => {
+    const source = poi("LONG");
+    expect(movePoiToChochConfirmationCandle(source, undefined, 90)).toEqual({ poi: source, stopLoss: 90, shiftDistance: 0 });
+    expect(movePoiToChochConfirmationCandle(source, candle(100, 100), 90)).toEqual({ poi: source, stopLoss: 90, shiftDistance: 0 });
+    const pending = { ...source, status: "PENDING" as const };
+    expect(movePoiToChochConfirmationCandle(pending, candle(125, 95), 90)).toEqual({ poi: pending, stopLoss: 90, shiftDistance: 0 });
   });
 });
