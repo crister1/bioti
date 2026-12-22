@@ -102,7 +102,7 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.totalTrades).toBe(0);
   });
 
-  it("closes at the holding-window boundary and ignores later target candles", () => {
+  it("ignores the deprecated holding window and tracks the runner through to TP2", () => {
     processSMCStreamMock.mockReset();
     const now = Date.now();
     const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
@@ -113,8 +113,8 @@ describe("runBacktest setup diagnostics", () => {
       close: 100,
       volume: 1,
     }));
-    // The trade fills on candle 200. Its two-candle holding window ends at 201.
-    // TP2 is deliberately printed later at 202 and must not resolve this trade.
+    // The trade fills on candle 200. TP2 is printed at 202 and must resolve it,
+    // even though the deprecated holdWindow option is set to two candles.
     candles[202] = { ...candles[202], high: 105, close: 104 };
 
     processSMCStreamMock.mockReturnValue({
@@ -154,7 +154,7 @@ describe("runBacktest setup diagnostics", () => {
 
     const result = runBacktest({
       symbol: "BTCUSDT",
-      matrix: MATRIX_A,
+      matrix: MATRIX_C,
       mode: "strict",
       candles,
       holdWindow: 2,
@@ -163,11 +163,11 @@ describe("runBacktest setup diagnostics", () => {
     });
 
     expect(result.totalTrades).toBe(1);
-    expect(result.trades[0].exitReason).toBe("TIMEOUT");
-    expect(result.trades[0].exit).toBe(100);
-    expect(result.trades[0].barsHeld).toBe(1);
-    expect(result.tp2Hits).toBe(0);
-    expect(result.timedOutTrades).toBe(1);
+    expect(result.trades[0].exitReason).toBe("TP2");
+    expect(result.trades[0].exit).toBe(104);
+    expect(result.trades[0].barsHeld).toBe(2);
+    expect(result.tp2Hits).toBe(1);
+    expect(result.timedOutTrades).toBe(0);
   });
 
 
@@ -238,6 +238,7 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.tp1Hits).toBe(0);
     expect(result.tp1Touches).toBe(1);
     expect(result.trades[0].r).toBeGreaterThan(0);
+    expect(result.trades[0].outcome).toBe("WIN");
   });
 
 });
