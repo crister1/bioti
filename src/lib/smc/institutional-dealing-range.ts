@@ -123,6 +123,14 @@ export interface DealingRangeBounds {
   source: "protected structural range" | "macro dealing range" | "observed candle range" | "continuation re-entry range";
 }
 
+export interface ContinuationReentryDealingRangeBounds extends DealingRangeBounds {
+  source: "continuation re-entry range";
+  startIndex: number;
+  startTs: number;
+  latestBosIndex: number;
+  latestBosTs: number;
+}
+
 /**
  * Resolve a directionally coherent dealing range.
  * Protected pivots must be confirmed, correctly ordered for the setup direction,
@@ -174,7 +182,7 @@ export function resolveDealingRangeBounds(
 export function resolveContinuationReentryDealingRangeBounds(
   candles: Candle[],
   direction: Direction,
-): DealingRangeBounds | null {
+): ContinuationReentryDealingRangeBounds | null {
   if (candles.length < 10) return null;
   if (candles.some((c) =>
     !Number.isFinite(c.high) || !Number.isFinite(c.low) ||
@@ -214,6 +222,7 @@ export function resolveContinuationReentryDealingRangeBounds(
 
   if (bosIndices.length < 2) return null;
   const legStart = bosIndices[bosIndices.length - 2];
+  const latestBosIndex = bosIndices[bosIndices.length - 1];
   const leg = candles.slice(legStart);
   if (leg.length < 3) return null;
 
@@ -222,7 +231,15 @@ export function resolveContinuationReentryDealingRangeBounds(
   const currentPrice = candles[candles.length - 1].close;
   if (!(high > low) || currentPrice < low || currentPrice > high) return null;
 
-  return { high, low, source: "continuation re-entry range" };
+  return {
+    high,
+    low,
+    source: "continuation re-entry range",
+    startIndex: legStart,
+    startTs: candles[legStart].ts,
+    latestBosIndex,
+    latestBosTs: candles[latestBosIndex].ts,
+  };
 }
 
 
