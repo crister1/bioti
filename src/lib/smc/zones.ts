@@ -6,8 +6,8 @@ import type { Candle, Direction } from "./types";
  * A zone is only VALID when all four criteria hold:
  *  1. Displacement causing a BOS/CHoCH — a body close past the previous swing high/low.
  *  2. Imbalance — a 3-candle FVG created by the expansion leg within 3 candles of the OB.
- *  3. Freshness — wick interaction marks a zone tapped; only a body close beyond the Rule 6
- *     midpoint invalidates it.
+ *  3. Lifecycle — any wick/body penetration marks a zone tapped; only a source-timeframe
+ *     candle close strictly beyond the far zone boundary invalidates it.
  *  4. Liquidity sweep (quality booster) — the OB candle wiped the high/low of the
  *     immediately preceding 1-3 candles before reversing.
  *
@@ -20,7 +20,7 @@ export interface SMCZone {
   /** Zone boundaries = full range of the origin candle block. */
   high: number;
   low: number;
-  /** 50% body mean threshold of the origin block. */
+  /** Geometric midpoint for reference only; not an invalidation threshold. */
   mid: number;
   /** Index/timestamp of the first candle of the origin block. */
   startIndex: number;
@@ -33,7 +33,7 @@ export interface SMCZone {
   fvg: { high: number; low: number; index: number };
   /** A later wick has traded into the zone; the zone may still be valid. */
   tapped: boolean;
-  /** A later body close crossed the Rule 6 midpoint in the invalidating direction. */
+  /** A source-timeframe candle closed strictly beyond the far zone boundary. */
   invalidated: boolean;
   /** Backward-compatible alias for `tapped`. */
   mitigated: boolean;
@@ -165,7 +165,7 @@ export function detectSMCZones(candles: Candle[], options: ZoneScanOptions = {})
     let invalidated = false;
     for (let i = end + 1; i < n; i++) {
       const c = candles[i];
-      if (dir === "LONG" ? c.close < mid : c.close > mid) { invalidated = true; break; }
+      if (dir === "LONG" ? c.close < zLow : c.close > zHigh) { invalidated = true; break; }
     }
 
     // 4. Liquidity sweep by the origin block over the previous 1-3 candles.
