@@ -197,6 +197,12 @@ export function isEntryPriceTouched(candle: Candle, entry: number): boolean {
     candle.low <= entry && candle.high >= entry;
 }
 
+/** Keep PD deferred until price has touched Entry B after the LTF confirmation formed it. */
+export function hasEntryBeenTouchedSince(candles: Candle[], entry: number, confirmationTs?: number): boolean {
+  return confirmationTs != null && Number.isFinite(confirmationTs) &&
+    candles.some((candle) => candle.ts > confirmationTs && isEntryPriceTouched(candle, entry));
+}
+
 /** True only when this protected level's own wick swept prior liquidity, then reclaimed and broke structure. */
 export function hasProtectedLevelSweepEvidence(level: StructuralLevel | undefined, direction: Direction): boolean {
   if (!level || !Number.isFinite(level.price) || !(level.price > 0) ||
@@ -877,7 +883,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // must not inherit the opposite classification from current price.
   // PD is deferred until the market has actually traded at the planned Entry B.
   // Before the first touch it is not an eligibility failure and cannot veto the setup.
-  const entryTouched = isEntryPriceTouched(last, entryB);
+  const entryConfirmationTs = ltfTrigger === "SCOB" ? scob.candle3?.ts : choch.ts;
+  const entryTouched = ltfConfirmed && hasEntryBeenTouchedSince(ltfCandles, entryB, entryConfirmationTs);
   const premiumDiscountAligned = !entryTouched || isPremiumDiscountAligned(direction, fibValid, entryZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
