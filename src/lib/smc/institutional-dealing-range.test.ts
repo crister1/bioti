@@ -48,14 +48,14 @@ describe("resolveContinuationReentryDealingRangeBounds", () => {
       make(4, 101, 102, 98, 99),
       make(5, 99, 101, 97, 100), // swing low
       make(6, 100, 102, 99, 101),
-      make(7, 101, 105, 100, 104), // first BOS above 104
+      make(7, 101, 105, 100, 104.5), // first BOS above 104
       make(8, 104, 104.5, 101, 102),
       make(9, 102, 103, 99, 100),
       make(10, 100, 103, 98, 102), // pullback low inside new leg
       make(11, 102, 106, 101, 105), // later swing high
       make(12, 105, 105.5, 102, 104),
       make(13, 104, 104.5, 100, 101),
-      make(14, 101, 107, 100, 106), // second BOS
+      make(14, 101, 107, 100, 106.5), // second BOS
       make(15, 106, 108, 103, 107),
     ];
     const result = resolveContinuationReentryDealingRangeBounds(candles, "LONG");
