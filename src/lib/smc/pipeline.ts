@@ -744,7 +744,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Trade 2 gets its own HTF re-entry range: the complete candle high/low envelope
   // from the preceding directional BOS through the current continuation leg.
   // Trade 1 retains the existing protected/macro/observed dealing-range resolution.
-  const continuationRange = resolveContinuationReentryDealingRangeBounds(views.htf, direction);
+  const continuationRange = resolveContinuationReentryDealingRangeBounds(input.htfCandles ?? [], direction);
   const activeRange = continuationRange ?? resolvedRange ?? observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
