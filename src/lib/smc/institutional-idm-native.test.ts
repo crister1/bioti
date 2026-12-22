@@ -18,15 +18,15 @@ const poi: POI = {
 describe("native-timeframe Setup 1 inducement", () => {
   it("uses the standard internal POI pullback pivot, not Entry A proximity", () => {
     const feed = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6),
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.19, 101.7),
-      mk(4, 101.8, 102.1, 101.5, 101.9),
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // IDM swing low above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // sweep the IDM
+      mk(4, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], { ...poi, inducementPrice: undefined }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
     expect(result.poiTapTs).toBe(4);
@@ -34,10 +34,10 @@ describe("native-timeframe Setup 1 inducement", () => {
 
   it("rejects IDM pivots outside the active protected POI bounds", () => {
     const outside = [
-      mk(0, 102.5, 102.7, 102.4, 102.5),
-      mk(1, 102.4, 102.6, 102.2, 102.5),
-      mk(2, 102.6, 102.8, 102.3, 102.6),
-      mk(3, 102.4, 102.6, 102.19, 102.3),
+      mk(0, 102.0, 102.2, 101.9, 102.0),
+      mk(1, 101.9, 102.1, 101.8, 102.0), // IDM is inside the LONG OB
+      mk(2, 102.1, 102.3, 101.95, 102.2),
+      mk(3, 101.9, 102.1, 101.79, 101.9), // would sweep the invalid in-OB pivot
       mk(4, 101.8, 102.1, 101.5, 101.9),
     ];
     expect(evaluateSetup1([{ tf: "M5", candles: outside }], poi, "LONG").state).toBe("TRACKING");
@@ -61,17 +61,17 @@ describe("native-timeframe Setup 1 inducement", () => {
 
   it("derives an independent IDM on each timeframe instead of reusing the HTF pivot", () => {
     const mtf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6),
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.21, 101.7),
-      mk(4, 101.8, 102.1, 101.5, 101.9),
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // MTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.21, 102.7), // no MTF sweep
+      mk(4, 102.8, 103, 102.5, 102.9),
     ];
     const ltf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.6, 101.9, 101.4, 101.6),
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.39, 101.7),
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.6, 102.9, 102.4, 102.6), // LTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.389, 102.7), // sweep LTF IDM only
       mk(4, 101.8, 102.1, 101.5, 101.9),
     ];
     const result = evaluateSetup1([
@@ -87,12 +87,12 @@ describe("native-timeframe Setup 1 inducement", () => {
 
   it("does not count a sweep that occurred before the actual IDM pivot", () => {
     const feed = [
-      mk(0, 101.5, 102, 101.4, 101.5),
-      mk(1, 101.5, 102, 101.3, 101.6),
-      mk(2, 101.5, 102, 101.2, 101.6), // genuine internal pivot
-      mk(3, 101.8, 102.2, 101.5, 101.9),
-      mk(4, 101.8, 102.5, 101.19, 102.2), // sweep after pivot
-      mk(5, 101.8, 102.2, 101.5, 101.9), // later POI tap
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.199, 102.6), // earlier sweep must not count
+      mk(2, 102.5, 102.8, 102.2, 102.6), // IDM pivot above the LONG OB
+      mk(3, 102.7, 103, 102.5, 102.8),
+      mk(4, 102.8, 103, 102.19, 102.5), // valid sweep after pivot
+      mk(5, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, inducementTs: 2 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
