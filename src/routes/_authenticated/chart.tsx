@@ -171,6 +171,7 @@ function ChartPage() {
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
+  const [backtestSnapshot, setBacktestSnapshot] = useState<{ symbol: string; matrix: string; provider: string; streams: { timeframe: string; candles: Candle[] }[] } | null>(null);
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
@@ -285,6 +286,16 @@ function ChartPage() {
         throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
       }
       setLastBacktestCoverageDays(aligned.coverageDays);
+      // Retain the exact immutable native candles used by all backtest modes so
+      // forensic reviews can reproduce signals and stop/target touches offline.
+      setBacktestSnapshot({
+        symbol, matrix: matrix.name, provider: providerCheck.provider!,
+        streams: [
+          { timeframe: matrix.ltf, candles: slice },
+          { timeframe: matrix.mtf, candles: mtfHistory },
+          { timeframe: matrix.htf, candles: htfHistory },
+        ],
+      });
 
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -382,7 +393,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setComparisonReport(null); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setComparisonReport(null); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); setBacktestSnapshot(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   const strictResult = btResult.strict;
@@ -490,6 +501,30 @@ function ChartPage() {
               >
                 {btRunning ? "Exclusive run…" : backtest ? "Re-run 30d" : "Run 30d"}
               </button>
+              {backtestSnapshot ? (
+                <button
+                  onClick={() => {
+                    const quote = (value: string | number) => '"' + String(value).replaceAll('"', '""') + '"';
+                    const rows = [
+                      ["symbol", "provider", "timeframe", "timestamp", "open", "high", "low", "close", "volume"],
+                      ...backtestSnapshot.streams.flatMap((stream) => stream.candles.map((c) => [
+                        backtestSnapshot.symbol, backtestSnapshot.provider, stream.timeframe,
+                        new Date(c.ts).toISOString(), c.open, c.high, c.low, c.close, c.volume ?? "",
+                      ])),
+                    ];
+                    const csv = rows.map((row) => row.map(quote).join(",")).join("\\n");
+                    const url = URL.createObjectURL(new Blob(["\\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "bioti-" + backtestSnapshot.symbol.replace(/[^a-z0-9]/gi, "-") + "-" + backtestSnapshot.matrix + "-native-candles.csv";
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="rounded border border-border px-2 py-0.5 text-foreground"
+                >
+                  Export candles CSV
+                </button>
+              ) : null}
             </div>
           </div>
           {btRunning ? (
