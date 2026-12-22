@@ -22,12 +22,17 @@ const trade = (overrides: Partial<BacktestTrade>): BacktestTrade => ({
 });
 
 describe("net backtest accounting", () => {
-  it("does not count a TP1 touch as a win when net R is negative", () => {
-    const trades = [trade({ r: -0.05, outcome: "WIN" }), trade({ ts: 2, r: 0.5, outcome: "LOSS" })];
+  it("counts a TP1 touch as a win even when friction makes net R negative", () => {
+    const trades = [
+      trade({ r: -0.05, outcome: "LOSS", exitReason: "BE_AFTER_TP1", tp1Touched: true }),
+      trade({ ts: 2, r: -1, outcome: "LOSS", exitReason: "SL", tp1Touched: false }),
+    ];
     const result = statsFromTrades(trades, { filteredSetups: 0, noFillSetups: 0 });
     expect(result.winRate).toBe(50);
     expect(result.winningTrades).toBe(1);
     expect(result.losingTrades).toBe(1);
+    expect(result.tp1Touches).toBe(1);
+    expect(result.profitFactor).toBe(0);
   });
 
   it("segments outcomes by LTF model and exit reason using net R", () => {

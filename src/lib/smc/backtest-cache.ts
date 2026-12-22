@@ -74,14 +74,18 @@ export function statsFromTrades(
     rejectedFriction?: number;
   },
 ): BacktestResult {
+  // A confirmed TP1 touch counts as a win even when fees make the partial net R
+  // slightly negative. Keep profitability metrics based on actual realized net R.
   const sorted = [...trades]
-    .map((trade) => ({ ...trade, outcome: trade.r > 0 ? "WIN" as const : "LOSS" as const }))
+    .map((trade) => ({
+      ...trade,
+      outcome: trade.tp1Touched || (Number.isFinite(trade.r) && trade.r > 0) ? "WIN" as const : "LOSS" as const,
+    }))
     .sort((a, b) => a.ts - b.ts);
-  // Re-derive outcomes from realized net R; never trust a stale cached outcome label.
-  const wins = sorted.filter((t) => Number.isFinite(t.r) && t.r > 0);
-  const losses = sorted.filter((t) => !Number.isFinite(t.r) || t.r <= 0);
-  const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
-  const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
+  const wins = sorted.filter((t) => t.outcome === "WIN");
+  const losses = sorted.filter((t) => t.outcome === "LOSS");
+  const grossWin = sorted.reduce((a, t) => a + Math.max(0, Number.isFinite(t.r) ? t.r : 0), 0);
+  const grossLoss = Math.abs(sorted.reduce((a, t) => a + Math.min(0, Number.isFinite(t.r) ? t.r : 0), 0));
   let equity = 0;
   const equityCurve = sorted.map((t) => {
     equity += t.r;
