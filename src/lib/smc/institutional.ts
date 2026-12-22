@@ -378,12 +378,17 @@ export function setup2PoiWasInvalidated(
   return pushedThrough(candles, high, low, direction, raidTs + 1);
 }
 
-/** Return the latest closed LTF candle that overlaps the active OB after an optional timestamp. */
-export function lastPoiTapCandle(candles: Candle[], poi: POI, afterTs = -Infinity): Candle | undefined {
-  if (poi.status !== "VALID_PROTECTED") return undefined;
+/** Return the latest closed LTF candle overlapping the active OB inside a lifecycle window. */
+export function lastPoiTapCandle(
+  candles: Candle[],
+  poi: POI,
+  afterTs = -Infinity,
+  throughTs = Infinity,
+): Candle | undefined {
+  if (poi.status !== "VALID_PROTECTED" || !(throughTs > afterTs)) return undefined;
   for (let i = candles.length - 1; i >= 0; i--) {
     const candle = candles[i];
-    if (candle.ts <= afterTs) continue;
+    if (candle.ts <= afterTs || candle.ts > throughTs) continue;
     if (candle.high >= poi.ob.low && candle.low <= poi.ob.high) return candle;
   }
   return undefined;
