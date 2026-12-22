@@ -666,7 +666,7 @@ function ChartPage() {
                         {setup.checklist?.length ? <div>
                           {setup.checklist.map((rule) => (
                             <p key={rule.key}>
-                              {rule.passed ? "✓" : "×"} {rule.label}: {rule.detail}
+                              {rule.pending ? "◷" : rule.passed ? "✓" : "×"} {rule.pending ? "PENDING · " : ""}{rule.label}: {rule.detail}
                             </p>
                           ))}
                         </div> : null}
