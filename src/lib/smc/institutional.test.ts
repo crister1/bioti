@@ -17,7 +17,7 @@ vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
   return { ...actual, processSMCStream: vi.fn() };
 });
-import { hasProtectedLevelSweepEvidence, isEntryPriceTouched, isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
+import { hasEntryBeenTouchedSince, hasProtectedLevelSweepEvidence, isEntryPriceTouched, isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -170,6 +170,9 @@ describe("Entry-touch-gated PD", () => {
     expect(isEntryPriceTouched(mk(1, 101, 102, 100, 101), 100.5)).toBe(true);
     expect(isEntryPriceTouched(mk(2, 101, 102, 100.6, 101), 100.5)).toBe(false);
     expect(isEntryPriceTouched(mk(3, 101, 102, 100, 101), 0)).toBe(false);
+    const candles = [mk(1, 101, 102, 100, 101), mk(2, 101, 102, 100, 101), mk(3, 100, 101, 99, 100)];
+    expect(hasEntryBeenTouchedSince(candles, 100.5, 1)).toBe(true);
+    expect(hasEntryBeenTouchedSince(candles, 100.5, 3)).toBe(false);
   });
 });
 
