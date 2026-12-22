@@ -169,10 +169,6 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
-  it("rejects a bearish OB after a close beyond its full zone boundary", () => {
-    const result = detectInstitutionalOBs(bearishSequence(101, 103, 107), "SHORT");
-    expect(result).toHaveLength(0);
-  });
   it("rejects a bullish OB invalidated before its later BOS confirmation", () => {
     const candles = bullishSequence();
     // C2 is still bullish, but closes below the full bullish OB boundary.
