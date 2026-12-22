@@ -57,7 +57,7 @@ describe("net backtest accounting", () => {
     const ranging = { ...trending, regime: "RANGING" as const, direction: null, htfBias: "RANGING" as const, mtfBias: "RANGING" as const };
     const diagnostics = diagnoseBacktestTrades([
       trade({ marketRegime: trending, r: 0.8, outcome: "WIN" }),
-      trade({ ts: 2, marketRegime: ranging, r: -1, outcome: "LOSS" }),
+      trade({ ts: 2, marketRegime: ranging, r: -1, outcome: "LOSS", tp1Touched: false }),
       trade({ ts: 3, marketRegime: undefined, r: 0.2, outcome: "WIN" }),
     ]);
     expect(diagnostics.byMarketRegime.find((item) => item.key === "TRENDING")?.avgR).toBeCloseTo(0.8);
