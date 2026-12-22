@@ -356,6 +356,36 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
   return buildPOI(candles, direction);
 }
 
+/** Select a fresh, unspent institutional POI whose origin belongs to Trade 2's re-entry leg. */
+function buildContinuationInstitutionalPOI(
+  candles: Candle[],
+  direction: Direction,
+  rangeStartTs: number,
+): POI | null {
+  const validOB = detectInstitutionalOBs(candles, direction)
+    .filter((ob) => ob.isValid && !ob.isSpent && ob.candle.ts >= rangeStartTs)
+    .at(-1);
+  if (!validOB) return null;
+  return {
+    ob: {
+      high: validOB.high,
+      low: validOB.low,
+      mid: validOB.midpoint,
+      direction,
+      ts: validOB.candle.ts,
+    },
+    fvg: {
+      high: validOB.fvg.top,
+      low: validOB.fvg.bottom,
+      mid: validOB.fvg.midpoint,
+      direction,
+      ts: validOB.candle.ts,
+    },
+    status: "VALID_PROTECTED",
+    label: "Trade 2 Re-entry OB",
+  };
+}
+
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
   // Disjoint phase buckets expose work not covered by individual function timers.
@@ -403,6 +433,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
+  const nativeHtf = hasNativeHtf ? input.htfCandles! : [];
+  const continuationRangeCandidate = resolveContinuationReentryDealingRangeBounds(nativeHtf, direction);
+  const continuationPoi = continuationRangeCandidate
+    ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
+    : null;
+  const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
   const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
@@ -436,7 +472,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     // ---- STEP 2: One protected POI source — matrix HTF only ----------------
   // No MTF decisional POI is constructed, selected, or used as a fallback.
   const extremeOrigin = "HTF" as const;
-  const extremePoi = structure.extremePois[direction];
+  // Trade 2 must use a fresh institutional OB formed inside its own re-entry leg.
+  // If no such OB exists, keep the original Trade 1 POI/range path instead.
+  const extremePoi = useContinuationTrade2 ? continuationPoi! : structure.extremePois[direction];
 
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
@@ -467,7 +505,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Setup 2 may take precedence, but Setup 1 remains the fallback diagnostic source.
   let setup1 = extS1;
 
-  if (extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
+  if (!useContinuationTrade2 && extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
       extS2.raidExtreme != null && extS2.raidTs != null) {
     const zone = profileStage(input, "latestZone", () => latestZoneBefore(views.htf, direction, extS2.raidTs!));
     if (zone) {
@@ -496,7 +534,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setup1 = extS1;
     setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
     setupState = setup1.state;
-    setupDetail = setup1.detail;
+    setupDetail = useContinuationTrade2
+      ? `Trade 2 · fresh re-entry POI · ${setup1.detail}`
+      : setup1.detail;
   }
 
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
@@ -744,7 +784,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Trade 2 gets its own HTF re-entry range: the complete candle high/low envelope
   // from the preceding directional BOS through the current continuation leg.
   // Trade 1 retains the existing protected/macro/observed dealing-range resolution.
-  const continuationRange = resolveContinuationReentryDealingRangeBounds(input.htfCandles ?? [], direction);
+  const continuationRange = useContinuationTrade2 ? continuationRangeCandidate : null;
   const activeRange = continuationRange ?? resolvedRange ?? observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
