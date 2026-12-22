@@ -58,17 +58,19 @@ describe("structural stop validation", () => {
     expect(isStopBeyondProtectedLevel("LONG", Number.NaN, 98)).toBe(false);
   });
 
-  it("uses matrix-routed ATR and falls back to LTF ATR when MTF history is unavailable", () => {
+  it("uses the matrix LTF ATR with the configured A/B buffer, regardless of MTF history", () => {
     const ltf = Array.from({ length: 20 }, (_, i) => candle(i, 101, 99, 100));
     const mtf = Array.from({ length: 20 }, (_, i) => candle(i, 104, 96, 100));
     const routed = riskBuffer(matrixB, ltf, mtf, 0.1);
-    expect(routed.atrReference).toBeCloseTo(8, 6);
-    expect(routed.atrTimeframe).toBe("M15");
-    expect(routed.atrBuffer).toBeCloseTo(16, 6);
+    expect(routed.route).toBe(1);
+    expect(routed.atrReference).toBeCloseTo(2, 6);
+    expect(routed.atrTimeframe).toBe("M5");
+    expect(routed.atrBuffer).toBeCloseTo(5, 6);
 
-    const fallback = riskBuffer(matrixB, ltf, [], 0.1);
-    expect(fallback.atrReference).toBeCloseTo(2, 6);
-    expect(fallback.atrTimeframe).toBe("M5");
+    const withoutMtf = riskBuffer(matrixB, ltf, [], 0.1);
+    expect(withoutMtf.atrReference).toBeCloseTo(2, 6);
+    expect(withoutMtf.atrTimeframe).toBe("M5");
+    expect(withoutMtf.atrBuffer).toBeCloseTo(5, 6);
   });
 
   it("fails closed when ATR or spread cannot produce a valid positive stop buffer", () => {
