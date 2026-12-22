@@ -348,7 +348,7 @@ describe("independent FVG detection and lifecycle", () => {
       ohlc(3, 103, 105, 102, 104),
       ohlc(4, 104, 106, 103, 105),
       ohlc(5, 105, 108, 104, 107),
-      ohlc(6, 107, 109, 106, 108),
+      ohlc(6, 107, 109, 107, 108),
     ];
     expect(detectFVGs(candles, "LONG")).toHaveLength(2);
   });
