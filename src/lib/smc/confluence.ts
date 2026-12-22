@@ -1,6 +1,7 @@
 import type { Candle, ConfluenceModule, Direction } from "./types";
 
 export const CONFLUENCE_THRESHOLD = 70;
+export const CORE_SMC_THRESHOLD = 35;
 
 export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
   const modules: ConfluenceModule[] = [
@@ -11,7 +12,7 @@ export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked:
     { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 15, passed: params.horizontalSR, points: params.horizontalSR ? 15 : 0, detail: params.horizontalSR ? "≥2 touches within ±0.25·ATR or validated protected level" : "No macro boundary confluence" },
   ];
   const total = modules.reduce((a, m) => a + m.points, 0);
-  return { modules, total, triggered: total >= CONFLUENCE_THRESHOLD, threshold: CONFLUENCE_THRESHOLD };
+  return { modules, total, triggered: params.coreSMCValid, threshold: CORE_SMC_THRESHOLD };
 }
 
 export function detectCRT(candles: Candle[], direction: Direction): boolean {
