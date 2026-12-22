@@ -300,29 +300,31 @@ function ChartPage() {
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
       });
-      // Counterfactual diagnostic only: a separate sequential pass tests sub-70
-      // candidates whose Core SMC module passed, using unchanged entry/SL/TP rules.
-      // Its trades are never merged into the production Strict/Frequency ledgers.
-      setBacktestPhase("Running Core SMC sub-threshold shadow check");
+      // Core SMC-only pass: the 35-point Core SMC module is the sole
+      // confluence qualification gate. Supplemental modules remain intact and
+      // visible in diagnostics, but their points do not qualify or reject setups.
+      // Structural, chronology, entry, risk and execution safety remain enforced.
+      // This experimental pass is isolated from Strict/Frequency production ledgers.
+      setBacktestPhase("Running Core SMC-only 35-point pass");
       await new Promise((resolve) => setTimeout(resolve, 25));
-      const coreShadow = runBacktest({
+      const coreOnly = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
-        shadowCoreSMCOnly: true,
+        coreSMCOnly: true,
       });
-      const shadowWins = coreShadow.trades.filter((trade) => trade.outcome === "WIN");
-      const shadowLosses = coreShadow.trades.filter((trade) => trade.outcome === "LOSS");
+      const coreWins = coreOnly.trades.filter((trade) => trade.outcome === "WIN");
+      const coreLosses = coreOnly.trades.filter((trade) => trade.outcome === "LOSS");
       strict.coreSMCShadow = {
-        candidateEvaluations: coreShadow.confluenceDiagnostics?.coreSMCPassed ?? 0,
-        qualifiedSetups: coreShadow.qualifiedSignals,
-        trades: coreShadow.totalTrades,
-        wins: shadowWins.length,
-        losses: shadowLosses.length,
-        noFills: coreShadow.noFillSetups,
-        winRate: coreShadow.winRate,
-        netR: coreShadow.trades.reduce((sum, trade) => sum + trade.r, 0),
-        avgR: coreShadow.avgR,
+        candidateEvaluations: coreOnly.confluenceDiagnostics?.coreSMCPassed ?? 0,
+        qualifiedSetups: coreOnly.qualifiedSignals,
+        trades: coreOnly.totalTrades,
+        wins: coreWins.length,
+        losses: coreLosses.length,
+        noFills: coreOnly.noFillSetups,
+        winRate: coreOnly.winRate,
+        netR: coreOnly.trades.reduce((sum, trade) => sum + trade.r, 0),
+        avgR: coreOnly.avgR,
       };
       setBacktestPhase("Running Frequency comparison on the same snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -542,11 +544,11 @@ function ChartPage() {
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
                 {backtest.coreSMCShadow && <div className="mt-2 rounded border border-dashed p-2">
-                  <p className="font-medium text-foreground">Core SMC sub-70 shadow check (Strict mode)</p>
-                  <p>Core SMC-passing sub-70 evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
+                  <p className="font-medium text-foreground">Core SMC-only pass · 35-point Core module (Strict execution rules)</p>
+                  <p>Core SMC-passing evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
                   <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
                   <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
-                  <p className="text-xs text-muted-foreground">Counterfactual diagnostic only. These outcomes do not count as real Strict/Frequency trades and do not change the live 70-point threshold.</p>
+                  <p className="text-xs text-muted-foreground">Experimental backtest only. Supplemental module points are ignored for this pass; normal Strict/Frequency qualification and live scanning remain unchanged.</p>
                 </div>}
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>

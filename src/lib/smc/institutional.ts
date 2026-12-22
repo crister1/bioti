@@ -443,7 +443,10 @@ export function evaluateSetup1(
         const taps = direction === "LONG" ? bar.low <= poi.ob.high + pip * 0.5 : bar.high >= poi.ob.low - pip * 0.5;
         if (taps) return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, poiTapTs: bar.ts, detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${bar.ts}` };
       }
-      feedBest = { state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, detail: sweepTs != null ? `${feed.tf} IDM @ ${idm} swept · waiting for a later POI tap` : `${feed.tf} IDM @ ${idm} · not swept` };
+      const candidate: Setup1Result = { state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, detail: sweepTs != null ? feed.tf + " IDM @ " + idm + " swept · waiting for a later POI tap" : feed.tf + " IDM @ " + idm + " · not swept" };
+      // Continue checking later pivots, but do not let a newer unswept pivot
+      // erase a previously swept pivot that is still awaiting its POI tap.
+      if (!feedBest || sweepTs != null || feedBest.sweepTs == null) feedBest = candidate;
     }
     if (feedBest) best = feedBest;
   }
