@@ -57,9 +57,8 @@ export function isFvgMitigated(
 ): boolean {
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
   for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    // A wick must penetrate the open interval. Merely touching either FVG
-    // boundary is not a mitigation.
-    if (candles[i].low < top && candles[i].high > bottom) return true;
+    // Any intersection with the FVG, including a boundary touch, counts as mitigation.
+    if (candles[i].low <= top && candles[i].high >= bottom) return true;
   }
   return false;
 }
@@ -155,8 +154,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
       // Lifecycle starts immediately after the origin candle, not after BOS:
-      // a pre-confirmation midpoint close invalidates the candidate and an early
-      // mitigation must not be erased by waiting for structural confirmation.
+      // a pre-confirmation close beyond the full boundary invalidates the candidate,
+      // and an early tap must not be erased by waiting for structural confirmation.
       const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
