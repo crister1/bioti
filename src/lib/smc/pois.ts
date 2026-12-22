@@ -26,6 +26,70 @@ export function detectOrderBlock(candles: Candle[], direction: Direction): Order
   return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
 }
 
+export interface IndependentFVG {
+  id: string;
+  direction: Direction;
+  high: number;
+  low: number;
+  mid: number;
+  startIndex: number;
+  formationIndex: number;
+  ts: number;
+  tapped: boolean;
+  firstTapIndex?: number;
+  invalidated: boolean;
+  invalidationIndex?: number;
+}
+
+/**
+ * Detect every closed three-candle FVG independently of an Order Block.
+ * A later wick intersection records a tap; only a source-timeframe close
+ * strictly beyond the far boundary invalidates the gap. Taps do not consume it.
+ */
+export function detectFVGs(candles: Candle[], direction: Direction): IndependentFVG[] {
+  const gaps: IndependentFVG[] = [];
+  for (let i = 2; i < candles.length; i++) {
+    const first = candles[i - 2];
+    const third = candles[i];
+    const high = direction === "LONG" ? third.low : first.low;
+    const low = direction === "LONG" ? first.high : third.high;
+    if (!(high > low) || !Number.isFinite(high) || !Number.isFinite(low)) continue;
+
+    let tapped = false;
+    let firstTapIndex: number | undefined;
+    let invalidated = false;
+    let invalidationIndex: number | undefined;
+    for (let j = i + 1; j < candles.length; j++) {
+      const candle = candles[j];
+      if (!tapped && candle.low <= high && candle.high >= low) {
+        tapped = true;
+        firstTapIndex = j;
+      }
+      if (direction === "LONG" ? candle.close < low : candle.close > high) {
+        invalidated = true;
+        invalidationIndex = j;
+        break;
+      }
+    }
+
+    gaps.push({
+      id: `FVG_${direction}_${third.ts}`,
+      direction,
+      high,
+      low,
+      mid: (high + low) / 2,
+      startIndex: i - 2,
+      formationIndex: i,
+      ts: third.ts,
+      tapped,
+      firstTapIndex,
+      invalidated,
+      invalidationIndex,
+    });
+  }
+  return gaps;
+}
+
 export function detectFVG(candles: Candle[], direction: Direction): FairValueGap | null {
   for (let i = candles.length - 2; i > 2; i--) {
     const a = candles[i - 1];
