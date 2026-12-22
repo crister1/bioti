@@ -751,7 +751,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   // The OB itself defines the invalidation point: LONG protects its low;
   // SHORT protects its high. No LTF wick substitution or ATR/spread offset.
-  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = direction === "LONG" ? poi.ob.low : poi.ob.high;
   const safeAnchor = protectedStopLevel;
   const safeAnchorSource = "ACTIVE_POI_OB_PROTECTED_BOUNDARY" as const;
