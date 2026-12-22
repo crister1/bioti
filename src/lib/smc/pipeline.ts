@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -766,14 +766,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     protectedLevel: Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
       ? protectedStopLevel
       : undefined,
-    protectedLevelTs: protectedStopRecord?.ts,
-    protectedLevelIndex: protectedStopRecord?.index,
-    protectedLevelAgeBars: protectedStopRecord && Number.isInteger(protectedStopRecord.index)
-      ? Math.max(0, views.htf.length - 1 - protectedStopRecord.index)
-      : undefined,
-    protectedLevelTimeframe: protectedStopRecord ? matrix.htf : undefined,
+    protectedLevelTs: poi.ob.ts,
+    protectedLevelIndex: undefined,
+    protectedLevelAgeBars: undefined,
+    protectedLevelTimeframe: poiOrigin,
     poiOriginTs: poi.ob.ts,
-    protectedLevelAfterPoi: protectedStopRecord ? protectedStopRecord.ts >= poi.ob.ts : undefined,
+    protectedLevelAfterPoi: true,
     protectedLevelDistanceFromPoi: protectedStopLevel != null && Number.isFinite(protectedStopLevel)
       ? Math.abs(protectedStopLevel - poi.ob.mid)
       : undefined,
