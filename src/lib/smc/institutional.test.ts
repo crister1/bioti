@@ -199,6 +199,19 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("rejects an IDM lifecycle when the supplied POI is not the active direction-matched protected POI", () => {
+    const feed = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6),
+      mk(2, 101.8, 102, 101.5, 101.8),
+      mk(3, 101.8, 102, 101.19, 101.7),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const wrongDirection = { ...poi, ob: { ...poi.ob, direction: "SHORT" as const } };
+    expect(evaluateSetup1([{ tf: "M5", candles: feed }], wrongDirection, "LONG").state).toBe("TRACKING");
+    expect(evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, status: "INVALID" as POI["status"] }, "LONG").state).toBe("TRACKING");
+  });
+
   it("continues to later IDM pivots when an earlier pivot remains unswept", () => {
     const feed = [
       mk(0, 101.8, 102, 101.6, 101.8),
