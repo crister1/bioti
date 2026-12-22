@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
@@ -195,6 +195,19 @@ export function isEntryPriceTouched(candle: Candle, entry: number): boolean {
   return Number.isFinite(entry) && entry > 0 &&
     Number.isFinite(candle.low) && Number.isFinite(candle.high) &&
     candle.low <= entry && candle.high >= entry;
+}
+
+/** True only when this protected level's own wick swept prior liquidity, then reclaimed and broke structure. */
+export function hasProtectedLevelSweepEvidence(level: StructuralLevel | undefined, direction: Direction): boolean {
+  if (!level || !Number.isFinite(level.price) || !(level.price > 0) ||
+      !Number.isFinite(level.sweptPoolPrice) || !Number.isInteger(level.index) ||
+      !Number.isInteger(level.rejectionIndex) || !Number.isInteger(level.bosIndex)) return false;
+  const sweptTheCorrectSide = direction === "LONG"
+    ? level.side === "LOW" && level.tag === "PROTECTED_LOW" && level.sweptPoolPrice! > level.price
+    : level.side === "HIGH" && level.tag === "PROTECTED_HIGH" && level.sweptPoolPrice! < level.price;
+  return sweptTheCorrectSide &&
+    level.rejectionIndex! > level.index &&
+    level.bosIndex! > level.rejectionIndex!;
 }
 
 export interface LtfEntryLevelsInput {
@@ -936,11 +949,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const protectedLiquidityLevel = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   // validateExternalProtectedLevels only emits a protected level after its own wick
   // sweeps a prior HTF pool, price reclaims that pool, and a later body-close BOS confirms.
-  const protectedLiquiditySweepConfirmed = !!protectedLiquidityLevel &&
-    Number.isFinite(protectedLiquidityLevel.sweptPoolPrice) &&
-    Number.isInteger(protectedLiquidityLevel.rejectionIndex) &&
-    Number.isInteger(protectedLiquidityLevel.bosIndex) &&
-    protectedLiquidityLevel.bosIndex! > protectedLiquidityLevel.rejectionIndex!;
+  const protectedLiquiditySweepConfirmed = hasProtectedLevelSweepEvidence(protectedLiquidityLevel, direction);
 
   const checklist: ChecklistRule[] = [
         {
