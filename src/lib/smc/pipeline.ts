@@ -697,21 +697,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? ltfReactionExtreme!
     : direction === "LONG" ? poi.ob.low : poi.ob.high;
 
-  // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
-  // Keep only directional separation from the selected entry; do not widen the
-  // stop to an unrelated historical protected swing or the far POI boundary.
+  // SL is the exact wick extreme of the last qualifying LTF candle that
+  // tapped this active POI before confirmation. Do not widen it with ATR,
+  // historical protected swings, or the other entry boundary.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
-  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
-  else stopLoss = Math.max(stopLoss, entryB + rb.total);
+  const stopLoss = safeAnchor;
 
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
-    atrBuffer: rb.atrBuffer,
-    spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
-    totalBuffer: rb.total,
+    atrBuffer: 0,
+    spreadBuffer: 0,
+    totalBuffer: 0,
     protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
       ? protectedStopLevel
       : undefined,
