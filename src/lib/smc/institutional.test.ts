@@ -156,10 +156,12 @@ describe("HTF-only protective liquidity beyond stop", () => {
       { side: "SSL" as const, price: 87, ts: 2, swept: false },
       { side: "SSL" as const, price: 91, ts: 3, swept: false }, // beyond protected level, but not beyond SL
       { side: "SSL" as const, price: 88.5, ts: 4, swept: true },
-      { side: "BSL" as const, price: 110, ts: 5, swept: false },
+      { side: "BSL" as const, price: 112, ts: 5, swept: false },
+      { side: "BSL" as const, price: 115, ts: 6, swept: false },
+      { side: "BSL" as const, price: 109, ts: 7, swept: false }, // not beyond SHORT stop
     ];
     expect(unsweptPoolsBeyondSL(pools, 90, "LONG", 92)).toEqual([pools[0]]);
-    expect(unsweptPoolsBeyondSL(pools, 110, "SHORT", 108)).toEqual([]);
+    expect(unsweptPoolsBeyondSL(pools, 110, "SHORT", 108)).toEqual([pools[4]]);
   });
 });
 
