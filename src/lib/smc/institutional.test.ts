@@ -377,12 +377,13 @@ describe("POI reach and LTF confirmation entries", () => {
     label: "Protected Low",
   };
 
-  it("gates entries beyond 3 ATR while preserving the explicit backtest bypass", () => {
+  it("does not reject a valid setup because price is more than 3 ATR from the POI", () => {
     expect(isPoiInReach(100, 103, 1)).toBe(true);
-    expect(isPoiInReach(100, 103.01, 1)).toBe(false);
-    expect(isPoiInReach(100, 103.01, 1, false)).toBe(true);
-    expect(passesLoadingZoneGate(true, true, false)).toBe(false);
-    expect(passesLoadingZoneGate(true, false, true)).toBe(true);
+    expect(isPoiInReach(100, 110, 1)).toBe(true);
+    expect(isPoiInReach(100, 110, 1, false)).toBe(true);
+    expect(passesLoadingZoneGate(true, true, false)).toBe(true);
+    expect(passesLoadingZoneGate(true, false, false)).toBe(false);
+    expect(passesLoadingZoneGate(false, true, true)).toBe(false);
   });
 
   it("requires both entry Fib and live market zone to align directionally", () => {
