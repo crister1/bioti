@@ -190,6 +190,44 @@ export function isPremiumDiscountAligned(
   return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
 }
 
+/**
+ * Move the displayed/execution POI so its stop-side OB edge lands on the
+ * current stop, then extend the stop outward by the same original gap.
+ * The caller keeps using the source POI for all detection and confirmation.
+ */
+export function shiftPoiToStopAndExtendStop(
+  poi: POI,
+  stopLoss: number,
+): { poi: POI; stopLoss: number; shiftDistance: number } {
+  const stopSideEdge = poi.ob.direction === "LONG" ? poi.ob.low : poi.ob.high;
+  if (
+    poi.status !== "VALID_PROTECTED" ||
+    !Number.isFinite(stopLoss) || !(stopLoss > 0) ||
+    !Number.isFinite(stopSideEdge) || !(stopSideEdge > 0) ||
+    !(poi.ob.high > poi.ob.low)
+  ) return { poi, stopLoss, shiftDistance: 0 };
+
+  const shiftDistance = stopLoss - stopSideEdge;
+  const movesOutward = poi.ob.direction === "LONG" ? shiftDistance < 0 : shiftDistance > 0;
+  if (!movesOutward || !Number.isFinite(shiftDistance)) {
+    return { poi, stopLoss, shiftDistance: 0 };
+  }
+
+  return {
+    poi: {
+      ...poi,
+      ob: {
+        ...poi.ob,
+        high: poi.ob.high + shiftDistance,
+        low: poi.ob.low + shiftDistance,
+        mid: poi.ob.mid + shiftDistance,
+      },
+    },
+    stopLoss: stopLoss + shiftDistance,
+    shiftDistance,
+  };
+}
+
 export interface LtfEntryLevelsInput {
   trigger: "CHOCH" | "SCOB" | "NONE";
   poi: POI;
@@ -752,9 +790,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
 
+  // Preserve the source POI above for detection, tap chronology, and confirmation.
+  // Only the final execution geometry is shifted: the OB's stop-side edge is
+  // placed at the former SL, and the SL is extended by the exact same gap.
+  const originalStopLoss = stopLoss;
+  const shiftedGeometry = shiftPoiToStopAndExtendStop(poi, originalStopLoss);
+  const executionPoi = shiftedGeometry.poi;
+  stopLoss = shiftedGeometry.stopLoss;
+
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
+    originalStopLoss,
+    obShiftDistance: shiftedGeometry.shiftDistance,
     atrBuffer: rb.atrBuffer,
     spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
     totalBuffer: rb.total,
@@ -1145,7 +1193,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     failureReasons,
     tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
     choch,
-    poi,
+    poi: executionPoi,
     poiTrack,
     poiOrigin,
     liquiditySweep: {
