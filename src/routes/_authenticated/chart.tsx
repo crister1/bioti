@@ -156,6 +156,38 @@ function ChartPage() {
     series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
     series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
     series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
+    // Show the active execution OB returned by the SMC pipeline. Its full
+    // high-low range is drawn as two dashed boundaries, and its source candle
+    // is marked on the time axis so the chart makes the relocated OB visible.
+    if (
+      analysis.poi?.ob &&
+      Number.isFinite(analysis.poi.ob.high) &&
+      Number.isFinite(analysis.poi.ob.low) &&
+      analysis.poi.ob.high > analysis.poi.ob.low &&
+      Number.isFinite(analysis.poi.ob.ts)
+    ) {
+      series.createPriceLine({
+        price: analysis.poi.ob.high,
+        color: "#a78bfa",
+        lineWidth: 2,
+        lineStyle: 2,
+        title: "Execution OB High",
+      });
+      series.createPriceLine({
+        price: analysis.poi.ob.low,
+        color: "#a78bfa",
+        lineWidth: 2,
+        lineStyle: 2,
+        title: "Execution OB Low",
+      });
+      lib.createSeriesMarkers(series, [{
+        time: Math.floor(analysis.poi.ob.ts / 1000) as never,
+        position: analysis.poi.ob.direction === "LONG" ? "belowBar" : "aboveBar",
+        color: "#a78bfa",
+        shape: analysis.poi.ob.direction === "LONG" ? "arrowUp" : "arrowDown",
+        text: "Execution OB",
+      }]);
+    }
         if (analysis.inducement.price) {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
