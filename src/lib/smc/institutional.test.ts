@@ -105,6 +105,15 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
   });
 });
 
+describe("Last LTF POI tap stop anchor", () => {
+  it("returns the last closed candle that overlaps the POI", async () => {
+    const { lastPoiTapCandle } = await import("./institutional");
+    const poi: POI = { ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 }, status: "VALID_PROTECTED", label: "test" };
+    const candles = [mk(1, 103, 104, 102.5, 103), mk(2, 102.5, 103, 101.8, 102.6), mk(3, 103, 104, 102.8, 103.5), mk(4, 102.8, 103, 101.2, 102.4)];
+    expect(lastPoiTapCandle(candles, poi)?.ts).toBe(4);
+    expect(lastPoiTapCandle(candles, poi, 4)).toBeUndefined();
+  });
+});
 describe("POI zone tap and Rule 6 lifecycle", () => {
   it("keeps a tapped zone valid until a body closes strictly beyond its midpoint", () => {
     const tapped = detectSMCZones(zoneFixture(true, 9)).zones.find((zone) => zone.direction === "LONG");
@@ -190,6 +199,23 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("continues to later IDM pivots when an earlier pivot remains unswept", () => {
+    const feed = [
+      mk(0, 101.8, 102, 101.6, 101.8),
+      mk(1, 101.5, 101.9, 101.2, 101.6), // first IDM, unswept
+      mk(2, 101.8, 102, 101.5, 101.8),
+      mk(3, 101.7, 102, 101.4, 101.7),
+      mk(4, 101.8, 102, 101.6, 101.8),
+      mk(5, 101.5, 101.9, 101.3, 101.6), // later IDM
+      mk(6, 101.8, 102, 101.5, 101.8),
+      mk(7, 101.8, 102, 101.29, 101.7), // sweep later IDM
+      mk(8, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M5", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(101.3); expect(result.idmTs).toBe(5);
+    expect(result.sweepTs).toBe(7); expect(result.poiTapTs).toBe(8);
+  });
   it("finds a valid instructional IDM pivot formed more than 12 bars after the POI origin", () => {
     const feed = Array.from({ length: 16 }, (_, i) =>
       mk(i, 101.8, 102, 101.6, 101.8)
