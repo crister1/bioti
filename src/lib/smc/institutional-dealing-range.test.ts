@@ -63,6 +63,10 @@ describe("resolveContinuationReentryDealingRangeBounds", () => {
       high: 108,
       low: 98,
       source: "continuation re-entry range",
+      startIndex: 7,
+      startTs: 7 * 60_000,
+      latestBosIndex: 14,
+      latestBosTs: 14 * 60_000,
     });
   });
 
@@ -90,6 +94,10 @@ describe("resolveContinuationReentryDealingRangeBounds", () => {
       high: 101,
       low: 90,
       source: "continuation re-entry range",
+      startIndex: 7,
+      startTs: 7 * 60_000,
+      latestBosIndex: 14,
+      latestBosTs: 14 * 60_000,
     });
   });
 
