@@ -212,6 +212,31 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, status: "INVALID" as POI["status"] }, "LONG").state).toBe("TRACKING");
   });
 
+  it("rejects IDM pivots outside the active POI OB bounds", () => {
+    const longOutside = [
+      mk(0, 102.5, 102.7, 102.4, 102.5),
+      mk(1, 102.4, 102.6, 102.2, 102.5), // pivot is above the LONG POI high
+      mk(2, 102.6, 102.8, 102.3, 102.6),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // would sweep the out-of-POI pivot
+      mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: longOutside }], poi, "LONG").state).toBe("TRACKING");
+
+    const shortPoi: POI = {
+      ob: { high: 102, low: 101, mid: 101.5, direction: "SHORT", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected High",
+    };
+    const shortOutside = [
+      mk(0, 100.5, 100.7, 100.4, 100.5),
+      mk(1, 100.4, 100.8, 100.2, 100.5), // pivot is below the SHORT POI low
+      mk(2, 100.6, 100.7, 100.3, 100.6),
+      mk(3, 100.4, 100.81, 100.3, 100.7), // would sweep the out-of-POI pivot
+      mk(4, 101.2, 101.5, 100.9, 101.1), // later POI tap
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: shortOutside }], shortPoi, "SHORT").state).toBe("TRACKING");
+  });
+
   it("continues to later IDM pivots when an earlier pivot remains unswept", () => {
     const feed = [
       mk(0, 101.8, 102, 101.6, 101.8),
