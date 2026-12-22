@@ -25,6 +25,70 @@ export function detectOrderBlocks(candles: Candle[], direction: Direction): SMCZ
   );
 }
 
+export interface MitigationBlock {
+  id: string;
+  direction: Direction;
+  high: number;
+  low: number;
+  mid: number;
+  ts: number;
+  origin: SMCZone;
+  firstMitigatedAtTs: number;
+  retestedAtTs: number;
+  firstMitigationIndex: number;
+  retestIndex: number;
+}
+
+/**
+ * A Mitigation Block is a still-valid structural OB that has already been
+ * mitigated, price has subsequently left the full zone, and price later
+ * returns to it. Its original wick-to-wick boundaries and direction are kept.
+ * The return visit is a separate POI family; it does not consume the origin OB.
+ */
+export function detectMitigationBlocks(candles: Candle[], direction: Direction): MitigationBlock[] {
+  const blocks: MitigationBlock[] = [];
+  for (const zone of detectOrderBlocks(candles, direction)) {
+    let firstMitigationIndex = -1;
+    let leftAfterMitigation = false;
+    let retestIndex = -1;
+
+    for (let i = zone.displacementIndex + 1; i < candles.length; i++) {
+      const c = candles[i];
+      if (direction === "LONG" ? c.close < zone.low : c.close > zone.high) break;
+      const intersects = c.low <= zone.high && c.high >= zone.low;
+
+      if (firstMitigationIndex < 0) {
+        if (intersects) firstMitigationIndex = i;
+        continue;
+      }
+      if (!intersects) {
+        leftAfterMitigation = true;
+        continue;
+      }
+      if (leftAfterMitigation) {
+        retestIndex = i;
+        break;
+      }
+    }
+
+    if (firstMitigationIndex < 0 || retestIndex < 0) continue;
+    blocks.push({
+      id: `MB_${direction}_${zone.ts}_${candles[retestIndex].ts}`,
+      direction,
+      high: zone.high,
+      low: zone.low,
+      mid: zone.mid,
+      ts: zone.ts,
+      origin: zone,
+      firstMitigatedAtTs: candles[firstMitigationIndex].ts,
+      retestedAtTs: candles[retestIndex].ts,
+      firstMitigationIndex,
+      retestIndex,
+    });
+  }
+  return blocks;
+}
+
 function passesBoundaryInvalidation(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
   for (let j = zone.endIndex + 1; j < candles.length; j++) {
     const c = candles[j];
@@ -145,6 +209,7 @@ export function buildPOI(candles: Candle[], direction: Direction): POI {
  */
 export type StructuralPOICandidate =
   | { id: string; kind: "ORDER_BLOCK"; direction: Direction; high: number; low: number; ts: number; zone: SMCZone }
+  | { id: string; kind: "MITIGATION_BLOCK"; direction: Direction; high: number; low: number; ts: number; block: MitigationBlock }
   | { id: string; kind: "FVG"; direction: Direction; high: number; low: number; ts: number; gap: IndependentFVG };
 
 /** Collect all currently valid structural OB and standalone FVG candidates.
@@ -163,6 +228,15 @@ export function detectStructuralPOICandidates(
     ts: zone.ts,
     zone,
   }));
+  const mitigationBlocks: StructuralPOICandidate[] = detectMitigationBlocks(candles, direction).map((block) => ({
+    id: block.id,
+    kind: "MITIGATION_BLOCK",
+    direction,
+    high: block.high,
+    low: block.low,
+    ts: block.ts,
+    block,
+  }));
   const fvgs: StructuralPOICandidate[] = detectFVGs(candles, direction)
     .filter((gap) => !gap.invalidated)
     .map((gap) => ({
@@ -174,5 +248,5 @@ export function detectStructuralPOICandidates(
       ts: gap.ts,
       gap,
     }));
-  return [...orderBlocks, ...fvgs].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
+  return [...orderBlocks, ...mitigationBlocks, ...fvgs].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
 }

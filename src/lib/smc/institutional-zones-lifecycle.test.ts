@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectBreakersAndIFVG, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import { bestZone, detectSMCZones } from "./zones";
-import { detectFVGs, detectOrderBlocks, detectStructuralPOICandidates } from "./pois";
+import { detectFVGs, detectMitigationBlocks, detectOrderBlocks, detectStructuralPOICandidates } from "./pois";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -326,6 +326,48 @@ describe("independent structural OB candidates", () => {
       ohlc(9, 10.1, 10.15, 10.05, 10.1),
     ];
     expect(detectOrderBlocks(candles, "SHORT")).toHaveLength(0);
+  });
+});
+
+describe("independent Mitigation Block detection", () => {
+  const originAndFirstTap = (): Candle[] => [
+    ohlc(0, 9.0, 9.5, 8.5, 9.0),
+    ohlc(1, 9.2, 9.8, 8.7, 9.5),
+    ohlc(2, 9.5, 10.0, 8.1, 9.4),
+    ohlc(3, 9.3, 9.7, 8.6, 9.1),
+    ohlc(4, 9.1, 9.8, 8.2, 8.5),
+    ohlc(5, 10.0, 10.8, 9.9, 10.5),
+    ohlc(6, 10.5, 10.9, 10.1, 10.8),
+    ohlc(7, 9.0, 10.2, 8.7, 9.0),
+    ohlc(8, 10.1, 10.15, 10.05, 10.1),
+    ohlc(9, 10.1, 10.15, 10.05, 10.1),
+  ];
+
+  it("does not form a Mitigation Block for an origin that has only its first mitigation", () => {
+    const blocks = detectMitigationBlocks(originAndFirstTap(), "LONG");
+    expect(blocks.some((block) => block.firstMitigatedAtTs === 7)).toBe(false);
+  });
+
+  it("forms a separate candidate only after the target OB is left and later retested", () => {
+    const candles = originAndFirstTap();
+    candles.push(ohlc(10, 9.0, 10.2, 8.7, 9.0));
+    const block = detectMitigationBlocks(candles, "LONG")
+      .find((candidate) => candidate.firstMitigatedAtTs === 7);
+    expect(block).toMatchObject({
+      direction: "LONG",
+      high: 10.0,
+      low: 8.1,
+      firstMitigatedAtTs: 7,
+      retestedAtTs: 10,
+    });
+    expect(block?.origin).toBeDefined();
+  });
+
+  it("excludes an origin OB invalidated by a source-timeframe close", () => {
+    const candles = originAndFirstTap();
+    candles.push(ohlc(10, 8.2, 8.3, 7.9, 8.0));
+    candles.push(ohlc(11, 9.7, 9.75, 9.55, 9.6));
+    expect(detectMitigationBlocks(candles, "LONG")).toHaveLength(0);
   });
 });
 
