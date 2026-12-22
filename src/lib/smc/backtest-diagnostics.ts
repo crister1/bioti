@@ -34,10 +34,12 @@ function groupStats(trades: BacktestTrade[], keyOf: (trade: BacktestTrade) => st
     groups.set(key, bucket);
   }
   return [...groups.entries()].map(([key, bucket]) => {
-    const wins = bucket.filter((t) => Number.isFinite(t.r) && t.r > 0);
-    const losses = bucket.filter((t) => !Number.isFinite(t.r) || t.r <= 0);
-    const grossWin = wins.reduce((sum, t) => sum + Math.max(0, t.r), 0);
-    const grossLoss = Math.abs(losses.reduce((sum, t) => sum + Math.min(0, t.r), 0));
+    // TP1 touch determines the strategy's win/loss classification; net R remains
+    // the source of truth for realized economics and profit-factor calculations.
+    const wins = bucket.filter((t) => t.tp1Touched || (Number.isFinite(t.r) && t.r > 0));
+    const losses = bucket.filter((t) => !t.tp1Touched && (!Number.isFinite(t.r) || t.r <= 0));
+    const grossWin = bucket.reduce((sum, t) => sum + Math.max(0, Number.isFinite(t.r) ? t.r : 0), 0);
+    const grossLoss = Math.abs(bucket.reduce((sum, t) => sum + Math.min(0, Number.isFinite(t.r) ? t.r : 0), 0));
     const netR = bucket.reduce((sum, t) => sum + (Number.isFinite(t.r) ? t.r : 0), 0);
     return {
       key,
