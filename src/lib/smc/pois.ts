@@ -52,7 +52,7 @@ export function detectMitigationBlocks(candles: Candle[], direction: Direction):
     let leftAfterMitigation = false;
     let retestIndex = -1;
 
-    for (let i = zone.endIndex + 1; i < candles.length; i++) {
+    for (let i = zone.displacementIndex + 1; i < candles.length; i++) {
       const c = candles[i];
       if (direction === "LONG" ? c.close < zone.low : c.close > zone.high) break;
       const intersects = c.low <= zone.high && c.high >= zone.low;
