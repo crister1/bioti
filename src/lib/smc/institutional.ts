@@ -437,8 +437,10 @@ export function evaluateSetup1(
     for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < maxPivotBars; pivotIdx++) {
       const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
       const isIdm = direction === "LONG"
-        ? pivot.low < prev.low && pivot.low <= next.low && pivot.low >= poi.ob.low
-        : pivot.high > prev.high && pivot.high >= next.high && pivot.high <= poi.ob.high;
+        ? pivot.low < prev.low && pivot.low <= next.low &&
+          pivot.low >= poi.ob.low && pivot.low <= poi.ob.high
+        : pivot.high > prev.high && pivot.high >= next.high &&
+          pivot.high >= poi.ob.low && pivot.high <= poi.ob.high;
       if (!isIdm) continue;
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;
