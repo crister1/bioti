@@ -76,6 +76,8 @@ export interface ChecklistRule {
   key: string;
   label: string;
   passed: boolean;
+  /** True while the rule is intentionally deferred rather than passed/failed. */
+  pending?: boolean;
   detail: string;
 }
 
