@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import { bestZone, detectSMCZones } from "./zones";
+import { detectFVGs } from "./pois";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -286,5 +287,69 @@ describe("SMC zone full-boundary lifecycle", () => {
     const beyondFullBoundary = detectSMCZones(zoneFixture(8.09)).zones.find((zone) => zone.direction === "LONG");
     expect(beyondFullBoundary?.invalidated).toBe(true);
     expect(bestZone(zoneFixture(8.09), "LONG")).toBeNull();
+  });
+});
+
+
+describe("independent FVG detection and lifecycle", () => {
+  it("detects bullish FVGs independently and counts a boundary touch without consuming them", () => {
+    const candles = [
+      ohlc(1, 99, 100, 98, 99),
+      ohlc(2, 100, 104, 99, 103),
+      ohlc(3, 103, 105, 102, 104),
+      ohlc(4, 104, 106, 103, 105),
+      ohlc(5, 103, 104, 102, 102.5),
+    ];
+    const gaps = detectFVGs(candles, "LONG");
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({
+      high: 102,
+      low: 100,
+      tapped: true,
+      invalidated: false,
+      firstTapIndex: 4,
+    });
+  });
+
+  it("invalidates a bullish FVG only after a source-timeframe close below its far boundary", () => {
+    const candles = [
+      ohlc(1, 99, 100, 98, 99),
+      ohlc(2, 100, 104, 99, 103),
+      ohlc(3, 103, 105, 102, 104),
+      ohlc(4, 101, 102, 98, 99),
+    ];
+    const gap = detectFVGs(candles, "LONG")[0];
+    expect(gap?.tapped).toBe(true);
+    expect(gap?.invalidated).toBe(true);
+    expect(gap?.invalidationIndex).toBe(3);
+  });
+
+  it("detects bearish FVGs and applies the mirrored full-boundary invalidation", () => {
+    const candles = [
+      ohlc(1, 104, 105, 103, 104),
+      ohlc(2, 104, 105, 100, 101),
+      ohlc(3, 101, 102, 99, 100),
+      ohlc(4, 102, 104, 101, 103.5),
+    ];
+    const gap = detectFVGs(candles, "SHORT")[0];
+    expect(gap).toMatchObject({
+      high: 103,
+      low: 102,
+      tapped: true,
+      invalidated: true,
+      invalidationIndex: 3,
+    });
+  });
+
+  it("keeps multiple FVGs as separate records", () => {
+    const candles = [
+      ohlc(1, 99, 100, 98, 99),
+      ohlc(2, 100, 104, 99, 103),
+      ohlc(3, 103, 105, 102, 104),
+      ohlc(4, 104, 106, 103, 105),
+      ohlc(5, 105, 108, 104, 107),
+      ohlc(6, 107, 109, 106, 108),
+    ];
+    expect(detectFVGs(candles, "LONG")).toHaveLength(2);
   });
 });
