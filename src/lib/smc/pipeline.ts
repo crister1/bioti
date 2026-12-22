@@ -14,8 +14,8 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
+  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
@@ -188,32 +188,6 @@ export function isPremiumDiscountAligned(
   if (!marketZone) return fibValid;
   // Rule 5: Cannot buy if live market is in PREMIUM, cannot sell if live market is in DISCOUNT
   return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
-}
-
-/** A closed market candle has actually traded through the planned limit entry. */
-export function isEntryPriceTouched(candle: Candle, entry: number): boolean {
-  return Number.isFinite(entry) && entry > 0 &&
-    Number.isFinite(candle.low) && Number.isFinite(candle.high) &&
-    candle.low <= entry && candle.high >= entry;
-}
-
-/** Keep PD deferred until price has touched Entry B after the LTF confirmation formed it. */
-export function hasEntryBeenTouchedSince(candles: Candle[], entry: number, confirmationTs?: number): boolean {
-  return confirmationTs != null && Number.isFinite(confirmationTs) &&
-    candles.some((candle) => candle.ts > confirmationTs && isEntryPriceTouched(candle, entry));
-}
-
-/** True only when this protected level's own wick swept prior liquidity, then reclaimed and broke structure. */
-export function hasProtectedLevelSweepEvidence(level: StructuralLevel | undefined, direction: Direction): boolean {
-  if (!level || !Number.isFinite(level.price) || !(level.price > 0) ||
-      !Number.isFinite(level.sweptPoolPrice) || !Number.isInteger(level.index) ||
-      !Number.isInteger(level.rejectionIndex) || !Number.isInteger(level.bosIndex)) return false;
-  const sweptTheCorrectSide = direction === "LONG"
-    ? level.side === "LOW" && level.tag === "PROTECTED_LOW" && level.sweptPoolPrice! > level.price
-    : level.side === "HIGH" && level.tag === "PROTECTED_HIGH" && level.sweptPoolPrice! < level.price;
-  return sweptTheCorrectSide &&
-    level.rejectionIndex! > level.index &&
-    level.bosIndex! > level.rejectionIndex!;
 }
 
 export interface LtfEntryLevelsInput {
@@ -747,30 +721,54 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryA = ltfEntries.aggressive;
   const entryB = ltfEntries.conservative;
 
-  // ---- Stop loss: exact protected boundary of the active Order Block -----
+  // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   const spread = estimatedSpread(last.close, symbol, input.assetType);
-  // The OB itself defines the invalidation point: LONG protects its low;
-  // SHORT protects its high. No LTF wick substitution or ATR/spread offset.
-  const protectedStopLevel = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const safeAnchor = protectedStopLevel;
-  const safeAnchorSource = "ACTIVE_POI_OB_PROTECTED_BOUNDARY" as const;
-  const stopLoss = protectedStopLevel;
+  const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
+
+  // Stop anchor is the wick extreme of the last LTF candle that actually tapped
+  // the active protected POI after the IDM sweep / Setup 2 raid.
+  const activeLastPoiTap = ltfTrigger === "CHOCH"
+    ? lastPoiTapBeforeChoch
+    : ltfTrigger === "SCOB"
+      ? lastPoiTapBeforeScob
+      : undefined;
+  const ltfReactionExtreme = activeLastPoiTap
+    ? (direction === "LONG" ? activeLastPoiTap.low : activeLastPoiTap.high)
+    : undefined;
+  const hasLtfPoiAnchor = ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme);
+  const safeAnchorSource = hasLtfPoiAnchor ? "LTF_LAST_POI_TAP" as const : "NO_ACTIVE_POI_TAP" as const;
+  // This fallback is diagnostic-only: conservativeObTapped prevents execution
+  // unless hasLtfPoiAnchor is true.
+  const safeAnchor = hasLtfPoiAnchor
+    ? ltfReactionExtreme!
+    : direction === "LONG" ? poi.ob.low : poi.ob.high;
+
+  // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
+  // Keep only directional separation from the selected entry; do not widen the
+  // stop to an unrelated historical protected swing or the far POI boundary.
+  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const protectedStopLevel = protectedStopRecord?.price;
+  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
+  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
+  else stopLoss = Math.max(stopLoss, entryB + rb.total);
 
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
-    atrBuffer: 0,
-    spreadBuffer: 0,
-    totalBuffer: 0,
-    protectedLevel: Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
+    atrBuffer: rb.atrBuffer,
+    spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
+    totalBuffer: rb.total,
+    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
       ? protectedStopLevel
       : undefined,
-    protectedLevelTs: poi.ob.ts,
-    protectedLevelIndex: undefined,
-    protectedLevelAgeBars: undefined,
-    protectedLevelTimeframe: poiOrigin,
+    protectedLevelTs: protectedStopRecord?.ts,
+    protectedLevelIndex: protectedStopRecord?.index,
+    protectedLevelAgeBars: protectedStopRecord && Number.isInteger(protectedStopRecord.index)
+      ? Math.max(0, views.htf.length - 1 - protectedStopRecord.index)
+      : undefined,
+    protectedLevelTimeframe: protectedStopRecord ? matrix.htf : undefined,
     poiOriginTs: poi.ob.ts,
-    protectedLevelAfterPoi: true,
+    protectedLevelAfterPoi: protectedStopRecord ? protectedStopRecord.ts >= poi.ob.ts : undefined,
     protectedLevelDistanceFromPoi: protectedStopLevel != null && Number.isFinite(protectedStopLevel)
       ? Math.abs(protectedStopLevel - poi.ob.mid)
       : undefined,
@@ -795,8 +793,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () =>
-    unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction, protectedStopLevel));
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -857,11 +854,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Premium/discount eligibility belongs to the executable limit entry, not
   // the current market close. A SHORT limit at discount (or LONG at premium)
   // must not inherit the opposite classification from current price.
-  // PD is deferred until the market has actually traded at the planned Entry B.
-  // Before the first touch it is not an eligibility failure and cannot veto the setup.
-  const entryConfirmationTs = ltfTrigger === "SCOB" ? scob.candle3?.ts : choch.ts;
-  const entryTouched = ltfConfirmed && hasEntryBeenTouchedSince(ltfCandles, entryB, entryConfirmationTs);
-  const premiumDiscountAligned = !entryTouched || isPremiumDiscountAligned(direction, fibValid, entryZone);
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
@@ -929,11 +922,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     liveInReach,
     input.requirePoiReach !== false,
   ));
-  const protectedLiquidityLevel = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  // validateExternalProtectedLevels only emits a protected level after its own wick
-  // sweeps a prior HTF pool, price reclaims that pool, and a later body-close BOS confirms.
-  const protectedLiquiditySweepConfirmed = hasProtectedLevelSweepEvidence(protectedLiquidityLevel, direction);
-
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
@@ -951,10 +939,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: protectedLiquiditySweepConfirmed,
-      detail: protectedLiquiditySweepConfirmed
-        ? `HTF protected ${protectedLiquidityLevel!.tag.toLowerCase()} @ ${protectedLiquidityLevel!.price} swept prior liquidity @ ${protectedLiquidityLevel!.sweptPoolPrice}, reclaimed and confirmed by BOS`
-        : "No validated HTF protected level whose own wick swept prior liquidity, reclaimed it and confirmed BOS",
+      passed: sweep.swept,
+      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
     },
     {
       key: "choch",
@@ -994,10 +980,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
-      pending: !entryTouched,
-      detail: !entryTouched
-        ? `Entry B @ ${entryB} not touched · PENDING · Market ${(marketFib * 100).toFixed(1)}% (${marketZone}) · PD check waits for Entry B touch · ${poiTrack} ${pdSource}`
-        : `Entry B touched · Entry ${(entryFib * 100).toFixed(1)}% · ${entryZone} · ${premiumDiscountAligned ? "PD aligned" : "PD misaligned"} · Market ${(marketFib * 100).toFixed(1)}% (${marketZone}) · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
@@ -1105,7 +1088,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (entryTouched && !premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Touched Entry B must be in discount" : "Touched Entry B must be in premium");
+  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -1208,10 +1191,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
-    // ATR routing is not used when SL is anchored exactly to the active OB boundary.
-    slRoute: undefined,
-    stopAtr14: undefined,
-    stopAtrTimeframe: undefined,
+    slRoute: rb.route,
+    stopAtr14: rb.atrReference,
+    stopAtrTimeframe: rb.atrTimeframe,
   };
 }
 
