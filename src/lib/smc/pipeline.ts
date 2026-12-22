@@ -190,6 +190,13 @@ export function isPremiumDiscountAligned(
   return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
 }
 
+/** A closed market candle has actually traded through the planned limit entry. */
+export function isEntryPriceTouched(candle: Candle, entry: number): boolean {
+  return Number.isFinite(entry) && entry > 0 &&
+    Number.isFinite(candle.low) && Number.isFinite(candle.high) &&
+    candle.low <= entry && candle.high >= entry;
+}
+
 export interface LtfEntryLevelsInput {
   trigger: "CHOCH" | "SCOB" | "NONE";
   poi: POI;
@@ -793,7 +800,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () =>
+    unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction, protectedStopLevel));
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -854,7 +862,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Premium/discount eligibility belongs to the executable limit entry, not
   // the current market close. A SHORT limit at discount (or LONG at premium)
   // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  // PD is deferred until the market has actually traded at the planned Entry B.
+  // Before the first touch it is not an eligibility failure and cannot veto the setup.
+  const entryTouched = isEntryPriceTouched(last, entryB);
+  const premiumDiscountAligned = !entryTouched || isPremiumDiscountAligned(direction, fibValid, entryZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
@@ -922,6 +933,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     liveInReach,
     input.requirePoiReach !== false,
   ));
+  const protectedLiquidityLevel = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  // validateExternalProtectedLevels only emits a protected level after its own wick
+  // sweeps a prior HTF pool, price reclaims that pool, and a later body-close BOS confirms.
+  const protectedLiquiditySweepConfirmed = !!protectedLiquidityLevel &&
+    Number.isFinite(protectedLiquidityLevel.sweptPoolPrice) &&
+    Number.isInteger(protectedLiquidityLevel.rejectionIndex) &&
+    Number.isInteger(protectedLiquidityLevel.bosIndex) &&
+    protectedLiquidityLevel.bosIndex! > protectedLiquidityLevel.rejectionIndex!;
+
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
@@ -939,8 +959,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: sweep.swept,
-      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+      passed: protectedLiquiditySweepConfirmed,
+      detail: protectedLiquiditySweepConfirmed
+        ? `HTF protected ${protectedLiquidityLevel!.tag.toLowerCase()} @ ${protectedLiquidityLevel!.price} swept prior liquidity @ ${protectedLiquidityLevel!.sweptPoolPrice}, reclaimed and confirmed by BOS`
+        : "No validated HTF protected level whose own wick swept prior liquidity, reclaimed it and confirmed BOS",
     },
     {
       key: "choch",
@@ -980,7 +1002,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
-      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: !entryTouched
+        ? `Entry B @ ${entryB} not touched yet · PD validation deferred · ${poiTrack} ${pdSource}`
+        : `Entry B touched · Entry ${(entryFib * 100).toFixed(0)}% · ${entryZone} · ${premiumDiscountAligned ? "PD aligned" : "PD misaligned"} · Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
@@ -1088,7 +1112,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (entryTouched && !premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Touched Entry B must be in discount" : "Touched Entry B must be in premium");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
