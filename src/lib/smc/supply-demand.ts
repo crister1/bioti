@@ -67,7 +67,10 @@ export function detectSupplyDemandZones(
 
     const level = direction === "LONG" ? lastHigh : lastLow;
     if (!Number.isFinite(level)) continue;
-    const broke = direction === "LONG" ? candles[d].close > level : candles[d].close < level;
+    const previousClose = candles[d - 1]?.close;
+    const broke = direction === "LONG"
+      ? candles[d].close > level && previousClose <= level
+      : candles[d].close < level && previousClose >= level;
     if (!broke || d < 2) continue;
 
     // Build the final 2-3 candle base backwards, requiring a shared overlap.
