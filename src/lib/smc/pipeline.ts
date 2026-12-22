@@ -747,44 +747,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryA = ltfEntries.aggressive;
   const entryB = ltfEntries.conservative;
 
-  // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
+  // ---- Stop loss: exact protected boundary of the active Order Block -----
   const spread = estimatedSpread(last.close, symbol, input.assetType);
-  const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
-
-  // Stop anchor is the wick extreme of the last LTF candle that actually tapped
-  // the active protected POI after the IDM sweep / Setup 2 raid.
-  const activeLastPoiTap = ltfTrigger === "CHOCH"
-    ? lastPoiTapBeforeChoch
-    : ltfTrigger === "SCOB"
-      ? lastPoiTapBeforeScob
-      : undefined;
-  const ltfReactionExtreme = activeLastPoiTap
-    ? (direction === "LONG" ? activeLastPoiTap.low : activeLastPoiTap.high)
-    : undefined;
-  const hasLtfPoiAnchor = ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme);
-  const safeAnchorSource = hasLtfPoiAnchor ? "LTF_LAST_POI_TAP" as const : "NO_ACTIVE_POI_TAP" as const;
-  // This fallback is diagnostic-only: conservativeObTapped prevents execution
-  // unless hasLtfPoiAnchor is true.
-  const safeAnchor = hasLtfPoiAnchor
-    ? ltfReactionExtreme!
-    : direction === "LONG" ? poi.ob.low : poi.ob.high;
-
-  // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
-  // Keep only directional separation from the selected entry; do not widen the
-  // stop to an unrelated historical protected swing or the far POI boundary.
+  // The OB itself defines the invalidation point: LONG protects its low;
+  // SHORT protects its high. No LTF wick substitution or ATR/spread offset.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  const protectedStopLevel = protectedStopRecord?.price;
-  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
-  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
-  else stopLoss = Math.max(stopLoss, entryB + rb.total);
+  const protectedStopLevel = direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const safeAnchor = protectedStopLevel;
+  const safeAnchorSource = "ACTIVE_POI_OB_PROTECTED_BOUNDARY" as const;
+  const stopLoss = protectedStopLevel;
 
   const stopAudit = {
     anchorPrice: safeAnchor,
     anchorSource: safeAnchorSource,
-    atrBuffer: rb.atrBuffer,
-    spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
-    totalBuffer: rb.total,
-    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
+    atrBuffer: 0,
+    spreadBuffer: 0,
+    totalBuffer: 0,
+    protectedLevel: Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
       ? protectedStopLevel
       : undefined,
     protectedLevelTs: protectedStopRecord?.ts,
