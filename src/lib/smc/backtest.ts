@@ -253,6 +253,8 @@ export interface BacktestOptions {
   requirePoiReach?: boolean;
   /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
   shadowCoreSMCOnly?: boolean;
+  /** Diagnostic-only run qualifying solely on the 35-point Core SMC module. */
+  coreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -336,7 +338,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const seenSetups = new Set<string>();
   // An HTF POI/OB can authorize one completed setup lifecycle only.
   const consumedPoiKeys = new Set<string>();
-  const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? 3;
+  // Entry distance remains reported, but does not reject historical fills.
+  const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? Infinity;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
@@ -402,7 +405,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules[module.key] = stat;
     }
     recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
-    if (opts.shadowCoreSMCOnly) {
+    if (opts.coreSMCOnly) {
+      if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) { rejectedConfluence++; continue; }
+    } else if (opts.shadowCoreSMCOnly) {
       // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
       if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
     } else if (res.confluence.total < CONFLUENCE_THRESHOLD) {
@@ -530,7 +535,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
     const stopDistanceLtfAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
     diagnostic.entryDistanceAtr = entryDistanceAtr;
-    if (entryDistanceAtr > maxEntryDistanceAtr) {
+    if (Number.isFinite(maxEntryDistanceAtr) && entryDistanceAtr > maxEntryDistanceAtr) {
       diagnostic.status = "REJECTED_ENTRY_DISTANCE";
       diagnostic.detail = `Entry is ${entryDistanceAtr.toFixed(2)} ATR away (limit ${maxEntryDistanceAtr})`;
       rejectedEntryDistance++;

@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  constrainStopAnchorToProtectedLevel, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, isAnchorEqualLevelTrap, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  constrainStopAnchorToProtectedLevel, evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isAnchorEqualLevelTrap, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -662,33 +662,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const reactionWin = poiTapIndex >= 0 ? ltfCandles.slice(poiTapIndex) : [];
-  const ltfReactionExtreme = reactionWin.length
-    ? direction === "LONG"
-      ? Math.min(...reactionWin.map((c) => c.low))
-      : Math.max(...reactionWin.map((c) => c.high))
+  const lastPoiTap = lastPoiTapCandle(ltfCandles, poi, setupModel === "SETUP_2_LIQUIDITY_RAID" ? (raidTs ?? -Infinity) : -Infinity);
+  const ltfReactionExtreme = lastPoiTap
+    ? (direction === "LONG" ? lastPoiTap.low : lastPoiTap.high)
     : undefined;
 
-    let safeAnchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "POI_BOUNDARY" | "PROTECTED_SWING" =
-    setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
-      ? "SETUP_2_RAID_WICK"
-      : ltfTrigger === "SCOB" && scob.anchor != null
-      ? "SCOB_C2_WICK"
-      : ltfExec.triggered && ltfExec.refinedStopLoss > 0
-      ? "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI"
-      : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
-      ? "LTF_POI_REACTION_EXTREME"
-      : "POI_BOUNDARY";
+    let safeAnchorSource: "LTF_LAST_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" =
+    ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme) ? "LTF_LAST_POI_TAP" : "POI_BOUNDARY";
     let safeAnchor =
-    setupModel === "SETUP_2_LIQUIDITY_RAID" && raidExtreme != null
-      ? raidExtreme
-      : ltfTrigger === "SCOB" && scob.anchor != null
-      ? scob.anchor
-      : ltfExec.triggered && ltfExec.refinedStopLoss > 0
-      ? (direction === "LONG" ? Math.min(ltfExec.refinedStopLoss, obExtreme) : Math.max(ltfExec.refinedStopLoss, obExtreme))
-      : ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme)
-      ? ltfReactionExtreme
-      : obExtreme;
+    ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme) ? ltfReactionExtreme : obExtreme;
 
   // Structural invalidation takes precedence over a nearer POI/trigger wick:
   // LONG stops must sit below the active protected low; SHORT stops above the protected high.

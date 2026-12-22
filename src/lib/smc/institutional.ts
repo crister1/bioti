@@ -378,6 +378,16 @@ export function setup2PoiWasInvalidated(
   return pushedThrough(candles, high, low, direction, raidTs + 1);
 }
 
+/** Return the latest closed LTF candle that overlaps the active OB after an optional timestamp. */
+export function lastPoiTapCandle(candles: Candle[], poi: POI, afterTs = -Infinity): Candle | undefined {
+  if (poi.status !== "VALID_PROTECTED") return undefined;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    const candle = candles[i];
+    if (candle.ts <= afterTs) continue;
+    if (candle.high >= poi.ob.low && candle.low <= poi.ob.high) return candle;
+  }
+  return undefined;
+}
 export interface Setup1Result {
   state: SetupState;
   idm?: number;
@@ -413,74 +423,29 @@ export function evaluateSetup1(
     // Derive the instructional IDM independently on THIS native tracking
     // timeframe. Never import a price pivot selected from HTF candles into an
     // MTF/LTF feed: each timeframe has its own internal pullback structure.
-    let idm: number | undefined;
-    let idmTs: number | undefined;
-    let idmIdx = -1;
-    // Search the complete post-origin lifecycle on this native feed. A fixed 12-bar
-    // horizon misses legitimate instructional IDM pivots on slower markets/timeframes.
-    // The final candle cannot be a pivot because it has no right-hand confirmation bar.
-    const maxPivotBars = c.length - 1;
-    for (let i = Math.max(startIdx + 1, 1); i < maxPivotBars; i++) {
-      const prev = c[i - 1];
-      const cur = c[i];
-      const next = c[i + 1];
-      if (direction === "LONG" && cur.low < prev.low && cur.low <= next.low && cur.low >= poi.ob.low) {
-        idm = cur.low;
-        idmIdx = i;
-        idmTs = cur.ts;
-        break;
+    // Evaluate every confirmed post-origin IDM. An earlier unswept pivot must not
+    // lock the lifecycle and hide a later valid IDM.
+    const maxPivotBars = c.length - 1; // final candle has no right-hand confirmation bar
+    let feedBest: Setup1Result | undefined;
+    for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < maxPivotBars; pivotIdx++) {
+      const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
+      const isIdm = direction === "LONG"
+        ? pivot.low < prev.low && pivot.low <= next.low && pivot.low >= poi.ob.low
+        : pivot.high > prev.high && pivot.high >= next.high && pivot.high <= poi.ob.high;
+      if (!isIdm) continue;
+      const idm = direction === "LONG" ? pivot.low : pivot.high;
+      if (!Number.isFinite(idm)) continue;
+      let sweepTs: number | undefined;
+      for (let i = pivotIdx + 1; i < c.length; i++) {
+        const bar = c[i], wick = direction === "LONG" ? bar.low : bar.high;
+        if (sweepTs == null) { if (idmSwept(idm, wick, direction, pip)) sweepTs = bar.ts; continue; }
+        if (bar.ts <= sweepTs) continue;
+        const taps = direction === "LONG" ? bar.low <= poi.ob.high + pip * 0.5 : bar.high >= poi.ob.low - pip * 0.5;
+        if (taps) return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, poiTapTs: bar.ts, detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${bar.ts}` };
       }
-      if (direction === "SHORT" && cur.high > prev.high && cur.high >= next.high && cur.high <= poi.ob.high) {
-        idm = cur.high;
-        idmIdx = i;
-        idmTs = cur.ts;
-        break;
-      }
+      feedBest = { state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, detail: sweepTs != null ? `${feed.tf} IDM @ ${idm} swept · waiting for a later POI tap` : `${feed.tf} IDM @ ${idm} · not swept` };
     }
-    if (idm == null || !Number.isFinite(idm)) continue;
-
-    // Bind this setup to ONE inducement instance. Its first qualifying sweep is
-    // consumed by the first subsequent POI interaction; later candles cannot keep
-    // reusing the old sweep as a fresh setup.
-    const firstAfterIdmTs = idmTs != null ? c.findIndex((bar) => bar.ts > idmTs!) : -1;
-    const sweepStart = idmIdx >= 0 ? idmIdx + 1 : firstAfterIdmTs >= 0 ? firstAfterIdmTs : idmTs != null ? c.length : Math.max(startIdx + 1, 1);
-    let sweepTs: number | undefined;
-    let poiTapTs: number | undefined;
-    for (let i = sweepStart; i < c.length; i++) {
-      const k = c[i];
-      const wick = direction === "LONG" ? k.low : k.high;
-      if (sweepTs == null && idmSwept(idm, wick, direction, pip)) {
-        sweepTs = k.ts;
-        continue;
-      }
-      if (sweepTs != null && k.ts > sweepTs) {
-        const tapsConservativeOb = direction === "LONG"
-          ? k.low <= poi.ob.high + pip * 0.5
-          : k.high >= poi.ob.low - pip * 0.5;
-        if (tapsConservativeOb) {
-          poiTapTs = k.ts;
-          return {
-            state: "AWAITING_LTF_CONFIRMATION",
-            idm,
-            idmTf: feed.tf,
-            idmTs,
-            sweepTs,
-            poiTapTs,
-            detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${poiTapTs}`,
-          };
-        }
-      }
-    }
-    best = {
-      state: "TRACKING",
-      idm,
-      idmTf: feed.tf,
-      idmTs: idmIdx >= 0 ? c[idmIdx].ts : undefined,
-      sweepTs,
-      detail: sweepTs != null
-        ? `${feed.tf} IDM @ ${idm} swept · waiting for a later POI tap`
-        : `${feed.tf} IDM @ ${idm} · not swept`,
-    };
+    if (feedBest) best = feedBest;
   }
   return best;
 }
