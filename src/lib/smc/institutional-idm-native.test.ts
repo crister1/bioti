@@ -32,6 +32,22 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("rejects IDM pivots outside the active protected POI bounds", () => {
+    const outside = [
+      mk(0, 102.5, 102.7, 102.4, 102.5),
+      mk(1, 102.4, 102.6, 102.2, 102.5),
+      mk(2, 102.6, 102.8, 102.3, 102.6),
+      mk(3, 102.4, 102.6, 102.19, 102.3),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: outside }], poi, "LONG").state).toBe("TRACKING");
+    expect(evaluateSetup1(
+      [{ tf: "M5", candles: outside }],
+      { ...poi, ob: { ...poi.ob, direction: "SHORT" } },
+      "LONG",
+    ).state).toBe("TRACKING");
+  });
+
   it("derives an independent IDM on each timeframe instead of reusing the HTF pivot", () => {
     const mtf = [
       mk(0, 101.8, 102, 101.6, 101.8),
