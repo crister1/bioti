@@ -42,12 +42,6 @@ export interface StructuralLevel {
   tag: StructuralTag;
   /** Every non-protected swing is an IDM target usable by Setup 1. */
   idmTarget: boolean;
-  /** Prior liquidity pool swept by this protected level's own wick. */
-  sweptPoolPrice?: number;
-  /** First candle that reclaimed the swept pool. */
-  rejectionIndex?: number;
-  /** Later body-close BOS confirming the protected level. */
-  bosIndex?: number;
 }
 
 export interface ProtectedLevels {

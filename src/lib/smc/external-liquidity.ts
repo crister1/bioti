@@ -117,9 +117,6 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         price: tip, index, ts: candles[index].ts, side,
         tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
         idmTarget: false,
-        sweptPoolPrice,
-        rejectionIndex,
-        bosIndex,
       });
     }
 
