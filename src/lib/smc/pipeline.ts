@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -741,7 +741,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const observedRange =
     resolveObservedDealingRangeBounds(last.close, fibWindow, macroHigh, macroLow) ??
     resolveObservedDealingRangeBounds(last.close, ltfCandles.slice(-50), NaN, NaN);
-  const activeRange = resolvedRange ?? observedRange;
+  // Trade 2 gets its own HTF re-entry range: the complete candle high/low envelope
+  // from the preceding directional BOS through the current continuation leg.
+  // Trade 1 retains the existing protected/macro/observed dealing-range resolution.
+  const continuationRange = resolveContinuationReentryDealingRangeBounds(views.htf, direction);
+  const activeRange = continuationRange ?? resolvedRange ?? observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
   }
