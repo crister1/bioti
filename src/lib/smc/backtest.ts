@@ -27,8 +27,10 @@ export interface BacktestTrade {
   tp1Touched: boolean;
   /** True when the trade was closed AT TP1 (M5 / M30 fast-target rule). */
   hitTP1: boolean;
-  /** True when neither SL nor TP printed inside the holding window (closed at market). */
+  /** Always false: trades are no longer force-closed by a holding timeout. */
   timedOut: boolean;
+  /** True when TP1 was banked but the remaining runner had no later SL/TP2 resolution in the available data. */
+  runnerOpen?: boolean;
     /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
   unfilledRunner: boolean;
   r: number;
@@ -249,7 +251,7 @@ export interface BacktestOptions {
   btc?: import("./btc-context").BTCCandles;
   /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
   fillWindow?: number;
-  /** Candles a filled trade is held before it is closed at market. */
+  /** @deprecated Trades are no longer force-closed by a holding window. */
   holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
@@ -309,7 +311,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
   const fillWindow = opts.fillWindow ?? 30;
-  const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
   const structureCache = createPipelineStructureCache();
@@ -339,7 +340,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let confluenceScoreMax = 0;
   const confluenceModules: Record<string, { passed: number; failed: number; points: number }> = {};
   const confluenceDiagnostics = createConfluenceDiagnostics();
-  // One position at a time: the slot is released after an exit or the configured hold window.
+  // One position at a time: the slot is released only after SL/TP2 resolves the filled trade.
   let busyUntil = -1;
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
@@ -353,7 +354,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
   const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
   // Matrix A/B execute on M5: the fast tier banks the full position at TP1.
-  // M15 matrices retain the configured TP1 partial and manage the runner to TP2/SL/timeout.
+  // M15 matrices retain the configured TP1 partial and manage the runner to TP2/SL.
   const bankAtTp1 = matrix.ltf === "M5";
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
@@ -658,7 +659,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const signedMove = dir === "LONG" ? price - entry : entry - price;
       return (signedMove / risk) * fraction;
     };
-    const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
+    const lastIdx = candles.length - 1;
     const processExitCandle = (c: Candle): boolean => {
       const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
       const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
@@ -712,19 +713,40 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     let slotReleaseIdx = exitIdx;
     if (!exitReason) {
-      // The configured holding window is a hard close boundary. Do not inspect later
-      // candles for TP/SL: doing so leaks future price action into this trade and can
-      // release the one-position slot before the trade is actually closed.
-      const releaseIdx = Math.min(lastIdx, candles.length - 1);
-      exitIdx = releaseIdx;
-      slotReleaseIdx = releaseIdx;
-      const closeCandle = candles[releaseIdx];
-      exit = closeCandle.close;
-      exitTs = closeCandle.ts;
-      exitReason = "TIMEOUT";
-      realizedGrossR += realize(exit, remainingPct);
-      remainingPct = 0;
-      timedOut++;
+      // Available history ended before SL/TP2. Never manufacture a timeout exit.
+      // If TP1 was already banked, preserve that realized win and expose the runner
+      // as open; otherwise leave the filled trade unresolved and out of outcome stats.
+      consumedPoiKeys.add(poiLifecycleKey);
+      busyUntil = candles.length - 1;
+      diagnostic.fillTs = candles[fillIdx].ts;
+      diagnostic.tp1Touched = tp1Touched;
+      diagnostic.barsHeld = lastIdx - fillIdx;
+      if (tp1Touched) {
+        const partialNetR = realizedGrossR - fric;
+        diagnostic.status = "TRADED";
+        diagnostic.exitReason = "TP1";
+        diagnostic.exit = tp1;
+        diagnostic.realizedR = partialNetR;
+        const outcome: "WIN" = "WIN";
+        trades.push({
+          ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: exitTs,
+          direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
+          exitReason: "TP1", tp1Touched: true, hitTP1: false, timedOut: false,
+          runnerOpen: true, unfilledRunner: false, r: partialNetR, pnlR: partialNetR,
+          barsHeld: lastIdx - fillIdx, ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
+          htfBias: res.htfBias, marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
+          biasTimeframe: res.biasTimeframe, poiTrack: res.poiTrack, poiStatus: res.poi.status,
+          confluence: res.confluence.total, atrAtEntry: atrAtSignal, entryDistanceAtr,
+          stopDistanceAtr, grossTargetR, targetDistanceAtr, frictionR: fric,
+          tp1PartialR, realizedGrossR,
+        });
+        equity += partialNetR;
+        equityCurve.push({ ts: exitTs, equity });
+      } else {
+        diagnostic.status = "PENDING";
+        diagnostic.detail = "Filled; still open when available historical data ended before SL or TP1";
+      }
+      continue;
     }
     consumedPoiKeys.add(poiLifecycleKey);
     diagnostic.status = "TRADED";
@@ -735,7 +757,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     diagnostic.realizedR = r;
     diagnostic.barsHeld = exitIdx - fillIdx;
     diagnostic.tp1Touched = tp1Touched;
-    const outcome = r > 0 ? "WIN" : "LOSS";
+    const outcome = tp1Touched || r > 0 ? "WIN" : "LOSS";
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
@@ -751,7 +773,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       exitReason: exitReason!,
       tp1Touched,
       hitTP1: exitReason === "TP1",
-      timedOut: exitReason === "TIMEOUT",
+      timedOut: false,
       unfilledRunner: false,
       r,
       pnlR: r,
@@ -778,14 +800,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   const wins = trades.filter((t) => t.outcome === "WIN");
   const losses = trades.filter((t) => t.outcome === "LOSS");
-  const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
-  const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
+  const grossWin = trades.reduce((a, t) => a + Math.max(0, t.r), 0);
+  const grossLoss = Math.abs(trades.reduce((a, t) => a + Math.min(0, t.r), 0));
   // Equity is accumulated in entry order but stamped with the exit time — sort so the
   // rendered curve is monotonic in time.
   equityCurve.sort((a, b) => a.ts - b.ts);
     return {
     trades,
-    winRate: trades.length ? (trades.filter((t) => t.r > 0).length / trades.length) * 100 : 0,
+    winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
     winningTrades: wins.length,
