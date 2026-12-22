@@ -139,3 +139,40 @@ export function buildPOI(candles: Candle[], direction: Direction): POI {
   const inducementPrice = internalInducement(candles, z, direction);
   return { ob, fvg, status: "VALID_PROTECTED", label, inducementPrice };
 }
+
+/** Candidate records for the first two independently detected POI families.
+ * This is a discovery-only collection: it does not select, qualify, consume, or execute a POI.
+ */
+export type StructuralPOICandidate =
+  | { id: string; kind: "ORDER_BLOCK"; direction: Direction; high: number; low: number; ts: number; zone: SMCZone }
+  | { id: string; kind: "FVG"; direction: Direction; high: number; low: number; ts: number; gap: IndependentFVG };
+
+/** Collect all currently valid structural OB and standalone FVG candidates.
+ * Tapped candidates remain present; invalidated candidates are excluded.
+ */
+export function detectStructuralPOICandidates(
+  candles: Candle[],
+  direction: Direction,
+): StructuralPOICandidate[] {
+  const orderBlocks: StructuralPOICandidate[] = detectOrderBlocks(candles, direction).map((zone) => ({
+    id: `OB_${direction}_${zone.ts}_${zone.startIndex}`,
+    kind: "ORDER_BLOCK",
+    direction,
+    high: zone.high,
+    low: zone.low,
+    ts: zone.ts,
+    zone,
+  }));
+  const fvgs: StructuralPOICandidate[] = detectFVGs(candles, direction)
+    .filter((gap) => !gap.invalidated)
+    .map((gap) => ({
+      id: gap.id,
+      kind: "FVG",
+      direction,
+      high: gap.high,
+      low: gap.low,
+      ts: gap.ts,
+      gap,
+    }));
+  return [...orderBlocks, ...fvgs].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
+}
