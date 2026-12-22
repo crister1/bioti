@@ -114,17 +114,20 @@ describe("Last LTF POI tap stop anchor", () => {
     expect(lastPoiTapCandle(candles, poi, 4)).toBeUndefined();
   });
 });
-describe("POI zone tap and Rule 6 lifecycle", () => {
-  it("keeps a tapped zone valid until a body closes strictly beyond its midpoint", () => {
+describe("POI zone tap and full-boundary lifecycle", () => {
+  it("keeps a tapped zone valid while closes remain inside its full range", () => {
     const tapped = detectSMCZones(zoneFixture(true, 9)).zones.find((zone) => zone.direction === "LONG");
     expect(tapped?.tapped).toBe(true);
     expect(tapped?.mid).toBe(9);
     expect(tapped?.invalidated).toBe(false); // close exactly at midpoint is not beyond it
     expect(bestZone(zoneFixture(true, 9), "LONG")?.tapped).toBe(true);
 
-    const invalidated = detectSMCZones(zoneFixture(true, 8.99)).zones.find((zone) => zone.direction === "LONG");
+    const stillValid = detectSMCZones(zoneFixture(true, 8.99)).zones.find((zone) => zone.direction === "LONG");
+    expect(stillValid?.invalidated).toBe(false); // below midpoint, but still inside full zone
+
+    const invalidated = detectSMCZones(zoneFixture(true, 8.19)).zones.find((zone) => zone.direction === "LONG");
     expect(invalidated?.invalidated).toBe(true);
-    expect(bestZone(zoneFixture(true, 8.99), "LONG")).toBeNull();
+    expect(bestZone(zoneFixture(true, 8.19), "LONG")).toBeNull();
   });
 
   it("ranks an untouched zone ahead of a tapped zone", () => {
