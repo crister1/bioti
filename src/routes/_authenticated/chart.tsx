@@ -578,7 +578,7 @@ function ChartPage() {
                         </p>
                         {setup.stopAudit ? <p>
                           Stop provenance: anchor {setup.stopAudit.anchorSource} @ {setup.stopAudit.anchorPrice.toPrecision(7)} ·
-                          protected {setup.stopAudit.protectedLevel?.toPrecision(7) ?? "none"} ·
+                          HTF protected reference (not SL anchor) {setup.stopAudit.protectedLevel?.toPrecision(7) ?? "none"} ·
                           {setup.stopAudit.protectedLevelTimeframe ?? "HTF"} candle {setup.stopAudit.protectedLevelIndex ?? "—"} ·
                           {setup.stopAudit.protectedLevelTs != null ? new Date(setup.stopAudit.protectedLevelTs).toLocaleString() : "timestamp unavailable"} ·
                           age {setup.stopAudit.protectedLevelAgeBars ?? "—"} HTF bars ·
