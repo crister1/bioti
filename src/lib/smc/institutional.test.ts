@@ -634,21 +634,23 @@ describe("4-Candle SCOB sequence", () => {
 });
 
 describe("Timeframe-adaptive risk routing", () => {
-  it("uses 2.0×MTF ATR for A/B and 1.8×LTF ATR for C/D, plus spread buffer", () => {
+  it("uses 2.5×LTF ATR for A/B and 2.3×LTF ATR for C/D, plus spread buffer", () => {
     const ltf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 101, 99, 100));
     const mtf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 104, 96, 100));
     const spread = estimatedSpread(100, "XAU/USD", "commodity");
     expect(spread).toBe(0.025); // 2.5 bps of 100
-    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF TR=8 → 2.0×8
+    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // LTF TR=2 → 2.5×2
     expect(r1.route).toBe(1);
-    expect(r1.atrReference).toBeCloseTo(8, 6);
+    expect(r1.atrReference).toBeCloseTo(2, 6);
     expect(r1.atrTimeframe).toBe("M15");
-    expect(r1.total).toBeCloseTo(16 + spread * 1.5, 6);
+    expect(r1.atrBuffer).toBeCloseTo(5, 6);
+    expect(r1.total).toBeCloseTo(5 + spread * 1.5, 6);
     const r2 = riskBuffer(MATRIX_D, ltf, mtf, spread);
     expect(r2.route).toBe(2);
     expect(r2.atrReference).toBeCloseTo(2, 6);
     expect(r2.atrTimeframe).toBe("M15");
-    expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
+    expect(r2.atrBuffer).toBeCloseTo(4.6, 6);
+    expect(r2.total).toBeCloseTo(4.6 + spread * 1.5, 6);
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
