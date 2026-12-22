@@ -1,5 +1,6 @@
 import { Candle, Direction } from "./types";
 import { pipSize } from "./institutional";
+import { findSwings } from "./liquidity";
 import { DealingRangeState, InducementState } from "./institutional-types";
 
 /**
@@ -119,7 +120,7 @@ export class DealingRangeUnavailableError extends RangeError {
 export interface DealingRangeBounds {
   high: number;
   low: number;
-  source: "protected structural range" | "macro dealing range" | "observed candle range";
+  source: "protected structural range" | "macro dealing range" | "observed candle range" | "continuation re-entry range";
 }
 
 /**
@@ -157,6 +158,71 @@ export function resolveDealingRangeBounds(
     return { high: macroHigh, low: macroLow, source: "macro dealing range" };
   }
   return null;
+}
+
+
+/**
+ * Resolve the independent Trade 2 re-entry dealing range.
+ *
+ * A directional BOS is a first body-close cross of the latest confirmed
+ * opposing swing (two right-hand candles are required to confirm that swing).
+ * Once two successive directional BOS events exist, the newer continuation
+ * leg begins at the preceding BOS. Its range is the actual high/low of every
+ * observed candle from that BOS through the current candle, including the
+ * intervening retracement. No price bounds are synthesized.
+ */
+export function resolveContinuationReentryDealingRangeBounds(
+  candles: Candle[],
+  direction: Direction,
+): DealingRangeBounds | null {
+  if (candles.length < 10) return null;
+  if (candles.some((c) =>
+    !Number.isFinite(c.high) || !Number.isFinite(c.low) ||
+    !Number.isFinite(c.close) || c.high <= 0 || c.low <= 0 ||
+    c.high < c.low || c.close <= 0
+  )) return null;
+
+  const { highs, lows } = findSwings(candles);
+  const pivots = direction === "LONG" ? highs : lows;
+  if (pivots.length < 2) return null;
+
+  const tolerance = 0.1 * pipSize(candles[candles.length - 1].close);
+  const bosIndices: number[] = [];
+  let pivotCursor = 0;
+  let activePivotIndex = -1;
+  let activePivotPrice: number | undefined;
+
+  // A pivot at p becomes knowable only after p+2. Never use an unconfirmed
+  // right-edge pivot to authorize a historical BOS.
+  for (let i = 4; i < candles.length; i++) {
+    while (pivotCursor < pivots.length && pivots[pivotCursor] + 2 <= i) {
+      activePivotIndex = pivots[pivotCursor];
+      activePivotPrice = direction === "LONG"
+        ? candles[activePivotIndex].high
+        : candles[activePivotIndex].low;
+      pivotCursor++;
+    }
+    if (activePivotPrice == null || activePivotIndex < 0 || i <= activePivotIndex + 2) continue;
+
+    const previousClose = candles[i - 1].close;
+    const close = candles[i].close;
+    const crossed = direction === "LONG"
+      ? previousClose <= activePivotPrice + tolerance && close > activePivotPrice + tolerance
+      : previousClose >= activePivotPrice - tolerance && close < activePivotPrice - tolerance;
+    if (crossed) bosIndices.push(i);
+  }
+
+  if (bosIndices.length < 2) return null;
+  const legStart = bosIndices[bosIndices.length - 2];
+  const leg = candles.slice(legStart);
+  if (leg.length < 3) return null;
+
+  const high = Math.max(...leg.map((c) => c.high));
+  const low = Math.min(...leg.map((c) => c.low));
+  const currentPrice = candles[candles.length - 1].close;
+  if (!(high > low) || currentPrice < low || currentPrice > high) return null;
+
+  return { high, low, source: "continuation re-entry range" };
 }
 
 
