@@ -328,18 +328,32 @@ export function detectBreakersAndIFVG(
     }
     if (flippedAtIndex < 0) continue;
 
-    let confirmed = false;
+    let confirmedAtIndex = -1;
     for (let i = flippedAtIndex + 1; i < candles.length; i++) {
       const retestsZone = candles[i].low <= fob.high && candles[i].high >= fob.low;
       const rejectsFromNewSide = direction === "LONG"
         ? candles[i].close > fob.high
         : candles[i].close < fob.low;
       if (retestsZone && rejectsFromNewSide) {
-        confirmed = true;
+        confirmedAtIndex = i;
         break;
       }
     }
-    if (!confirmed) continue;
+    if (confirmedAtIndex < 0) continue;
+
+    // A confirmed breaker remains active only while the new role holds.
+    // A later source-timeframe close through the opposite boundary invalidates it.
+    let invalidatedAfterConfirmation = false;
+    for (let i = confirmedAtIndex + 1; i < candles.length; i++) {
+      const closedBackThrough = direction === "LONG"
+        ? candles[i].close < fob.low
+        : candles[i].close > fob.high;
+      if (closedBackThrough) {
+        invalidatedAfterConfirmation = true;
+        break;
+      }
+    }
+    if (invalidatedAfterConfirmation) continue;
 
     const breakerHigh = fob.high;
     const breakerLow = fob.low;
