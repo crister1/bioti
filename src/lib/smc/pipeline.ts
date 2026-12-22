@@ -662,7 +662,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
   const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const lastPoiTap = lastPoiTapCandle(ltfCandles, poi, setupModel === "SETUP_2_LIQUIDITY_RAID" ? (raidTs ?? -Infinity) : -Infinity);
+  // Anchor only to an actual LTF POI-overlap candle from the active lifecycle.
+  // Setup 1 starts after its IDM sweep; Setup 2 starts after its protected-level raid.
+  const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
+    ? (setup1.sweepTs ?? Infinity)
+    : setupModel === "SETUP_2_LIQUIDITY_RAID"
+      ? (raidTs ?? Infinity)
+      : Infinity;
+  const lastPoiTap = Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs)
+    : undefined;
   const ltfReactionExtreme = lastPoiTap
     ? (direction === "LONG" ? lastPoiTap.low : lastPoiTap.high)
     : undefined;
