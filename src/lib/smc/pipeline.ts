@@ -18,6 +18,7 @@ import {
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
+import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
 import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
@@ -145,6 +146,7 @@ export interface PipelineStructuralSnapshot {
   bias: BiasResult;
   extremePois: Record<Direction, POI>;
   extremeOrigin: "HTF";
+  structuralCandidates: Record<Direction, StructuralPOICandidate[]>;
   extLevels: ProtectedLevels;
 }
 
@@ -424,6 +426,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
       },
       extremeOrigin: "HTF",
+      // Keep all five POI families in the same HTF structural snapshot. Failed
+      // opposite-direction institutional OBs are supplied only as Breaker origins.
+      structuralCandidates: {
+        LONG: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
+          views.htf, "LONG",
+          detectInstitutionalOBs(views.htf, "SHORT").filter((ob) => !ob.isValid),
+        )),
+        SHORT: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
+          views.htf, "SHORT",
+          detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
+        )),
+      },
       extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
@@ -479,9 +493,41 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
 
-  // Exclusively track and execute from the HTF Protected POI
+  // Evaluate every valid HTF POI family independently for Setup 1. Setup 2
+  // deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const extS1 = profileStage(input, "setup1Evaluation", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
+  const setup1Candidates = structure.structuralCandidates[direction]
+    .map((candidate) => {
+      const activationTs = candidate.kind === "MITIGATION_BLOCK"
+        ? candidate.block.retestedAtTs
+        : candidate.ts;
+      const candidatePoi: POI = {
+        ob: {
+          high: candidate.high,
+          low: candidate.low,
+          mid: (candidate.high + candidate.low) / 2,
+          direction,
+          ts: activationTs,
+        },
+        status: "VALID_PROTECTED",
+        label: direction === "LONG" ? "Protected Low" : "Protected High",
+      };
+      return {
+        candidate,
+        poi: candidatePoi,
+        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction),
+      };
+    })
+    .sort((a, b) => b.candidate.ts - a.candidate.ts);
+  // Prefer the newest candidate that independently completes Setup 1. If none
+  // completes, retain the original institutional POI path and its diagnostics.
+  const selectedSetup1Candidate = setup1Candidates.find(
+    (item) => item.evaluation.state === "AWAITING_LTF_CONFIRMATION",
+  );
+  const extS1 = profileStage(input, "setup1Evaluation", () =>
+    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction),
+  );
+  const setup1Poi = selectedSetup1Candidate?.poi ?? extremePoi;
   // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
   const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
 
@@ -492,7 +538,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // directional HTF OB confirmed before that raid are both present. Otherwise Setup 1
   // remains the fallback and retains its existing qualification rules.
   let poiTrack: POITrack = "EXTREME";
-  let poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
+  let poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
   let poiOrigin = extremeOrigin;
   const poiTolerance = atr14 * 0.5;
   let setupModel: SetupModel = "NONE";
@@ -530,7 +576,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   }
 
   if (setupModel === "NONE") {
-    // Setup 1 uses the same single HTF protected POI as Setup 2.
+    // Setup 1 uses the independently selected valid structural POI candidate.
     setup1 = extS1;
     setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
     setupState = setup1.state;
