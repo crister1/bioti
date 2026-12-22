@@ -185,15 +185,15 @@ describe("Setup 1 and protected-level Setup 2", () => {
       label: "Protected Low",
     };
     const feed = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // internal IDM pivot, well away from Entry A
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.19, 101.7), // strict sweep of the IDM
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // IDM swing low above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // strict sweep of the IDM
       mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
     ];
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poiWithoutEntryAnchoredIdm, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
     expect(result.poiTapTs).toBe(4);
@@ -212,58 +212,70 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, status: "INVALID" as POI["status"] }, "LONG").state).toBe("TRACKING");
   });
 
-  it("rejects IDM pivots outside the active POI OB bounds", () => {
-    const longOutside = [
-      mk(0, 102.5, 102.7, 102.4, 102.5),
-      mk(1, 102.4, 102.6, 102.2, 102.5), // pivot is above the LONG POI high
-      mk(2, 102.6, 102.8, 102.3, 102.6),
-      mk(3, 102.4, 102.6, 102.19, 102.3), // would sweep the out-of-POI pivot
-      mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
+  it("requires LONG inducement above the OB and SHORT inducement below the OB", () => {
+    const longPoi: POI = {
+      ob: { high: 102, low: 101, mid: 101.5, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED", label: "Protected Low",
+    };
+    const longValid = [
+      mk(0, 102.7, 102.9, 102.5, 102.7),
+      mk(1, 102.5, 102.8, 102.2, 102.6), // IDM swing low above the LONG OB
+      mk(2, 102.7, 102.9, 102.4, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // sweep the IDM
+      mk(4, 101.8, 102.1, 101.5, 101.9), // return to the OB
     ];
-    expect(evaluateSetup1([{ tf: "M5", candles: longOutside }], poi, "LONG").state).toBe("TRACKING");
+    const longResult = evaluateSetup1([{ tf: "M5", candles: longValid }], longPoi, "LONG");
+    expect(longResult.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(longResult.idm).toBe(102.2);
 
     const shortPoi: POI = {
       ob: { high: 102, low: 101, mid: 101.5, direction: "SHORT", ts: 0 },
-      status: "VALID_PROTECTED",
-      label: "Protected High",
+      status: "VALID_PROTECTED", label: "Protected High",
     };
-    const shortOutside = [
-      mk(0, 100.5, 100.7, 100.4, 100.5),
-      mk(1, 100.4, 100.8, 100.2, 100.5), // pivot is below the SHORT POI low
-      mk(2, 100.6, 100.7, 100.3, 100.6),
-      mk(3, 100.4, 100.81, 100.3, 100.7), // would sweep the out-of-POI pivot
-      mk(4, 101.2, 101.5, 100.9, 101.1), // later POI tap
+    const shortValid = [
+      mk(0, 100.3, 100.5, 100.1, 100.3),
+      mk(1, 100.4, 100.8, 100.2, 100.5), // IDM swing high below the SHORT OB
+      mk(2, 100.3, 100.6, 100.1, 100.4),
+      mk(3, 100.4, 100.81, 100.2, 100.7), // sweep the IDM
+      mk(4, 101.2, 101.5, 100.9, 101.1), // return to the OB
     ];
-    expect(evaluateSetup1([{ tf: "M5", candles: shortOutside }], shortPoi, "SHORT").state).toBe("TRACKING");
-  });
+    const shortResult = evaluateSetup1([{ tf: "M5", candles: shortValid }], shortPoi, "SHORT");
+    expect(shortResult.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(shortResult.idm).toBe(100.8);
 
+    // A short IDM above its OB is invalid geometry and cannot qualify.
+    const wrongSide = shortValid.map((c, i) => i === 1
+      ? mk(1, 102.2, 102.8, 102.1, 102.5)
+      : c);
+    expect(evaluateSetup1([{ tf: "M5", candles: wrongSide }], shortPoi, "SHORT").state).toBe("TRACKING");
+  });
   it("continues to later IDM pivots when an earlier pivot remains unswept", () => {
     const feed = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // first IDM, unswept
-      mk(2, 101.8, 102, 101.5, 101.8),
-      mk(3, 101.7, 102, 101.55, 101.7),
-      mk(4, 101.8, 102, 101.6, 101.8),
-      mk(5, 101.5, 101.9, 101.3, 101.6), // later IDM
-      mk(6, 101.8, 102, 101.5, 101.8),
-      mk(7, 101.8, 102, 101.29, 101.7), // sweep later IDM
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // first IDM, unswept
+      mk(2, 102.8, 103, 102.5, 102.8),
+      mk(3, 102.7, 103, 102.55, 102.7),
+      mk(4, 102.8, 103, 102.6, 102.8),
+      mk(5, 102.5, 102.9, 102.3, 102.6), // later IDM
+      mk(6, 102.8, 103, 102.5, 102.8),
+      mk(7, 102.8, 103, 102.29, 102.7), // sweep later IDM
       mk(8, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.3); expect(result.idmTs).toBe(5);
+    expect(result.idm).toBe(102.3); expect(result.idmTs).toBe(5);
     expect(result.sweepTs).toBe(7); expect(result.poiTapTs).toBe(8);
   });
   it("finds a valid instructional IDM pivot formed more than 12 bars after the POI origin", () => {
     const feed = Array.from({ length: 16 }, (_, i) =>
-      mk(i, 101.8, 102, 101.6, 101.8)
+      mk(i, 102.8, 103, 102.5, 102.8)
     );
-    feed[13] = mk(13, 101.5, 101.9, 101.2, 101.6); // late internal IDM pivot
-    feed[14] = mk(14, 101.8, 102, 101.19, 101.7); // strict sweep
+    feed[13] = mk(13, 102.5, 102.9, 102.2, 102.6); // late IDM above the LONG OB
+    feed[14] = mk(14, 102.4, 102.6, 102.19, 102.3); // strict sweep
     feed[15] = mk(15, 101.8, 102.1, 101.5, 101.9); // later POI tap
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(13);
     expect(result.sweepTs).toBe(14);
     expect(result.poiTapTs).toBe(15);
@@ -271,17 +283,17 @@ describe("Setup 1 and protected-level Setup 2", () => {
 
   it("uses each native timeframe's own internal IDM instead of reusing an HTF pivot", () => {
     const mtf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // MTF IDM = 101.2
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.21, 101.7), // no MTF sweep
-      mk(4, 101.8, 102.1, 101.5, 101.9),
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // MTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.21, 102.7), // no MTF sweep
+      mk(4, 102.8, 103, 102.5, 102.9),
     ];
     const ltf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.6, 101.9, 101.4, 101.6), // LTF IDM = 101.4
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.3999, 101.7), // sweep LTF IDM only
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.6, 102.9, 102.4, 102.6), // LTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.389, 102.7), // sweep LTF IDM only
       mk(4, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([
@@ -290,17 +302,17 @@ describe("Setup 1 and protected-level Setup 2", () => {
     ], { ...poi, inducementPrice: 100, inducementTs: 0 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
     expect(result.idmTf).toBe("M5");
-    expect(result.idm).toBe(101.4);
+    expect(result.idm).toBe(102.4);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
   });
 
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 100, 101.7),      // inducement pivot
-      mk(2, 101.8, 102.5, 100.5, 102.2),
-      mk(3, 101.8, 102.5, 99.999, 102.2), // inducement sweep
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.2, 102.6),      // inducement pivot above the OB
+      mk(2, 102.8, 103, 102.5, 102.7),
+      mk(3, 102.8, 103, 102.19, 102.5), // inducement sweep
       mk(4, 101.8, 102.2, 101.5, 101.9),  // later POI interaction
     ];
     const valid = evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG");
@@ -310,10 +322,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(valid.poiTapTs).toBe(4);
 
     const shallowFeed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 100, 101.7),
-      mk(2, 101.8, 102, 100.5, 101.7),
-      mk(3, 101.8, 102.5, 99.9995, 102.2),
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.2, 102.6),
+      mk(2, 102.8, 103, 102.5, 102.7),
+      mk(3, 102.8, 103, 102.1995, 102.5),
       mk(4, 101.8, 102.2, 101.5, 101.9),
     ];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
@@ -322,10 +334,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
   it("does not reuse a liquidity sweep that occurred before the actual IDM pivot", () => {
     const timestampedPoi: POI = { ...poi, inducementTs: 2 };
     const feed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 99.999, 101.7), // earlier sweep must not count
-      mk(2, 101.5, 102, 100, 101.6),    // IDM pivot
-      mk(3, 101.8, 102.5, 99.999, 102.2), // valid later sweep
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.199, 102.6), // earlier sweep must not count
+      mk(2, 102.5, 102.8, 102.2, 102.6),    // IDM pivot
+      mk(3, 102.8, 103, 102.19, 102.5), // valid later sweep
       mk(4, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], timestampedPoi, "LONG");
@@ -409,7 +421,10 @@ describe("POI reach and LTF confirmation entries", () => {
         expect(resolveLtfEntryLevels({ trigger: "CHOCH", poi: entryPoi, zone: null, chochPreRaidLevel: 103, lastClose: 102 }))
       .toEqual({ conservative: 103, aggressive: 102.5 });
     expect(resolveLtfEntryLevels({ trigger: "NONE", poi: entryPoi, zone, lastClose: 102 }))
-      .toEqual({ conservative: 102, aggressive: 102.25 });
+       .toEqual({ conservative: 101, aggressive: 102.25 });
+    const shortEntryPoi = { ...entryPoi, ob: { ...entryPoi.ob, direction: "SHORT" as const } };
+    expect(resolveLtfEntryLevels({ trigger: "NONE", poi: shortEntryPoi, zone: null, lastClose: 102 }))
+       .toEqual({ conservative: 102, aggressive: 102.25 });
   });
 });
 
