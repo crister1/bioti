@@ -281,10 +281,6 @@ export interface AnalysisResult {
   stopAudit?: {
     anchorPrice: number;
     anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING";
-    /** SL before translating the OB to the CHoCH confirmation candle. */
-    originalStopLoss?: number;
-    /** Signed directional-edge displacement applied to the execution OB and SL. */
-    obShiftDistance?: number;
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;
