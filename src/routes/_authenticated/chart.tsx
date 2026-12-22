@@ -512,8 +512,8 @@ function ChartPage() {
                         new Date(c.ts).toISOString(), c.open, c.high, c.low, c.close, c.volume ?? "",
                       ])),
                     ];
-                    const csv = rows.map((row) => row.map(quote).join(",")).join("\\n");
-                    const url = URL.createObjectURL(new Blob(["\\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+                    const csv = rows.map((row) => row.map(quote).join(",")).join("\n");
+                    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
                     const link = document.createElement("a");
                     link.href = url;
                     link.download = "bioti-" + backtestSnapshot.symbol.replace(/[^a-z0-9]/gi, "-") + "-" + backtestSnapshot.matrix + "-native-candles.csv";
