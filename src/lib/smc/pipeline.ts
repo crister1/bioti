@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
@@ -188,6 +188,32 @@ export function isPremiumDiscountAligned(
   if (!marketZone) return fibValid;
   // Rule 5: Cannot buy if live market is in PREMIUM, cannot sell if live market is in DISCOUNT
   return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
+}
+
+/** A closed market candle has actually traded through the planned limit entry. */
+export function isEntryPriceTouched(candle: Candle, entry: number): boolean {
+  return Number.isFinite(entry) && entry > 0 &&
+    Number.isFinite(candle.low) && Number.isFinite(candle.high) &&
+    candle.low <= entry && candle.high >= entry;
+}
+
+/** Keep PD deferred until price has touched Entry B after the LTF confirmation formed it. */
+export function hasEntryBeenTouchedSince(candles: Candle[], entry: number, confirmationTs?: number): boolean {
+  return confirmationTs != null && Number.isFinite(confirmationTs) &&
+    candles.some((candle) => candle.ts > confirmationTs && isEntryPriceTouched(candle, entry));
+}
+
+/** True only when this protected level's own wick swept prior liquidity, then reclaimed and broke structure. */
+export function hasProtectedLevelSweepEvidence(level: StructuralLevel | undefined, direction: Direction): boolean {
+  if (!level || !Number.isFinite(level.price) || !(level.price > 0) ||
+      !Number.isFinite(level.sweptPoolPrice) || !Number.isInteger(level.index) ||
+      !Number.isInteger(level.rejectionIndex) || !Number.isInteger(level.bosIndex)) return false;
+  const sweptTheCorrectSide = direction === "LONG"
+    ? level.side === "LOW" && level.tag === "PROTECTED_LOW" && level.sweptPoolPrice! > level.price
+    : level.side === "HIGH" && level.tag === "PROTECTED_HIGH" && level.sweptPoolPrice! < level.price;
+  return sweptTheCorrectSide &&
+    level.rejectionIndex! > level.index &&
+    level.bosIndex! > level.rejectionIndex!;
 }
 
 export interface LtfEntryLevelsInput {
@@ -793,7 +819,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () =>
+    unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction, protectedStopLevel));
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -854,7 +881,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Premium/discount eligibility belongs to the executable limit entry, not
   // the current market close. A SHORT limit at discount (or LONG at premium)
   // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  // PD is deferred until the market has actually traded at the planned Entry B.
+  // Before the first touch it is not an eligibility failure and cannot veto the setup.
+  const entryConfirmationTs = ltfTrigger === "SCOB" ? scob.candle3?.ts : choch.ts;
+  const entryTouched = ltfConfirmed && hasEntryBeenTouchedSince(ltfCandles, entryB, entryConfirmationTs);
+  const premiumDiscountAligned = !entryTouched || isPremiumDiscountAligned(direction, fibValid, entryZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
@@ -922,6 +953,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     liveInReach,
     input.requirePoiReach !== false,
   ));
+  const protectedLiquidityLevel = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  // validateExternalProtectedLevels only emits a protected level after its own wick
+  // sweeps a prior HTF pool, price reclaims that pool, and a later body-close BOS confirms.
+  const protectedLiquiditySweepConfirmed = hasProtectedLevelSweepEvidence(protectedLiquidityLevel, direction);
+
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
@@ -939,8 +975,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: sweep.swept,
-      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+      passed: protectedLiquiditySweepConfirmed,
+      detail: protectedLiquiditySweepConfirmed
+        ? `HTF protected ${protectedLiquidityLevel!.tag.toLowerCase()} @ ${protectedLiquidityLevel!.price} swept prior liquidity @ ${protectedLiquidityLevel!.sweptPoolPrice}, reclaimed and confirmed by BOS`
+        : "No validated HTF protected level whose own wick swept prior liquidity, reclaimed it and confirmed BOS",
     },
     {
       key: "choch",
@@ -980,7 +1018,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
-      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: !entryTouched
+        ? `Entry B @ ${entryB} not touched yet · PD validation deferred · ${poiTrack} ${pdSource}`
+        : `Entry B touched · Entry ${(entryFib * 100).toFixed(0)}% · ${entryZone} · ${premiumDiscountAligned ? "PD aligned" : "PD misaligned"} · Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
@@ -1088,7 +1128,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (entryTouched && !premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Touched Entry B must be in discount" : "Touched Entry B must be in premium");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 

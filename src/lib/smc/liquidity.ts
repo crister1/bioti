@@ -58,9 +58,25 @@ export function nearestTargetLiquidity(pools: LiquidityPool[], entry: number, di
   return pools.filter((p) => p.side === "SSL" && !p.swept && p.price < entry).sort((a, b) => b.price - a.price)[0];
 }
 
-export function unsweptPoolsBeyondSL(pools: LiquidityPool[], sl: number, direction: Direction): LiquidityPool[] {
-  if (direction === "LONG") return pools.filter((p) => p.side === "SSL" && !p.swept && p.price < sl);
-  return pools.filter((p) => p.side === "BSL" && !p.swept && p.price > sl);
+/**
+ * Return only the nearest unswept stop-side pool that is beyond BOTH the stop
+ * and the active HTF protected level. Pools between the protected level and
+ * stop, or unrelated distant pools, are not part of this diagnostic.
+ */
+export function unsweptPoolsBeyondSL(
+  pools: LiquidityPool[],
+  sl: number,
+  direction: Direction,
+  protectedLevel?: number,
+): LiquidityPool[] {
+  if (!(protectedLevel != null && Number.isFinite(protectedLevel) && protectedLevel > 0) ||
+      !(sl > 0) || !Number.isFinite(sl)) return [];
+  const candidates = direction === "LONG"
+    ? pools.filter((p) => p.side === "SSL" && !p.swept && p.price < sl && p.price < protectedLevel)
+      .sort((a, b) => b.price - a.price)
+    : pools.filter((p) => p.side === "BSL" && !p.swept && p.price > sl && p.price > protectedLevel)
+      .sort((a, b) => a.price - b.price);
+  return candidates.length ? [candidates[0]] : [];
 }
 
 /** Stop-protection liquidity is deliberately sourced from the matrix HTF only. */
@@ -68,8 +84,9 @@ export function unsweptHtfPoolsBeyondSL(
   htfCandles: Candle[],
   sl: number,
   direction: Direction,
+  protectedLevel?: number,
 ): LiquidityPool[] {
-  return unsweptPoolsBeyondSL(buildLiquidityPools(htfCandles), sl, direction);
+  return unsweptPoolsBeyondSL(buildLiquidityPools(htfCandles), sl, direction, protectedLevel);
 }
 
 export function distancePct(from: number, to: number): number {
