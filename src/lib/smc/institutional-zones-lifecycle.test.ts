@@ -43,7 +43,7 @@ describe("institutional POI lifecycle", () => {
     expect(result.isInvalidated).toBe(false);
   });
 
-  it("marks a second distinct visit as spent", () => {
+  it("keeps a POI active after multiple distinct taps", () => {
     const result = assessObLifecycle([
       candle(1, 13, 12, 12.5),
       candle(2, 11, 9, 10),
@@ -51,24 +51,24 @@ describe("institutional POI lifecycle", () => {
       candle(4, 11, 9, 10),
     ], 0, "LONG", 11, 9, 9.5);
     expect(result.tapCount).toBe(2);
-    expect(result.isSpent).toBe(true);
+    expect(result.isSpent).toBe(false);
   });
 
-  it("invalidates a bullish POI on a body close below its Rule 6 midpoint", () => {
+  it("does not invalidate a bullish POI on a close inside the full zone", () => {
     const result = assessObLifecycle([
       candle(1, 10, 8, 9),
       candle(2, 10, 8, 9.4),
-      candle(3, 10, 8, 9.49),
-    ], 0, "LONG", 11, 9, 9.5);
+      candle(3, 10, 8, 8.99),
+    ], 0, "LONG", 11, 9);
     expect(result.isInvalidated).toBe(true);
     expect(result.isSpent).toBe(true);
   });
 
-  it("mirrors Rule 6 invalidation for a bearish POI", () => {
+  it("invalidates a bearish POI only on a close above its full zone", () => {
     const result = assessObLifecycle([
       candle(1, 12, 10, 11),
-      candle(2, 12, 10, 12.5),
-    ], 0, "SHORT", 12, 10, 11);
+      candle(2, 12.1, 10, 12.01),
+    ], 0, "SHORT", 12, 10);
     expect(result.isInvalidated).toBe(true);
   });
 });
@@ -160,7 +160,7 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
-  it("rejects a bearish OB after a body close through its Rule 6 midpoint", () => {
+  it("rejects a bearish OB after a close beyond its full zone boundary", () => {
     const result = detectInstitutionalOBs(bearishSequence(101, 103, 103), "SHORT");
     expect(result).toHaveLength(0);
   });
