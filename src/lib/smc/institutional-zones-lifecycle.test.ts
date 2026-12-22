@@ -247,13 +247,13 @@ describe("institutional OB freshness and confirmation chronology", () => {
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
-  it("does not count a touch of only the bullish FVG upper boundary as mitigation", () => {
+  it("counts a touch of the bullish FVG upper boundary as mitigation", () => {
     const candles = [ohlc(1, 107, 110, 107, 109)];
-    expect(isFvgMitigated(candles, 0, 107, 105)).toBe(false);
+    expect(isFvgMitigated(candles, 0, 107, 105)).toBe(true);
   });
 
-  it("does not count a touch of only the bearish FVG lower boundary as mitigation", () => {
+  it("counts a touch of the bearish FVG lower boundary as mitigation", () => {
     const candles = [ohlc(1, 103, 105, 101, 104)];
-    expect(isFvgMitigated(candles, 0, 108, 105)).toBe(false);
+    expect(isFvgMitigated(candles, 0, 108, 105)).toBe(true);
   });
 });
