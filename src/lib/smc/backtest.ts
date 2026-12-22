@@ -651,6 +651,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let exitTs = candles[fillIdx].ts;
     let exitIdx = fillIdx;
     let tp1Touched = false;
+    let tp1Ts: number | undefined;
     let currentSl = sl;
     let remainingPct = 1;
     let realizedGrossR = 0;
@@ -682,6 +683,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       }
       if (tp1Print && !tp1Touched) {
         tp1Touched = true;
+        tp1Ts = c.ts;
         if (bankAtTp1) {
           // Fast M5 tier closes the entire remaining position at TP1.
           exitReason = "TP1";
@@ -729,7 +731,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         diagnostic.realizedR = partialNetR;
         const outcome: "WIN" = "WIN";
         trades.push({
-          ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: exitTs,
+          ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: tp1Ts ?? exitTs,
           direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
           exitReason: "TP1", tp1Touched: true, hitTP1: false, timedOut: false,
           runnerOpen: true, unfilledRunner: false, r: partialNetR, pnlR: partialNetR,
