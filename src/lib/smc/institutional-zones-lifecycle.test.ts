@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import { bestZone, detectSMCZones } from "./zones";
-import { detectFVGs, detectOrderBlocks } from "./pois";
+import { detectFVGs, detectOrderBlocks, detectStructuralPOICandidates } from "./pois";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -389,5 +389,34 @@ describe("independent FVG detection and lifecycle", () => {
       ohlc(6, 107, 109, 107, 108),
     ];
     expect(detectFVGs(candles, "LONG")).toHaveLength(2);
+  });
+});
+
+
+describe("structural POI candidate collection", () => {
+  it("keeps valid OB and FVG candidates as separate records without consuming tapped candidates", () => {
+    const candles = [
+      ohlc(1, 99, 100, 98, 99),
+      ohlc(2, 100, 104, 99, 103),
+      ohlc(3, 103, 105, 102, 104),
+      ohlc(4, 104, 106, 103, 105),
+      ohlc(5, 103, 104, 102, 102.5),
+    ];
+    const candidates = detectStructuralPOICandidates(candles, "LONG");
+    const fvgs = candidates.filter((candidate) => candidate.kind === "FVG");
+    expect(fvgs).toHaveLength(1);
+    expect(fvgs[0].gap.tapped).toBe(true);
+    expect(fvgs[0].gap.invalidated).toBe(false);
+    expect(new Set(candidates.map((candidate) => candidate.id)).size).toBe(candidates.length);
+  });
+
+  it("does not return invalidated FVG candidates", () => {
+    const candles = [
+      ohlc(1, 99, 100, 98, 99),
+      ohlc(2, 100, 104, 99, 103),
+      ohlc(3, 103, 105, 102, 104),
+      ohlc(4, 101, 102, 98, 99),
+    ];
+    expect(detectStructuralPOICandidates(candles, "LONG").filter((candidate) => candidate.kind === "FVG")).toHaveLength(0);
   });
 });
