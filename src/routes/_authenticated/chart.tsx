@@ -576,6 +576,17 @@ function ChartPage() {
                           Target {setup.grossTargetR == null ? "—" : `${setup.grossTargetR.toFixed(2)}R`} ·
                           Friction {setup.frictionR == null ? "—" : `${setup.frictionR.toFixed(3)}R`}
                         </p>
+                        {setup.stopAudit ? <p>
+                          Stop provenance: anchor {setup.stopAudit.anchorSource} @ {setup.stopAudit.anchorPrice.toPrecision(7)} ·
+                          protected {setup.stopAudit.protectedLevel?.toPrecision(7) ?? "none"} ·
+                          {setup.stopAudit.protectedLevelTimeframe ?? "HTF"} candle {setup.stopAudit.protectedLevelIndex ?? "—"} ·
+                          {setup.stopAudit.protectedLevelTs != null ? new Date(setup.stopAudit.protectedLevelTs).toLocaleString() : "timestamp unavailable"} ·
+                          age {setup.stopAudit.protectedLevelAgeBars ?? "—"} HTF bars ·
+                          POI origin {setup.stopAudit.poiOriginTs != null ? new Date(setup.stopAudit.poiOriginTs).toLocaleString() : "—"} ·
+                          protected level {setup.stopAudit.protectedLevelAfterPoi == null ? "chronology unknown" : setup.stopAudit.protectedLevelAfterPoi ? "formed at/after POI" : "predates POI"} ·
+                          distance from POI {setup.stopAudit.protectedLevelDistanceFromPoi?.toPrecision(7) ?? "—"} ·
+                          distance from entry {setup.stopAudit.protectedLevelDistanceFromEntry?.toPrecision(7) ?? "—"}
+                        </p> : null}
                         <p>
                           Bias: HTF {setup.htfBias ?? "—"} · {setup.biasTimeframe ?? "—"} · MTF {setup.mtfBias ?? "—"} ·
                           counter-trend {setup.counterTrendAllowed ? "UNLOCKED" : "locked"}
