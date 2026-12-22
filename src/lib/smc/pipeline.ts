@@ -1018,9 +1018,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
+      pending: !entryTouched,
       detail: !entryTouched
-        ? `Entry B @ ${entryB} not touched yet · PD validation deferred · ${poiTrack} ${pdSource}`
-        : `Entry B touched · Entry ${(entryFib * 100).toFixed(0)}% · ${entryZone} · ${premiumDiscountAligned ? "PD aligned" : "PD misaligned"} · Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+        ? `Entry B @ ${entryB} not touched · PENDING · Market ${(marketFib * 100).toFixed(1)}% (${marketZone}) · PD check waits for Entry B touch · ${poiTrack} ${pdSource}`
+        : `Entry B touched · Entry ${(entryFib * 100).toFixed(1)}% · ${entryZone} · ${premiumDiscountAligned ? "PD aligned" : "PD misaligned"} · Market ${(marketFib * 100).toFixed(1)}% (${marketZone}) · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
