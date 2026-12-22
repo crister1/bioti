@@ -20,7 +20,7 @@ export interface SMCZone {
   /** Zone boundaries = full range of the origin candle block. */
   high: number;
   low: number;
-  /** Geometric midpoint for reference only; not an invalidation threshold. */
+  /** Origin-block body midpoint retained for reference; not an invalidation threshold. */
   mid: number;
   /** Index/timestamp of the first candle of the origin block. */
   startIndex: number;
