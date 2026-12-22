@@ -378,12 +378,17 @@ export function setup2PoiWasInvalidated(
   return pushedThrough(candles, high, low, direction, raidTs + 1);
 }
 
-/** Return the latest closed LTF candle that overlaps the active OB after an optional timestamp. */
-export function lastPoiTapCandle(candles: Candle[], poi: POI, afterTs = -Infinity): Candle | undefined {
-  if (poi.status !== "VALID_PROTECTED") return undefined;
+/** Return the latest closed LTF candle overlapping the active OB inside a lifecycle window. */
+export function lastPoiTapCandle(
+  candles: Candle[],
+  poi: POI,
+  afterTs = -Infinity,
+  throughTs = Infinity,
+): Candle | undefined {
+  if (poi.status !== "VALID_PROTECTED" || !(throughTs > afterTs)) return undefined;
   for (let i = candles.length - 1; i >= 0; i--) {
     const candle = candles[i];
-    if (candle.ts <= afterTs) continue;
+    if (candle.ts <= afterTs || candle.ts > throughTs) continue;
     if (candle.high >= poi.ob.low && candle.low <= poi.ob.high) return candle;
   }
   return undefined;
@@ -407,7 +412,14 @@ export function evaluateSetup1(
   poi: POI,
   direction: Direction,
 ): Setup1Result {
-  if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
+  if (
+    poi.status !== "VALID_PROTECTED" ||
+    poi.ob.direction !== direction ||
+    !Number.isFinite(poi.ob.ts) ||
+    !Number.isFinite(poi.ob.low) ||
+    !Number.isFinite(poi.ob.high) ||
+    !(poi.ob.high > poi.ob.low)
+  ) return { state: "TRACKING", detail: "no active direction-matched protected POI" };
   const poiLow = Math.min(poi.ob.low, poi.fvg?.low ?? Infinity);
   const poiHigh = Math.max(poi.ob.high, poi.fvg?.high ?? -Infinity);
   if (!(poiLow <= poiHigh) || !Number.isFinite(poiLow) || !Number.isFinite(poiHigh)) {
@@ -430,8 +442,10 @@ export function evaluateSetup1(
     for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < maxPivotBars; pivotIdx++) {
       const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
       const isIdm = direction === "LONG"
-        ? pivot.low < prev.low && pivot.low <= next.low && pivot.low >= poi.ob.low
-        : pivot.high > prev.high && pivot.high >= next.high && pivot.high <= poi.ob.high;
+        ? pivot.low < prev.low && pivot.low <= next.low &&
+          pivot.low >= poi.ob.low && pivot.low <= poi.ob.high
+        : pivot.high > prev.high && pivot.high >= next.high &&
+          pivot.high >= poi.ob.low && pivot.high <= poi.ob.high;
       if (!isIdm) continue;
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;

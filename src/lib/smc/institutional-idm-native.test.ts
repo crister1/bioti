@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle, POI } from "./types";
-import { evaluateSetup1 } from "./institutional";
+import { evaluateSetup1, lastPoiTapCandle } from "./institutional";
 import { unsweptHtfPoolsBeyondSL } from "./liquidity";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({
@@ -30,6 +30,33 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
     expect(result.poiTapTs).toBe(4);
+  });
+
+  it("rejects IDM pivots outside the active protected POI bounds", () => {
+    const outside = [
+      mk(0, 102.5, 102.7, 102.4, 102.5),
+      mk(1, 102.4, 102.6, 102.2, 102.5),
+      mk(2, 102.6, 102.8, 102.3, 102.6),
+      mk(3, 102.4, 102.6, 102.19, 102.3),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    expect(evaluateSetup1([{ tf: "M5", candles: outside }], poi, "LONG").state).toBe("TRACKING");
+    expect(evaluateSetup1(
+      [{ tf: "M5", candles: outside }],
+      { ...poi, ob: { ...poi.ob, direction: "SHORT" } },
+      "LONG",
+    ).state).toBe("TRACKING");
+  });
+
+  it("uses the last active-POI LTF tap before confirmation, never a later revisit", () => {
+    const candles = [
+      mk(1, 101.5, 101.8, 101.2, 101.6), // pre-sweep tap
+      mk(3, 101.8, 102.0, 101.19, 101.7), // IDM sweep
+      mk(4, 101.8, 102.1, 101.5, 101.9), // valid post-sweep tap
+      mk(5, 101.7, 102.2, 101.4, 101.8), // later revisit, after confirmation
+    ];
+    expect(lastPoiTapCandle(candles, poi, 3, 4)?.ts).toBe(4);
+    expect(lastPoiTapCandle(candles, poi, 3, 3)).toBeUndefined();
   });
 
   it("derives an independent IDM on each timeframe instead of reusing the HTF pivot", () => {
