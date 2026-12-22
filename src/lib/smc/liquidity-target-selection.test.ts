@@ -41,7 +41,7 @@ function analysis(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
     fibLevel: 0.4,
     fibZone: "DISCOUNT",
     checklist: [{ key: "htf_bias", label: "HTF", passed: true, detail: "pass" }],
-    confluence: { modules: [], total: 80, threshold: 75, triggered: true },
+    confluence: { modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }], total: 80, threshold: 35, triggered: true },
     rr: { profile: "B_STRUCTURAL", entry: 100, stopLoss: 90, tp1: 102, tp2: 130, rr: 3 },
     winRateProjection: 70,
     criticalFilterFailed: false,
