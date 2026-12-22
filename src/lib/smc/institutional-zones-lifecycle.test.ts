@@ -123,8 +123,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bullish OB when C2 is another bearish candle", () => {
     const candles = bullishSequence();
-    // C2 is bearish but closes above the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
+    // C2 is bearish but remains inside the full OB range, isolating origin selection
+    // from boundary invalidation.
     candles[7] = ohlc(8, 112, 113, 99, 111);
     expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
   });
@@ -144,8 +144,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bearish OB when C2 is another bullish candle", () => {
     const candles = bearishSequence();
-    // C2 is bullish but remains below the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
+    // C2 is bullish but remains inside the full OB range, isolating origin selection
+    // from boundary invalidation.
     candles[7] = ohlc(8, 90, 94, 86, 93);
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
@@ -170,13 +170,13 @@ describe("institutional OB directional anatomy and validity", () => {
   });
 
   it("rejects a bearish OB after a close beyond its full zone boundary", () => {
-    const result = detectInstitutionalOBs(bearishSequence(101, 103, 103), "SHORT");
+    const result = detectInstitutionalOBs(bearishSequence(101, 103, 107), "SHORT");
     expect(result).toHaveLength(0);
   });
   it("rejects a bullish OB invalidated before its later BOS confirmation", () => {
     const candles = bullishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 100, 113, 98, 99);
+    // C2 is still bullish, but closes below the full bullish OB boundary.
+    candles[7] = ohlc(8, 92, 113, 91, 93);
     // A later candle still closes beyond the confirmed swing high, but cannot revive the OB.
     candles[8] = ohlc(9, 112, 114, 106, 112);
     expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
@@ -184,8 +184,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bearish OB invalidated before its later BOS confirmation", () => {
     const candles = bearishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 90, 102, 86, 101);
+    // C2 is still bearish, but closes above the full bearish OB boundary.
+    candles[7] = ohlc(8, 108, 110, 86, 107);
     // A later candle still closes below the confirmed swing low, but cannot revive the OB.
     candles[8] = ohlc(9, 88, 94, 86, 88);
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
