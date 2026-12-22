@@ -514,11 +514,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       };
       return {
         candidate,
+        activationTs,
         poi: candidatePoi,
         evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction),
       };
     })
-    .sort((a, b) => b.candidate.ts - a.candidate.ts);
+    .sort((a, b) => b.activationTs - a.activationTs);
   // Prefer the newest candidate that independently completes Setup 1. If none
   // completes, retain the original institutional POI path and its diagnostics.
   const selectedSetup1Candidate = setup1Candidates.find(
