@@ -15,8 +15,8 @@ export interface ObLifecycleAssessment {
   isSpent: boolean;
 }
 
-/** Count distinct visits, not every consecutive candle that remains inside the zone.
- * Rule 6 invalidation is a body close through the zone's 50% body mean threshold.
+/** Count distinct visits for diagnostics. Taps do not consume a POI; only a source-timeframe
+ * close strictly beyond the full zone boundary invalidates it. Trade execution is tracked separately.
  */
 export function assessObLifecycle(
   candles: Candle[],
@@ -24,7 +24,6 @@ export function assessObLifecycle(
   direction: Direction,
   high: number,
   low: number,
-  midpoint: number,
 ): ObLifecycleAssessment {
   let tapCount = 0;
   let isMitigated = false;
@@ -38,12 +37,12 @@ export function assessObLifecycle(
       isMitigated = true;
     }
     wasInside = inside;
-    if (direction === "LONG" ? c.close < midpoint : c.close > midpoint) {
+    if (direction === "LONG" ? c.close < low : c.close > high) {
       isInvalidated = true;
       break;
     }
   }
-  return { tapCount, isMitigated, isInvalidated, isSpent: tapCount > 1 || isInvalidated };
+  return { tapCount, isMitigated, isInvalidated, isSpent: isInvalidated };
 }
 
 /**
@@ -155,11 +154,10 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      const bodyMean = (obCandle.open + obCandle.close) / 2;
       // Lifecycle starts immediately after the origin candle, not after BOS:
       // a pre-confirmation midpoint close invalidates the candidate and an early
       // mitigation must not be erased by waiting for structural confirmation.
-      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow, bodyMean);
+      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -219,9 +217,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      const bodyMean = (obCandle.open + obCandle.close) / 2;
       // Mirror the bullish lifecycle: pre-BOS invalidation/mitigation still counts.
-      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow, bodyMean);
+      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",
