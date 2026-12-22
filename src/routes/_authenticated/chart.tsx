@@ -504,14 +504,14 @@ function ChartPage() {
               </div>
               <div className="mt-2 grid grid-cols-5 gap-2 text-center text-xs">
                 <Stat label="SL hits" value={String(backtest.slHits)} accent="red" />
-                <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
+                <Stat label="TP1 exits" value={String(backtest.tp1Hits)} accent="green" />
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
                 <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
                 <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
-                  {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥70 on a valid POI →{" "}
+                  {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} Core SMC-qualified setups →{" "}
                 {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
