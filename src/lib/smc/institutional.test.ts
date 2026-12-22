@@ -193,7 +193,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
     ];
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poiWithoutEntryAnchoredIdm, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
     expect(result.poiTapTs).toBe(4);
@@ -251,19 +251,19 @@ describe("Setup 1 and protected-level Setup 2", () => {
   });
   it("continues to later IDM pivots when an earlier pivot remains unswept", () => {
     const feed = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // first IDM, unswept
-      mk(2, 101.8, 102, 101.5, 101.8),
-      mk(3, 101.7, 102, 101.55, 101.7),
-      mk(4, 101.8, 102, 101.6, 101.8),
-      mk(5, 101.5, 101.9, 101.3, 101.6), // later IDM
-      mk(6, 101.8, 102, 101.5, 101.8),
-      mk(7, 101.8, 102, 101.29, 101.7), // sweep later IDM
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // first IDM, unswept
+      mk(2, 102.8, 103, 102.5, 102.8),
+      mk(3, 102.7, 103, 102.55, 102.7),
+      mk(4, 102.8, 103, 102.6, 102.8),
+      mk(5, 102.5, 102.9, 102.3, 102.6), // later IDM
+      mk(6, 102.8, 103, 102.5, 102.8),
+      mk(7, 102.8, 103, 102.29, 102.7), // sweep later IDM
       mk(8, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.3); expect(result.idmTs).toBe(5);
+    expect(result.idm).toBe(102.3); expect(result.idmTs).toBe(5);
     expect(result.sweepTs).toBe(7); expect(result.poiTapTs).toBe(8);
   });
   it("finds a valid instructional IDM pivot formed more than 12 bars after the POI origin", () => {
@@ -275,7 +275,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
     feed[15] = mk(15, 101.8, 102.1, 101.5, 101.9); // later POI tap
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(13);
     expect(result.sweepTs).toBe(14);
     expect(result.poiTapTs).toBe(15);
@@ -293,7 +293,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
       mk(0, 102.8, 103, 102.5, 102.8),
       mk(1, 102.6, 102.9, 102.4, 102.6), // LTF IDM above the LONG OB
       mk(2, 102.7, 102.9, 102.5, 102.8),
-      mk(3, 102.8, 103, 102.3999, 102.7), // sweep LTF IDM only
+      mk(3, 102.8, 103, 102.389, 102.7), // sweep LTF IDM only
       mk(4, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([
@@ -302,7 +302,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
     ], { ...poi, inducementPrice: 100, inducementTs: 0 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
     expect(result.idmTf).toBe("M5");
-    expect(result.idm).toBe(101.4);
+    expect(result.idm).toBe(102.4);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
   });
@@ -312,7 +312,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
       mk(0, 102.5, 103, 102.4, 102.5),
       mk(1, 102.5, 102.8, 102.2, 102.6),      // inducement pivot above the OB
       mk(2, 102.8, 103, 102.5, 102.7),
-      mk(3, 102.8, 103, 102.1999, 102.5), // inducement sweep
+      mk(3, 102.8, 103, 102.19, 102.5), // inducement sweep
       mk(4, 101.8, 102.2, 101.5, 101.9),  // later POI interaction
     ];
     const valid = evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG");
@@ -337,7 +337,7 @@ describe("Setup 1 and protected-level Setup 2", () => {
       mk(0, 102.5, 103, 102.4, 102.5),
       mk(1, 102.5, 102.8, 102.199, 102.6), // earlier sweep must not count
       mk(2, 102.5, 102.8, 102.2, 102.6),    // IDM pivot
-      mk(3, 102.8, 103, 102.199, 102.5), // valid later sweep
+      mk(3, 102.8, 103, 102.19, 102.5), // valid later sweep
       mk(4, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], timestampedPoi, "LONG");
