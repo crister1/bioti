@@ -350,7 +350,7 @@ describe("independent Mitigation Block detection", () => {
 
   it("forms a separate candidate only after the target OB is left and later retested", () => {
     const candles = originAndFirstTap();
-    candles.push(ohlc(10, 9.7, 9.75, 9.55, 9.6));
+    candles.push(ohlc(10, 9.0, 10.2, 8.7, 9.0));
     const block = detectMitigationBlocks(candles, "LONG")
       .find((candidate) => candidate.firstMitigatedAtTs === 7);
     expect(block).toMatchObject({
