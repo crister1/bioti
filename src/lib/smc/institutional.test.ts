@@ -7,7 +7,7 @@ import {
   riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { runBacktest } from "./backtest";
-import { buildLiquidityPools, unsweptHtfPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, unsweptHtfPoolsBeyondSL, unsweptPoolsBeyondSL } from "./liquidity";
 import { bestZone, detectSMCZones } from "./zones";
 import { hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { fibLevel, validFibEntry } from "./fib";
@@ -17,7 +17,7 @@ vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
   return { ...actual, processSMCStream: vi.fn() };
 });
-import { isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
+import { isEntryPriceTouched, isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -135,17 +135,39 @@ describe("POI zone tap and Rule 6 lifecycle", () => {
 });
 
 describe("HTF-only protective liquidity beyond stop", () => {
-  it("detects an unswept HTF swing pool beyond the stop", () => {
+  it("detects an unswept HTF swing pool beyond both the stop and protected level", () => {
     const htf = [
       mk(0, 96, 98, 94, 96),
       mk(1, 96, 97, 92, 95),
-      mk(2, 95, 96, 89, 94), // confirmed HTF SSL pivot below LONG stop
+      mk(2, 95, 96, 89, 94), // confirmed HTF SSL pivot below LONG stop and protected level
       mk(3, 94, 97, 93, 96),
       mk(4, 96, 98, 94, 97),
       mk(5, 97, 99, 95, 98),
     ];
-    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG");
-    expect(beyond.some((pool) => pool.side === "SSL" && pool.price === 89 && !pool.swept)).toBe(true);
+    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG", 92);
+    expect(beyond).toHaveLength(1);
+    expect(beyond[0]).toMatchObject({ side: "SSL", price: 89, swept: false });
+    expect(unsweptHtfPoolsBeyondSL(htf, 90, "LONG")).toEqual([]);
+  });
+
+  it("tracks only the nearest qualifying pool beyond the protected level", () => {
+    const pools = [
+      { side: "SSL" as const, price: 89, ts: 1, swept: false },
+      { side: "SSL" as const, price: 87, ts: 2, swept: false },
+      { side: "SSL" as const, price: 91, ts: 3, swept: false }, // beyond protected level, but not beyond SL
+      { side: "SSL" as const, price: 88.5, ts: 4, swept: true },
+      { side: "BSL" as const, price: 110, ts: 5, swept: false },
+    ];
+    expect(unsweptPoolsBeyondSL(pools, 90, "LONG", 92)).toEqual([pools[0]]);
+    expect(unsweptPoolsBeyondSL(pools, 110, "SHORT", 108)).toEqual([]);
+  });
+});
+
+describe("Entry-touch-gated PD", () => {
+  it("only reports an entry touch when a candle range trades through the exact limit", () => {
+    expect(isEntryPriceTouched(mk(1, 101, 102, 100, 101), 100.5)).toBe(true);
+    expect(isEntryPriceTouched(mk(2, 101, 102, 100.6, 101), 100.5)).toBe(false);
+    expect(isEntryPriceTouched(mk(3, 101, 102, 100, 101), 0)).toBe(false);
   });
 });
 
