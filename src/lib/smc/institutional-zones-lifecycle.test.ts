@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import { bestZone, detectSMCZones } from "./zones";
-import { detectFVGs } from "./pois";
+import { detectFVGs, detectOrderBlocks } from "./pois";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
