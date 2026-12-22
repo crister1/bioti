@@ -36,7 +36,7 @@ describe("institutional POI lifecycle", () => {
       candle(2, 11, 9, 10),
       candle(3, 11, 9, 10),
       candle(4, 13, 12, 12.5),
-    ], 0, "LONG", 11, 9, 9.5);
+    ], 0, "LONG", 11, 9);
     expect(result.tapCount).toBe(1);
     expect(result.isMitigated).toBe(true);
     expect(result.isSpent).toBe(false);
@@ -49,7 +49,7 @@ describe("institutional POI lifecycle", () => {
       candle(2, 11, 9, 10),
       candle(3, 13, 12, 12.5),
       candle(4, 11, 9, 10),
-    ], 0, "LONG", 11, 9, 9.5);
+    ], 0, "LONG", 11, 9);
     expect(result.tapCount).toBe(2);
     expect(result.isSpent).toBe(false);
   });
@@ -58,7 +58,16 @@ describe("institutional POI lifecycle", () => {
     const result = assessObLifecycle([
       candle(1, 10, 8, 9),
       candle(2, 10, 8, 9.4),
-      candle(3, 10, 8, 8.99),
+      candle(3, 10, 8, 9.25),
+    ], 0, "LONG", 11, 9);
+    expect(result.isInvalidated).toBe(false);
+    expect(result.isSpent).toBe(false);
+  });
+
+  it("invalidates a bullish POI only on a close below its full zone", () => {
+    const result = assessObLifecycle([
+      candle(1, 10, 8, 9),
+      candle(2, 10, 8, 7.99),
     ], 0, "LONG", 11, 9);
     expect(result.isInvalidated).toBe(true);
     expect(result.isSpent).toBe(true);
