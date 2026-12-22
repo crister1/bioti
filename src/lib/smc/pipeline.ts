@@ -327,7 +327,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
 function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
   const instOBs = detectInstitutionalOBs(candles, direction);
-  // Pick the most recent valid institutional OB that is not spent (tapCount <= 1)
+  // Pick the most recent valid institutional OB; taps do not consume it, boundary invalidation does.
   const validOB = instOBs.filter((o) => o.isValid && !o.isSpent).at(-1);
   if (validOB) {
     const ob: OrderBlock = {
