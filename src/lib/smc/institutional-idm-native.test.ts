@@ -113,7 +113,7 @@ describe("HTF-only protective liquidity beyond stop", () => {
       mk(4, 96, 98, 94, 97),
       mk(5, 97, 99, 95, 98),
     ];
-    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG", 92);
+    const beyond = unsweptHtfPoolsBeyondSL(htf, 90, "LONG");
     expect(beyond.some((pool) => pool.side === "SSL" && pool.price === 89 && !pool.swept)).toBe(true);
   });
 });
