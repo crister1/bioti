@@ -5,24 +5,24 @@ import { bestZone, type SMCZone } from "./zones";
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
  * BOS/CHoCH, a 3-candle FVG from the expansion leg, and forward wick freshness.
  *
- * Rule 6 (Invalidation / Mean Threshold) still applies: the zone is discarded the moment a
- * later candle CLOSES past the 50% body midpoint (below for bullish, above for bearish).
+ * A zone remains valid after taps and is invalidated only by a source-timeframe candle close
+ * strictly beyond its far boundary (below the full range for bullish, above for bearish).
  */
 function zoneFor(candles: Candle[], direction: Direction): SMCZone | null {
   return bestZone(candles, direction);
 }
 
-function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
+function passesBoundaryInvalidation(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
   for (let j = zone.endIndex + 1; j < candles.length; j++) {
     const c = candles[j];
-    if (direction === "LONG" ? c.close < zone.mid : c.close > zone.mid) return false;
+    if (direction === "LONG" ? c.close < zone.low : c.close > zone.high) return false;
   }
   return true;
 }
 
 export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
   const z = zoneFor(candles, direction);
-  if (!z || !passesRule6(candles, z, direction)) return null;
+  if (!z || !passesBoundaryInvalidation(candles, z, direction)) return null;
   return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
 }
 
@@ -54,7 +54,7 @@ function internalInducement(candles: Candle[], zone: SMCZone, direction: Directi
 export function buildPOI(candles: Candle[], direction: Direction): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
   const z = zoneFor(candles, direction);
-  if (!z || !passesRule6(candles, z, direction)) {
+  if (!z || !passesBoundaryInvalidation(candles, z, direction)) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }
   const ob: OrderBlock = { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };

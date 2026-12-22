@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
+import { bestZone, detectSMCZones } from "./zones";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -36,39 +37,48 @@ describe("institutional POI lifecycle", () => {
       candle(2, 11, 9, 10),
       candle(3, 11, 9, 10),
       candle(4, 13, 12, 12.5),
-    ], 0, "LONG", 11, 9, 9.5);
+    ], 0, "LONG", 11, 9);
     expect(result.tapCount).toBe(1);
     expect(result.isMitigated).toBe(true);
     expect(result.isSpent).toBe(false);
     expect(result.isInvalidated).toBe(false);
   });
 
-  it("marks a second distinct visit as spent", () => {
+  it("keeps a POI active after multiple distinct taps", () => {
     const result = assessObLifecycle([
       candle(1, 13, 12, 12.5),
       candle(2, 11, 9, 10),
       candle(3, 13, 12, 12.5),
       candle(4, 11, 9, 10),
-    ], 0, "LONG", 11, 9, 9.5);
+    ], 0, "LONG", 11, 9);
     expect(result.tapCount).toBe(2);
-    expect(result.isSpent).toBe(true);
+    expect(result.isSpent).toBe(false);
   });
 
-  it("invalidates a bullish POI on a body close below its Rule 6 midpoint", () => {
+  it("does not invalidate a bullish POI on a close inside the full zone", () => {
     const result = assessObLifecycle([
       candle(1, 10, 8, 9),
       candle(2, 10, 8, 9.4),
-      candle(3, 10, 8, 9.49),
-    ], 0, "LONG", 11, 9, 9.5);
+      candle(3, 10, 8, 9.25),
+    ], 0, "LONG", 11, 9);
+    expect(result.isInvalidated).toBe(false);
+    expect(result.isSpent).toBe(false);
+  });
+
+  it("invalidates a bullish POI only on a close below its full zone", () => {
+    const result = assessObLifecycle([
+      candle(1, 10, 8, 9),
+      candle(2, 10, 8, 7.99),
+    ], 0, "LONG", 11, 9);
     expect(result.isInvalidated).toBe(true);
     expect(result.isSpent).toBe(true);
   });
 
-  it("mirrors Rule 6 invalidation for a bearish POI", () => {
+  it("invalidates a bearish POI only on a close above its full zone", () => {
     const result = assessObLifecycle([
       candle(1, 12, 10, 11),
-      candle(2, 12, 10, 12.5),
-    ], 0, "SHORT", 12, 10, 11);
+      candle(2, 12.1, 10, 12.01),
+    ], 0, "SHORT", 12, 10);
     expect(result.isInvalidated).toBe(true);
   });
 });
@@ -114,8 +124,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bullish OB when C2 is another bearish candle", () => {
     const candles = bullishSequence();
-    // C2 is bearish but closes above the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
+    // C2 is bearish but remains inside the full OB range, isolating origin selection
+    // from boundary invalidation.
     candles[7] = ohlc(8, 112, 113, 99, 111);
     expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
   });
@@ -135,8 +145,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bearish OB when C2 is another bullish candle", () => {
     const candles = bearishSequence();
-    // C2 is bullish but remains below the OB body mean, isolating origin selection
-    // from Rule 6 midpoint invalidation.
+    // C2 is bullish but remains inside the full OB range, isolating origin selection
+    // from boundary invalidation.
     candles[7] = ohlc(8, 90, 94, 86, 93);
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
@@ -160,14 +170,10 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
-  it("rejects a bearish OB after a body close through its Rule 6 midpoint", () => {
-    const result = detectInstitutionalOBs(bearishSequence(101, 103, 103), "SHORT");
-    expect(result).toHaveLength(0);
-  });
   it("rejects a bullish OB invalidated before its later BOS confirmation", () => {
     const candles = bullishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 100, 113, 98, 99);
+    // C2 is still bullish, but closes below the full bullish OB boundary.
+    candles[7] = ohlc(8, 92, 113, 91, 93);
     // A later candle still closes beyond the confirmed swing high, but cannot revive the OB.
     candles[8] = ohlc(9, 112, 114, 106, 112);
     expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
@@ -175,8 +181,8 @@ describe("institutional OB directional anatomy and validity", () => {
 
   it("rejects a bearish OB invalidated before its later BOS confirmation", () => {
     const candles = bearishSequence();
-    // Origin OB is at index 6; this candle closes through its body-mean midpoint.
-    candles[7] = ohlc(8, 90, 102, 86, 101);
+    // C2 is still bearish, but closes above the full bearish OB boundary.
+    candles[7] = ohlc(8, 108, 110, 86, 107);
     // A later candle still closes below the confirmed swing low, but cannot revive the OB.
     candles[8] = ohlc(9, 88, 94, 86, 88);
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
@@ -242,13 +248,43 @@ describe("institutional OB freshness and confirmation chronology", () => {
     expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
   });
 
-  it("does not count a touch of only the bullish FVG upper boundary as mitigation", () => {
+  it("counts a touch of the bullish FVG upper boundary as mitigation", () => {
     const candles = [ohlc(1, 107, 110, 107, 109)];
-    expect(isFvgMitigated(candles, 0, 107, 105)).toBe(false);
+    expect(isFvgMitigated(candles, 0, 107, 105)).toBe(true);
   });
 
-  it("does not count a touch of only the bearish FVG lower boundary as mitigation", () => {
+  it("counts a touch of the bearish FVG lower boundary as mitigation", () => {
     const candles = [ohlc(1, 103, 105, 101, 104)];
-    expect(isFvgMitigated(candles, 0, 108, 105)).toBe(false);
+    expect(isFvgMitigated(candles, 0, 108, 105)).toBe(true);
+  });
+});
+
+
+describe("SMC zone full-boundary lifecycle", () => {
+  const zoneFixture = (lastClose: number): Candle[] => [
+    ohlc(0, 9.0, 9.5, 8.5, 9.0),
+    ohlc(1, 9.2, 9.8, 8.7, 9.5),
+    ohlc(2, 9.5, 10.0, 8.1, 9.4),
+    ohlc(3, 9.3, 9.7, 8.6, 9.1),
+    ohlc(4, 9.1, 9.8, 8.2, 8.5),
+    ohlc(5, 10.0, 10.8, 9.9, 10.5),
+    ohlc(6, 10.5, 10.9, 10.1, 10.8),
+    ohlc(7, 9.0, 10.2, Math.min(8.7, lastClose - 0.01), lastClose),
+    ohlc(8, 10.1, 10.15, 10.05, 10.1),
+    ohlc(9, 10.1, 10.15, 10.05, 10.1),
+  ];
+
+  it("keeps a tapped zone valid while closes remain inside its full wick-to-wick range", () => {
+    const tapped = detectSMCZones(zoneFixture(9)).zones.find((zone) => zone.direction === "LONG");
+    expect(tapped?.tapped).toBe(true);
+    expect(tapped?.invalidated).toBe(false);
+    expect(bestZone(zoneFixture(9), "LONG")?.tapped).toBe(true);
+
+    const belowBodyMidpoint = detectSMCZones(zoneFixture(8.99)).zones.find((zone) => zone.direction === "LONG");
+    expect(belowBodyMidpoint?.invalidated).toBe(false);
+
+    const beyondFullBoundary = detectSMCZones(zoneFixture(8.09)).zones.find((zone) => zone.direction === "LONG");
+    expect(beyondFullBoundary?.invalidated).toBe(true);
+    expect(bestZone(zoneFixture(8.09), "LONG")).toBeNull();
   });
 });
