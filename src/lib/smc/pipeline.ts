@@ -632,11 +632,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     scobPoiTapIndex >= 0;
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
-    // Price MUST touch the conservative Order Block before qualifying any LTF confirmation
-  const conservativeObCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs)
-    : ltfCandles.slice(tapFrom);
-  const conservativeObTapped = !setup2PoiInvalidated && lastPoiTap != null;
+  // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
+  const conservativeObTapped = !setup2PoiInvalidated && lastPoiTap != null &&
+    Number.isFinite(direction === "LONG" ? lastPoiTap.low : lastPoiTap.high);
 
   // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
   // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
@@ -674,15 +672,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
-    // Local SafeAnchor: strictly anchored to local reaction/sweep wick extreme ONLY if POI was tapped
-  const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
+  // Stop anchor is the wick extreme of the last LTF candle that actually tapped
+  // the active protected POI after the IDM sweep / Setup 2 raid.
   const ltfReactionExtreme = lastPoiTap
     ? (direction === "LONG" ? lastPoiTap.low : lastPoiTap.high)
     : undefined;
-  // No fallback to a distant protected swing or the opposite POI boundary:
-  // a confirmed setup must have the active POI's last LTF tap candle as its anchor.
-  const safeAnchorSource = "LTF_LAST_POI_TAP" as const;
-  const safeAnchor = ltfReactionExtreme!;
+  const hasLtfPoiAnchor = ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme);
+  const safeAnchorSource = hasLtfPoiAnchor ? "LTF_LAST_POI_TAP" as const : "NO_ACTIVE_POI_TAP" as const;
+  // This fallback is diagnostic-only: conservativeObTapped prevents execution
+  // unless hasLtfPoiAnchor is true.
+  const safeAnchor = hasLtfPoiAnchor
+    ? ltfReactionExtreme!
+    : direction === "LONG" ? poi.ob.low : poi.ob.high;
 
   // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
   // Keep only directional separation from the selected entry; do not widen the
