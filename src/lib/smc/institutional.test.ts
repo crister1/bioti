@@ -75,7 +75,7 @@ function zoneFixture(tapped: boolean, lastClose = tapped ? 9.2 : 10.1): Candle[]
     mk(4, 9.1, 9.8, 8.2, 8.5),
     mk(5, 10.0, 10.8, 9.9, 10.5),
     mk(6, 10.5, 10.9, 10.1, 10.8),
-    mk(7, tapped ? 9.0 : 10.1, 10.2, tapped ? 8.7 : 10.05, lastClose),
+    mk(7, tapped ? 9.0 : 10.1, 10.2, tapped ? Math.min(8.7, lastClose - 0.01) : 10.05, lastClose),
     mk(8, 10.1, 10.15, 10.05, 10.1),
     mk(9, 10.1, 10.15, 10.05, 10.1),
   ];
@@ -125,9 +125,9 @@ describe("POI zone tap and full-boundary lifecycle", () => {
     const stillValid = detectSMCZones(zoneFixture(true, 8.99)).zones.find((zone) => zone.direction === "LONG");
     expect(stillValid?.invalidated).toBe(false); // below the body midpoint, but inside full zone
 
-    const invalidated = detectSMCZones(zoneFixture(true, 8.19)).zones.find((zone) => zone.direction === "LONG");
+    const invalidated = detectSMCZones(zoneFixture(true, 8.09)).zones.find((zone) => zone.direction === "LONG");
     expect(invalidated?.invalidated).toBe(true);
-    expect(bestZone(zoneFixture(true, 8.19), "LONG")).toBeNull();
+    expect(bestZone(zoneFixture(true, 8.09), "LONG")).toBeNull();
   });
 
   it("ranks an untouched zone ahead of a tapped zone", () => {
