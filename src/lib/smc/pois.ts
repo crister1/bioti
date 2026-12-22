@@ -1,5 +1,5 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
-import { bestZone, type SMCZone } from "./zones";
+import { bestZone, detectSMCZones, type SMCZone } from "./zones";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -10,6 +10,19 @@ import { bestZone, type SMCZone } from "./zones";
  */
 function zoneFor(candles: Candle[], direction: Direction): SMCZone | null {
   return bestZone(candles, direction);
+}
+
+
+/**
+ * Return every valid structural OB candidate for the requested direction.
+ * Unlike detectOrderBlock(), this does not collapse the candidate set to one
+ * preferred zone. Taps remain eligible; only source-timeframe boundary
+ * invalidation removes a candidate. Execution consumption is handled elsewhere.
+ */
+export function detectOrderBlocks(candles: Candle[], direction: Direction): SMCZone[] {
+  return detectSMCZones(candles).zones.filter(
+    (zone) => zone.direction === direction && !zone.invalidated,
+  );
 }
 
 function passesBoundaryInvalidation(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
