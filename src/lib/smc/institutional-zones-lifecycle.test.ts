@@ -291,6 +291,44 @@ describe("SMC zone full-boundary lifecycle", () => {
 });
 
 
+describe("independent structural OB candidates", () => {
+  it("exposes every valid matching zone without collapsing to bestZone", () => {
+    const candles = [
+      ohlc(0, 9.0, 9.5, 8.5, 9.0),
+      ohlc(1, 9.2, 9.8, 8.7, 9.5),
+      ohlc(2, 9.5, 10.0, 8.1, 9.4),
+      ohlc(3, 9.3, 9.7, 8.6, 9.1),
+      ohlc(4, 9.1, 9.8, 8.2, 8.5),
+      ohlc(5, 10.0, 10.8, 9.9, 10.5),
+      ohlc(6, 10.5, 10.9, 10.1, 10.8),
+      ohlc(7, 9.0, 10.2, 8.99, 9.0),
+      ohlc(8, 10.1, 10.15, 10.05, 10.1),
+      ohlc(9, 10.1, 10.15, 10.05, 10.1),
+    ];
+    const candidates = detectOrderBlocks(candles, "LONG");
+    expect(candidates.length).toBeGreaterThanOrEqual(1);
+    expect(candidates.every((candidate) => candidate.direction === "LONG" && !candidate.invalidated)).toBe(true);
+    expect(candidates[0]).toHaveProperty("high");
+    expect(candidates[0]).toHaveProperty("low");
+  });
+
+  it("returns no candidates for the opposite direction when none qualify", () => {
+    const candles = [
+      ohlc(0, 9.0, 9.5, 8.5, 9.0),
+      ohlc(1, 9.2, 9.8, 8.7, 9.5),
+      ohlc(2, 9.5, 10.0, 8.1, 9.4),
+      ohlc(3, 9.3, 9.7, 8.6, 9.1),
+      ohlc(4, 9.1, 9.8, 8.2, 8.5),
+      ohlc(5, 10.0, 10.8, 9.9, 10.5),
+      ohlc(6, 10.5, 10.9, 10.1, 10.8),
+      ohlc(7, 9.0, 10.2, 8.99, 9.0),
+      ohlc(8, 10.1, 10.15, 10.05, 10.1),
+      ohlc(9, 10.1, 10.15, 10.05, 10.1),
+    ];
+    expect(detectOrderBlocks(candles, "SHORT")).toHaveLength(0);
+  });
+});
+
 describe("independent FVG detection and lifecycle", () => {
   it("detects bullish FVGs independently and counts a boundary touch without consuming them", () => {
     const candles = [
