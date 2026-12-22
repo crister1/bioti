@@ -8,7 +8,7 @@
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 
-export const CONFLUENCE_MIN = 70;
+export const CONFLUENCE_MIN = 35;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
@@ -246,8 +246,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           formingCandle,
           assetType: asset.type,
         });
-                // Gate on >= 70 confluence AND confirmed execution trigger (never emit setups awaiting entry)
-        if (analysis.confluence.total < CONFLUENCE_MIN || analysis.ltfTrigger === "NONE") { share(false); continue; }
+                // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
+        if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
 
         // Same mode, same matrix, same candles — evaluated on 3,000 bars with deep HTF history.
         const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
