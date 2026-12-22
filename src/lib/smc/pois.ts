@@ -1,5 +1,6 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
 import { bestZone, detectSMCZones, type SMCZone } from "./zones";
+import { detectSupplyDemandZones, type SupplyDemandZone } from "./supply-demand";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -204,13 +205,14 @@ export function buildPOI(candles: Candle[], direction: Direction): POI {
   return { ob, fvg, status: "VALID_PROTECTED", label, inducementPrice };
 }
 
-/** Candidate records for the first two independently detected POI families.
+/** Candidate records for independently detected structural POI families.
  * This is a discovery-only collection: it does not select, qualify, consume, or execute a POI.
  */
 export type StructuralPOICandidate =
   | { id: string; kind: "ORDER_BLOCK"; direction: Direction; high: number; low: number; ts: number; zone: SMCZone }
   | { id: string; kind: "MITIGATION_BLOCK"; direction: Direction; high: number; low: number; ts: number; block: MitigationBlock }
-  | { id: string; kind: "FVG"; direction: Direction; high: number; low: number; ts: number; gap: IndependentFVG };
+  | { id: string; kind: "FVG"; direction: Direction; high: number; low: number; ts: number; gap: IndependentFVG }
+  | { id: string; kind: "SUPPLY_DEMAND"; direction: Direction; high: number; low: number; ts: number; zone: SupplyDemandZone };
 
 /** Collect all currently valid structural OB and standalone FVG candidates.
  * Tapped candidates remain present; invalidated candidates are excluded.
@@ -237,6 +239,17 @@ export function detectStructuralPOICandidates(
     ts: block.ts,
     block,
   }));
+  const supplyDemand: StructuralPOICandidate[] = detectSupplyDemandZones(candles, direction)
+    .filter((zone) => !zone.invalidated)
+    .map((zone) => ({
+      id: zone.id,
+      kind: "SUPPLY_DEMAND",
+      direction,
+      high: zone.high,
+      low: zone.low,
+      ts: zone.ts,
+      zone,
+    }));
   const fvgs: StructuralPOICandidate[] = detectFVGs(candles, direction)
     .filter((gap) => !gap.invalidated)
     .map((gap) => ({
@@ -248,5 +261,5 @@ export function detectStructuralPOICandidates(
       ts: gap.ts,
       gap,
     }));
-  return [...orderBlocks, ...mitigationBlocks, ...fvgs].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
+  return [...orderBlocks, ...mitigationBlocks, ...fvgs, ...supplyDemand].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
 }
