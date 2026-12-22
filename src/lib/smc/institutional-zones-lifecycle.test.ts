@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
+import { assessObLifecycle, detectBreakersAndIFVG, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
 import { bestZone, detectSMCZones } from "./zones";
 import { detectFVGs, detectOrderBlocks, detectStructuralPOICandidates } from "./pois";
 import type { Candle } from "./types";
@@ -418,5 +418,61 @@ describe("structural POI candidate collection", () => {
       ohlc(4, 101, 102, 98, 99),
     ];
     expect(detectStructuralPOICandidates(candles, "LONG").filter((candidate) => candidate.kind === "FVG")).toHaveLength(0);
+  });
+});
+
+
+describe("confirmed breaker role reversal", () => {
+  const failedBearishOB = {
+    id: "OB_BEAR_1",
+    direction: "SHORT" as const,
+    candle: ohlc(1, 10, 12, 9, 11),
+    high: 12,
+    low: 9,
+    open: 10,
+    close: 11,
+    midpoint: 10.5,
+    hasSweep: true,
+    sweepPrice: 12,
+    fvg: { top: 11, bottom: 10, midpoint: 10.5 },
+    bosCandleIndex: 2,
+    tapCount: 0,
+    isMitigated: false,
+    isSpent: true,
+    isValid: false,
+  };
+
+  it("does not promote a failed OB without a close through its boundary", () => {
+    const candles = [
+      failedBearishOB.candle,
+      ohlc(2, 11, 12, 10, 11),
+      ohlc(3, 11, 11.5, 9.5, 10),
+    ];
+    expect(detectBreakersAndIFVG(candles, "LONG", [failedBearishOB]).breakers).toHaveLength(0);
+  });
+
+  it("does not promote a failed OB until a post-break retest rejects the zone", () => {
+    const candles = [
+      failedBearishOB.candle,
+      ohlc(2, 12, 13, 11.5, 12.5),
+      ohlc(3, 12.5, 14, 12.1, 13.5),
+    ];
+    expect(detectBreakersAndIFVG(candles, "LONG", [failedBearishOB]).breakers).toHaveLength(0);
+  });
+
+  it("confirms a bullish breaker only after close-through and opposite-side retest", () => {
+    const candles = [
+      failedBearishOB.candle,
+      ohlc(2, 12, 13, 11.5, 12.5),
+      ohlc(3, 12.5, 13, 11.8, 12.6),
+    ];
+    const result = detectBreakersAndIFVG(candles, "LONG", [failedBearishOB]);
+    expect(result.breakers).toHaveLength(1);
+    expect(result.breakers[0]).toMatchObject({
+      direction: "LONG",
+      high: 12,
+      low: 9,
+      flippedAtTs: 2,
+    });
   });
 });
