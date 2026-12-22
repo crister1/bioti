@@ -672,22 +672,20 @@ export function estimatedSpread(price: number, symbol?: string, assetType?: stri
 export const spreadBuffer = (spread: number) => spread * 1.5;
 
 /**
- * Route 1 (A/B): 2.0 × ATR(MTF). Route 2 (C/D): 1.8 × ATR(LTF). Plus the spread buffer.
+ * Route 1 (A/B): 2.5 × ATR(LTF). Route 2 (C/D): 2.3 × ATR(LTF). Plus the spread buffer.
  */
 export function riskBuffer(matrix: TimeframeMatrix, ltf: Candle[], mtf: Candle[], spread: number): { atrBuffer: number; atrReference: number; atrTimeframe: Timeframe; total: number; route: 1 | 2 } {
   if (!Number.isFinite(spread) || spread < 0) {
     throw new Error("Cannot construct structural stop: spread must be finite and non-negative");
   }
   const route1 = matrix.name === "A" || matrix.name === "B";
-  const mtfAtr = route1 ? atr(mtf, 14) : 0;
-  const useMtfAtr = route1 && Number.isFinite(mtfAtr) && mtfAtr > 0;
-  const ltfAtr = useMtfAtr ? 0 : atr(ltf, 14);
-  const atrReference = useMtfAtr ? mtfAtr : ltfAtr;
-  const atrTimeframe = useMtfAtr ? matrix.mtf : matrix.ltf;
+  // Both matrix routes use the native LTF ATR for stop-loss distance.
+  const atrReference = atr(ltf, 14);
+  const atrTimeframe = matrix.ltf;
   if (!(atrReference > 0) || !Number.isFinite(atrReference)) {
     throw new Error("Cannot construct structural stop: no valid positive ATR on the routed or fallback timeframe");
   }
-  const atrBuffer = (route1 ? 2.0 : 1.8) * atrReference;
+  const atrBuffer = (route1 ? 2.5 : 2.3) * atrReference;
   const total = atrBuffer + spreadBuffer(spread);
   if (!(total > 0) || !Number.isFinite(total)) {
     throw new Error("Cannot construct structural stop: calculated risk buffer is invalid");
