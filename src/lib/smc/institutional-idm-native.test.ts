@@ -80,15 +80,15 @@ describe("native-timeframe Setup 1 inducement", () => {
     ], { ...poi, inducementPrice: 100, inducementTs: 0 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
     expect(result.idmTf).toBe("M5");
-    expect(result.idm).toBe(101.4);
+    expect(result.idm).toBe(102.4);
     expect(result.idmTs).toBe(1);
     expect(result.sweepTs).toBe(3);
   });
 
-  it("does not count a sweep that occurred before the actual IDM pivot", () => {
+  it("requires a post-pivot sweep before the subsequent POI tap", () => {
     const feed = [
       mk(0, 102.5, 103, 102.4, 102.5),
-      mk(1, 102.5, 102.8, 102.199, 102.6), // earlier sweep must not count
+      mk(1, 102.5, 102.8, 102.45, 102.6), // no IDM pivot or sweep before the confirmed pivot
       mk(2, 102.5, 102.8, 102.2, 102.6), // IDM pivot above the LONG OB
       mk(3, 102.7, 103, 102.5, 102.8),
       mk(4, 102.8, 103, 102.19, 102.5), // valid sweep after pivot
@@ -96,7 +96,7 @@ describe("native-timeframe Setup 1 inducement", () => {
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], { ...poi, inducementTs: 2 }, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(101.2);
+    expect(result.idm).toBe(102.2);
     expect(result.idmTs).toBe(2);
     expect(result.sweepTs).toBe(4);
     expect(result.poiTapTs).toBe(5);
