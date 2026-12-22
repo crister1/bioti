@@ -69,7 +69,7 @@ export function isFvgMitigated(
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
  * 2. Unmitigated 3-Candle FVG (Displacement Imbalance)
  * 3. Body-Close BOS
- * 4. Single-Tap Exhaustion Rule (1st tap valid, 2nd tap spent)
+ * 4. Source-timeframe boundary invalidation; repeated taps remain active until execution consumption.
  */
 export function detectInstitutionalOBs(candles: Candle[], direction: Direction): InstitutionalOB[] {
   const obs: InstitutionalOB[] = [];
