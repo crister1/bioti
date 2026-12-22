@@ -185,10 +185,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
       label: "Protected Low",
     };
     const feed = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // internal IDM pivot, well away from Entry A
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.19, 101.7), // strict sweep of the IDM
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // IDM swing low above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // strict sweep of the IDM
       mk(4, 101.8, 102.1, 101.5, 101.9), // later POI tap
     ];
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poiWithoutEntryAnchoredIdm, "LONG");
@@ -268,10 +268,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
   });
   it("finds a valid instructional IDM pivot formed more than 12 bars after the POI origin", () => {
     const feed = Array.from({ length: 16 }, (_, i) =>
-      mk(i, 101.8, 102, 101.6, 101.8)
+      mk(i, 102.8, 103, 102.5, 102.8)
     );
-    feed[13] = mk(13, 101.5, 101.9, 101.2, 101.6); // late internal IDM pivot
-    feed[14] = mk(14, 101.8, 102, 101.19, 101.7); // strict sweep
+    feed[13] = mk(13, 102.5, 102.9, 102.2, 102.6); // late IDM above the LONG OB
+    feed[14] = mk(14, 102.4, 102.6, 102.19, 102.3); // strict sweep
     feed[15] = mk(15, 101.8, 102.1, 101.5, 101.9); // later POI tap
     const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
@@ -283,17 +283,17 @@ describe("Setup 1 and protected-level Setup 2", () => {
 
   it("uses each native timeframe's own internal IDM instead of reusing an HTF pivot", () => {
     const mtf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.5, 101.9, 101.2, 101.6), // MTF IDM = 101.2
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.21, 101.7), // no MTF sweep
-      mk(4, 101.8, 102.1, 101.5, 101.9),
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // MTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.21, 102.7), // no MTF sweep
+      mk(4, 102.8, 103, 102.5, 102.9),
     ];
     const ltf = [
-      mk(0, 101.8, 102, 101.6, 101.8),
-      mk(1, 101.6, 101.9, 101.4, 101.6), // LTF IDM = 101.4
-      mk(2, 101.7, 102.1, 101.5, 101.9),
-      mk(3, 101.8, 102.0, 101.3999, 101.7), // sweep LTF IDM only
+      mk(0, 102.8, 103, 102.5, 102.8),
+      mk(1, 102.6, 102.9, 102.4, 102.6), // LTF IDM above the LONG OB
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.8, 103, 102.3999, 102.7), // sweep LTF IDM only
       mk(4, 101.8, 102.1, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([
@@ -309,10 +309,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
 
   it("accepts Setup 1 only when the IDM is swept by at least 0.1 pip with a POI wick tap", () => {
     const validFeed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 100, 101.7),      // inducement pivot
-      mk(2, 101.8, 102.5, 100.5, 102.2),
-      mk(3, 101.8, 102.5, 99.999, 102.2), // inducement sweep
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.2, 102.6),      // inducement pivot above the OB
+      mk(2, 102.8, 103, 102.5, 102.7),
+      mk(3, 102.8, 103, 102.1999, 102.5), // inducement sweep
       mk(4, 101.8, 102.2, 101.5, 101.9),  // later POI interaction
     ];
     const valid = evaluateSetup1([{ tf: "M5", candles: validFeed }], poi, "LONG");
@@ -322,10 +322,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(valid.poiTapTs).toBe(4);
 
     const shallowFeed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 100, 101.7),
-      mk(2, 101.8, 102, 100.5, 101.7),
-      mk(3, 101.8, 102.5, 99.9995, 102.2),
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.2, 102.6),
+      mk(2, 102.8, 103, 102.5, 102.7),
+      mk(3, 102.8, 103, 102.1995, 102.5),
       mk(4, 101.8, 102.2, 101.5, 101.9),
     ];
     expect(evaluateSetup1([{ tf: "M5", candles: shallowFeed }], poi, "LONG").state).toBe("TRACKING");
@@ -334,10 +334,10 @@ describe("Setup 1 and protected-level Setup 2", () => {
   it("does not reuse a liquidity sweep that occurred before the actual IDM pivot", () => {
     const timestampedPoi: POI = { ...poi, inducementTs: 2 };
     const feed = [
-      mk(0, 101.5, 102, 101, 101.5),
-      mk(1, 101.5, 102, 99.999, 101.7), // earlier sweep must not count
-      mk(2, 101.5, 102, 100, 101.6),    // IDM pivot
-      mk(3, 101.8, 102.5, 99.999, 102.2), // valid later sweep
+      mk(0, 102.5, 103, 102.4, 102.5),
+      mk(1, 102.5, 102.8, 102.199, 102.6), // earlier sweep must not count
+      mk(2, 102.5, 102.8, 102.2, 102.6),    // IDM pivot
+      mk(3, 102.8, 103, 102.199, 102.5), // valid later sweep
       mk(4, 101.8, 102.2, 101.5, 101.9), // subsequent POI tap
     ];
     const result = evaluateSetup1([{ tf: "M5", candles: feed }], timestampedPoi, "LONG");
