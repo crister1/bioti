@@ -123,12 +123,7 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
-  /**
-   * Live cards hide a qualified setup once price has walked more than 3x ATR away from the
-   * OB mean — it is no longer actionable on screen. A historical sweep must NOT apply that
-   * filter: it verifies reachability directly by requiring the OB mean to be traded through
-   * inside the fill window. Set false from the backtester only.
-   */
+  /** Legacy compatibility flag. POI distance no longer rejects setups. */
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
@@ -168,10 +163,9 @@ function setBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
   }
 }
 
-export function isPoiInReach(entry: number, price: number, atr14: number, requirePoiReach = true): boolean {
-  if (!requirePoiReach) return true;
-  const entryReach = Math.abs(entry - price);
-  return atr14 > 0 ? entryReach <= atr14 * 3.0 : true;
+/** POI distance is diagnostic only; it must never reject an otherwise valid setup. */
+export function isPoiInReach(_entry: number, _price: number, _atr14: number, _requirePoiReach = true): boolean {
+  return true;
 }
 
 export function passesLoadingZoneGate(
@@ -180,7 +174,9 @@ export function passesLoadingZoneGate(
   poiInReach: boolean,
   requirePoiReach = true,
 ): boolean {
-  return setupReady && (tapped || poiInReach) && (!requirePoiReach || poiInReach);
+  // Distance from the POI is not an eligibility rule. Keep setup readiness and
+  // the existing tap/reach interface for callers, but never reject on ATR distance.
+  return setupReady && (tapped || poiInReach || !requirePoiReach);
 }
 
 export function isPremiumDiscountAligned(
@@ -911,8 +907,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const killzone = detectKillzone(last.ts);
 
-    // Striking distance for execution: once tapped, measure reach against the executable entry (entryB);
-  // otherwise measure reach against the POI midpoint.
+    // Keep distance as a diagnostic only; it does not qualify or reject a setup.
   const strikingLevel = tapped ? entryB : poi.ob.mid;
   const liveEntryReach = Math.abs(strikingLevel - last.close);
   const liveInReach = isPoiInReach(strikingLevel, last.close, atr14, input.requirePoiReach !== false);
