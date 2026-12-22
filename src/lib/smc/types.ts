@@ -285,6 +285,14 @@ export interface AnalysisResult {
     spreadBuffer: number;
     totalBuffer: number;
     protectedLevel?: number;
+    protectedLevelTs?: number;
+    protectedLevelIndex?: number;
+    protectedLevelAgeBars?: number;
+    protectedLevelTimeframe?: string;
+    poiOriginTs?: number;
+    protectedLevelAfterPoi?: boolean;
+    protectedLevelDistanceFromPoi?: number;
+    protectedLevelDistanceFromEntry?: number;
     stopBeyondProtectedLevel: boolean | null;
     stopDistanceFromProtectedLevel?: number;
   };
