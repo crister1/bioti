@@ -518,3 +518,53 @@ describe("confirmed breaker role reversal", () => {
     });
   });
 });
+
+
+describe("Breaker Block structural POI candidates", () => {
+  it("includes only confirmed role-reversal breakers when failed OB evidence is supplied", () => {
+    const failedBearishOB = {
+      id: "OB_BEAR_CANDIDATE",
+      direction: "SHORT" as const,
+      candle: ohlc(1, 10, 12, 9, 11),
+      high: 12,
+      low: 9,
+      open: 10,
+      close: 11,
+      midpoint: 10.5,
+      hasSweep: true,
+      sweepPrice: 12,
+      fvg: { top: 11, bottom: 10, midpoint: 10.5 },
+      bosCandleIndex: 1,
+      tapCount: 0,
+      isMitigated: false,
+      isSpent: true,
+      isValid: false,
+    };
+    const candles = [
+      failedBearishOB.candle,
+      ohlc(2, 12, 13, 11.5, 12.5),
+      ohlc(3, 12.5, 13, 11.8, 12.6),
+    ];
+    const candidates = detectStructuralPOICandidates(candles, "LONG", [failedBearishOB]);
+    const breakers = candidates.filter((candidate) => candidate.kind === "BREAKER_BLOCK");
+    expect(breakers).toHaveLength(1);
+    expect(breakers[0]).toMatchObject({
+      kind: "BREAKER_BLOCK",
+      direction: "LONG",
+      high: 12,
+      low: 9,
+      ts: 2,
+    });
+  });
+
+  it("does not invent a Breaker Block without failed-OB evidence", () => {
+    const candles = [
+      ohlc(1, 10, 12, 9, 11),
+      ohlc(2, 12, 13, 11.5, 12.5),
+      ohlc(3, 12.5, 13, 11.8, 12.6),
+    ];
+    expect(detectStructuralPOICandidates(candles, "LONG").some(
+      (candidate) => candidate.kind === "BREAKER_BLOCK",
+    )).toBe(false);
+  });
+});

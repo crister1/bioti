@@ -1,6 +1,8 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
 import { bestZone, detectSMCZones, type SMCZone } from "./zones";
 import { detectSupplyDemandZones, type SupplyDemandZone } from "./supply-demand";
+import { detectBreakersAndIFVG } from "./institutional-zones";
+import type { BreakerBlock, InstitutionalOB } from "./institutional-types";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -212,7 +214,8 @@ export type StructuralPOICandidate =
   | { id: string; kind: "ORDER_BLOCK"; direction: Direction; high: number; low: number; ts: number; zone: SMCZone }
   | { id: string; kind: "MITIGATION_BLOCK"; direction: Direction; high: number; low: number; ts: number; block: MitigationBlock }
   | { id: string; kind: "FVG"; direction: Direction; high: number; low: number; ts: number; gap: IndependentFVG }
-  | { id: string; kind: "SUPPLY_DEMAND"; direction: Direction; high: number; low: number; ts: number; zone: SupplyDemandZone };
+  | { id: string; kind: "SUPPLY_DEMAND"; direction: Direction; high: number; low: number; ts: number; zone: SupplyDemandZone }
+  | { id: string; kind: "BREAKER_BLOCK"; direction: Direction; high: number; low: number; ts: number; block: BreakerBlock };
 
 /** Collect all currently valid structural OB and standalone FVG candidates.
  * Tapped candidates remain present; invalidated candidates are excluded.
@@ -220,6 +223,7 @@ export type StructuralPOICandidate =
 export function detectStructuralPOICandidates(
   candles: Candle[],
   direction: Direction,
+  failedOrderBlocks: InstitutionalOB[] = [],
 ): StructuralPOICandidate[] {
   const orderBlocks: StructuralPOICandidate[] = detectOrderBlocks(candles, direction).map((zone) => ({
     id: `OB_${direction}_${zone.ts}_${zone.startIndex}`,
@@ -250,6 +254,15 @@ export function detectStructuralPOICandidates(
       ts: zone.ts,
       zone,
     }));
+  const breakers: StructuralPOICandidate[] = detectBreakersAndIFVG(candles, direction, failedOrderBlocks).breakers.map((block) => ({
+    id: block.id,
+    kind: "BREAKER_BLOCK",
+    direction,
+    high: block.high,
+    low: block.low,
+    ts: block.flippedAtTs,
+    block,
+  }));
   const fvgs: StructuralPOICandidate[] = detectFVGs(candles, direction)
     .filter((gap) => !gap.invalidated)
     .map((gap) => ({
@@ -261,5 +274,5 @@ export function detectStructuralPOICandidates(
       ts: gap.ts,
       gap,
     }));
-  return [...orderBlocks, ...mitigationBlocks, ...fvgs, ...supplyDemand].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
+  return [...orderBlocks, ...mitigationBlocks, ...fvgs, ...supplyDemand, ...breakers].sort((a, b) => a.ts - b.ts || a.kind.localeCompare(b.kind));
 }
