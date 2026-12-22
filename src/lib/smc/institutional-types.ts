@@ -22,7 +22,7 @@ export interface InstitutionalOB {
   bosCandleIndex: number;
   tapCount: number;
   isMitigated: boolean;
-  isSpent: boolean; // Spent after second distinct tap or Rule 6 invalidation
+  isSpent: boolean; // Invalidated by source-timeframe close beyond boundary; execution consumption is separate
   isValid: boolean;
   invalidationReason?: string;
 }
