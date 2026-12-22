@@ -292,7 +292,7 @@ function AnalysisPage() {
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confluence tier: <span className={analysis.confluence.total >= 70 ? "text-bull" : analysis.confluence.total >= 50 ? "text-warn" : "text-bear"}>{analysis.confluence.total >= 70 ? "QUALIFIED" : analysis.confluence.total >= 50 ? "DEVELOPING" : "LOW"}</span></span>
+             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC PASSED" : "CORE SMC FAILED"}</span></span>
         </div>
       </div>
 

@@ -433,7 +433,7 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
               <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
-              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Trigger ≥70</span>
+              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Core SMC gate</span>
               <span className="text-muted-foreground">· {analysis.fibZone}</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
@@ -544,11 +544,11 @@ function ChartPage() {
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
                 {backtest.coreSMCShadow && <div className="mt-2 rounded border border-dashed p-2">
-                  <p className="font-medium text-foreground">Core SMC-only pass · 35-point Core module (Strict execution rules)</p>
+                  <p className="font-medium text-foreground">Core SMC qualification diagnostic · 35-point Core module</p>
                   <p>Core SMC-passing evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
                   <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
                   <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
-                  <p className="text-xs text-muted-foreground">Experimental backtest only. Supplemental module points are ignored for this pass; normal Strict/Frequency qualification and live scanning remain unchanged.</p>
+                  <p className="text-xs text-muted-foreground">Core SMC is the qualification gate for Strict/Frequency and live scanning. Supplemental module points remain diagnostic only.</p>
                 </div>}
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
