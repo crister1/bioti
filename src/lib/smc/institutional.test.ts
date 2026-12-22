@@ -17,7 +17,7 @@ vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
   return { ...actual, processSMCStream: vi.fn() };
 });
-import { isEntryPriceTouched, isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
+import { hasProtectedLevelSweepEvidence, isEntryPriceTouched, isPoiInReach, isPremiumDiscountAligned, passesLoadingZoneGate, resolveLtfEntryLevels } from "./pipeline";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -170,6 +170,20 @@ describe("Entry-touch-gated PD", () => {
     expect(isEntryPriceTouched(mk(1, 101, 102, 100, 101), 100.5)).toBe(true);
     expect(isEntryPriceTouched(mk(2, 101, 102, 100.6, 101), 100.5)).toBe(false);
     expect(isEntryPriceTouched(mk(3, 101, 102, 100, 101), 0)).toBe(false);
+  });
+});
+
+describe("Protected-level liquidity sweep checklist evidence", () => {
+  it("accepts only a direction-matched protected level that swept, reclaimed and then broke structure", () => {
+    const protectedLow = {
+      price: 90, index: 10, ts: 10, side: "LOW" as const,
+      tag: "PROTECTED_LOW" as const, idmTarget: false,
+      sweptPoolPrice: 92, rejectionIndex: 11, bosIndex: 14,
+    };
+    expect(hasProtectedLevelSweepEvidence(protectedLow, "LONG")).toBe(true);
+    expect(hasProtectedLevelSweepEvidence({ ...protectedLow, sweptPoolPrice: 89 }, "LONG")).toBe(false);
+    expect(hasProtectedLevelSweepEvidence({ ...protectedLow, bosIndex: 11 }, "LONG")).toBe(false);
+    expect(hasProtectedLevelSweepEvidence(undefined, "LONG")).toBe(false);
   });
 });
 
