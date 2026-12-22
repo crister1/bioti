@@ -119,11 +119,11 @@ describe("POI zone tap and full-boundary lifecycle", () => {
     const tapped = detectSMCZones(zoneFixture(true, 9)).zones.find((zone) => zone.direction === "LONG");
     expect(tapped?.tapped).toBe(true);
     expect(tapped?.mid).toBe(9);
-    expect(tapped?.invalidated).toBe(false); // close exactly at midpoint is not beyond it
+    expect(tapped?.invalidated).toBe(false); // close remains within the full zone
     expect(bestZone(zoneFixture(true, 9), "LONG")?.tapped).toBe(true);
 
     const stillValid = detectSMCZones(zoneFixture(true, 8.99)).zones.find((zone) => zone.direction === "LONG");
-    expect(stillValid?.invalidated).toBe(false); // below midpoint, but still inside full zone
+    expect(stillValid?.invalidated).toBe(false); // below the body midpoint, but inside full zone
 
     const invalidated = detectSMCZones(zoneFixture(true, 8.19)).zones.find((zone) => zone.direction === "LONG");
     expect(invalidated?.invalidated).toBe(true);
