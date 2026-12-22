@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assessObLifecycle, detectInstitutionalOBs, isFvgMitigated } from "./institutional-zones";
+import { bestZone, detectSMCZones } from "./zones";
 import type { Candle } from "./types";
 
 const candle = (ts: number, high: number, low: number, close: number): Candle => ({
@@ -255,5 +256,35 @@ describe("institutional OB freshness and confirmation chronology", () => {
   it("counts a touch of the bearish FVG lower boundary as mitigation", () => {
     const candles = [ohlc(1, 103, 105, 101, 104)];
     expect(isFvgMitigated(candles, 0, 108, 105)).toBe(true);
+  });
+});
+
+
+describe("SMC zone full-boundary lifecycle", () => {
+  const zoneFixture = (lastClose: number): Candle[] => [
+    ohlc(0, 9.0, 9.5, 8.5, 9.0),
+    ohlc(1, 9.2, 9.8, 8.7, 9.5),
+    ohlc(2, 9.5, 10.0, 8.1, 9.4),
+    ohlc(3, 9.3, 9.7, 8.6, 9.1),
+    ohlc(4, 9.1, 9.8, 8.2, 8.5),
+    ohlc(5, 10.0, 10.8, 9.9, 10.5),
+    ohlc(6, 10.5, 10.9, 10.1, 10.8),
+    ohlc(7, 9.0, 10.2, Math.min(8.7, lastClose - 0.01), lastClose),
+    ohlc(8, 10.1, 10.15, 10.05, 10.1),
+    ohlc(9, 10.1, 10.15, 10.05, 10.1),
+  ];
+
+  it("keeps a tapped zone valid while closes remain inside its full wick-to-wick range", () => {
+    const tapped = detectSMCZones(zoneFixture(9)).zones.find((zone) => zone.direction === "LONG");
+    expect(tapped?.tapped).toBe(true);
+    expect(tapped?.invalidated).toBe(false);
+    expect(bestZone(zoneFixture(9), "LONG")?.tapped).toBe(true);
+
+    const belowBodyMidpoint = detectSMCZones(zoneFixture(8.99)).zones.find((zone) => zone.direction === "LONG");
+    expect(belowBodyMidpoint?.invalidated).toBe(false);
+
+    const beyondFullBoundary = detectSMCZones(zoneFixture(8.09)).zones.find((zone) => zone.direction === "LONG");
+    expect(beyondFullBoundary?.invalidated).toBe(true);
+    expect(bestZone(zoneFixture(8.09), "LONG")).toBeNull();
   });
 });
