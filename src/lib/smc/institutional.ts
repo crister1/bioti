@@ -411,6 +411,7 @@ export function evaluateSetup1(
   idmFeeds: { tf: string; candles: Candle[] }[],
   poi: POI,
   direction: Direction,
+  macroRange?: { high: number; low: number },
 ): Setup1Result {
   if (
     poi.status !== "VALID_PROTECTED" ||
@@ -425,6 +426,13 @@ export function evaluateSetup1(
   if (!(poiLow <= poiHigh) || !Number.isFinite(poiLow) || !Number.isFinite(poiHigh)) {
     return { state: "TRACKING", detail: "invalid POI bounds" };
   }
+  const validMacroRange = macroRange != null &&
+    Number.isFinite(macroRange.high) && Number.isFinite(macroRange.low) &&
+    macroRange.high > macroRange.low && macroRange.low > 0;
+  if (!validMacroRange) {
+    return { state: "TRACKING", detail: "waiting for valid macro dealing range for inducement classification" };
+  }
+  const macroEquilibrium = macroRange!.low + (macroRange!.high - macroRange!.low) * 0.5;
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for IDM pullback sweep and POI tap" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
@@ -450,6 +458,12 @@ export function evaluateSetup1(
       if (!isIdm) continue;
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;
+      // Directional inducement must be located in the existing broader macro
+      // dealing range: LONG swing lows in discount, SHORT swing highs in premium.
+      const inRequiredMacroZone = direction === "LONG"
+        ? idm < macroEquilibrium
+        : idm > macroEquilibrium;
+      if (!inRequiredMacroZone) continue;
       let sweepTs: number | undefined;
       for (let i = pivotIdx + 1; i < c.length; i++) {
         const bar = c[i], wick = direction === "LONG" ? bar.low : bar.high;
