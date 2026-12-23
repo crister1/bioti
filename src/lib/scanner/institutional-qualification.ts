@@ -5,11 +5,11 @@
  * completed trades, positive net expectancy, profit factor above 1, and a
  * 95% Wilson lower confidence bound of at least 90% for net-positive outcomes.
  *
- * Thirty-six consecutive net-positive trades is the smallest sample that can
+ * Thirty-five consecutive net-positive trades is the smallest sample that can
  * satisfy the 90% lower-bound requirement. This is a validation gate, not a
  * promise of future performance or a claim that the strategy itself is 90%.
  */
-export const INSTITUTIONAL_MIN_VALIDATION_TRADES = 36;
+export const INSTITUTIONAL_MIN_VALIDATION_TRADES = 35;
 export const INSTITUTIONAL_TARGET_WIN_RATE = 90;
 export const INSTITUTIONAL_MIN_WIN_RATE_LOWER_BOUND = 0.9;
 
