@@ -160,9 +160,45 @@ function ChartPage() {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
         if (analysis.dealingRange) {
-          series.createPriceLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "HTF Range High" });
-          series.createPriceLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 2, lineStyle: 2, title: "HTF Equilibrium" });
-          series.createPriceLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "HTF Range Low" });
+          // Show the complete structural dealing range as a price-area rectangle.
+          // The equilibrium splits the range into premium (upper half) and
+          // discount (lower half); it is not represented by three unrelated lines.
+          const highY = series.priceToCoordinate(analysis.dealingRange.high);
+          const equilibriumY = series.priceToCoordinate(analysis.dealingRange.equilibrium);
+          const lowY = series.priceToCoordinate(analysis.dealingRange.low);
+          if (highY != null && equilibriumY != null && lowY != null && highY < lowY) {
+            chartRef.current.style.position = "relative";
+            const rangeLayer = document.createElement("div");
+            rangeLayer.style.position = "absolute";
+            rangeLayer.style.left = "0";
+            rangeLayer.style.top = "0";
+            rangeLayer.style.width = `${c.timeScale().width()}px`;
+            rangeLayer.style.height = "360px";
+            rangeLayer.style.pointerEvents = "none";
+            rangeLayer.style.zIndex = "2";
+
+            const premium = document.createElement("div");
+            premium.style.position = "absolute";
+            premium.style.left = "0";
+            premium.style.right = "0";
+            premium.style.top = `${highY}px`;
+            premium.style.height = `${Math.max(0, equilibriumY - highY)}px`;
+            premium.style.background = "rgba(249, 115, 22, 0.10)";
+            premium.style.borderTop = "1px solid rgba(249, 115, 22, 0.75)";
+            premium.style.borderBottom = "1px dashed rgba(167, 139, 250, 0.85)";
+
+            const discount = document.createElement("div");
+            discount.style.position = "absolute";
+            discount.style.left = "0";
+            discount.style.right = "0";
+            discount.style.top = `${equilibriumY}px`;
+            discount.style.height = `${Math.max(0, lowY - equilibriumY)}px`;
+            discount.style.background = "rgba(6, 182, 212, 0.10)";
+            discount.style.borderBottom = "1px solid rgba(6, 182, 212, 0.75)";
+
+            rangeLayer.append(premium, discount);
+            chartRef.current.appendChild(rangeLayer);
+          }
         }
       }
       c.timeScale().fitContent();
