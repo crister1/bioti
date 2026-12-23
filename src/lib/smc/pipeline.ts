@@ -603,8 +603,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
   const choch = profileStage(input, "chochDirectional", () =>
     detectCHoCH(ltfCandles, direction, mode, poiChochContext));
-  // Setup 1 SCOB can substitute for CHoCH only when confirmed LTF structure aligns with the POI.
-  const ltfStructuralBias = profileStage(input, "ltfStructuralBias", () => structuralBias(ltfCandles, matrix.ltf));
+  // SCOB is an entry trigger, never a substitute for POI-anchored CHoCH.
+  // Every setup must complete the same directional, post-sweep POI confirmation.
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
   const latestChoch = profileStage(input, "chochLatestBothDirections", () =>
@@ -707,8 +707,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (setupReady && conservativeObTappedForChoch && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
       ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTappedForScob && !setup2PoiInvalidated &&
-      (chochQualified || (setupModel === "SETUP_1_INDUCED_OB" && ltfStructuralBias.dir === poi.ob.direction)) &&
+  } else if (setupReady && conservativeObTappedForScob && chochQualified && !setup2PoiInvalidated &&
       (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
     ltfTrigger = "SCOB";
   }
