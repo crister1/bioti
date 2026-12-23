@@ -27,12 +27,10 @@ export function externalPoolWasAlreadySwept(
 }
 
 /**
- * Setup 2 only: qualify a protected HTF extreme after it raids either:
- * - a confirmed external HTF swing (the prior 20-bar dealing-range extreme), or
- * - an established equal-high/equal-low pool made from at least two confirmed pivots.
- *
- * The raid must reject back inside within three HTF candles and then produce a body-close
- * BOS beyond the nearest opposing confirmed pivot. Unswept BOS origins are never promoted.
+ * Qualify protected HTF extremes against the complete supplied matrix-HTF history.
+ * A protected LL/HH must raid a still-unswept external swing or established equal pool,
+ * reclaim that pool, then produce a body-close BOS beyond the nearest opposing pivot.
+ * There is no fixed history window or reclaim timeout.
  */
 export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLevels {
   const out: ProtectedLevels = { engineered: [] };
