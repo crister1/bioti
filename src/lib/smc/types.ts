@@ -220,7 +220,7 @@ export interface AnalysisResult {
   setupQuality: SetupQuality;
   /** Contextual market regime; never used as a trade-direction or eligibility gate. */
   marketRegime: MarketRegime;
-  /** Legacy heuristic retained for compatibility; not an empirical win probability. */
+  /** Deprecated compatibility field; always zero. Use empiricalCalibration instead. */
   winRateProjection: number;
   criticalFilterFailed: boolean;
   failureReasons: string[];
