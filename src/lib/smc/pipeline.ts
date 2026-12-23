@@ -20,7 +20,7 @@ import {
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveProtectedExternalDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -469,7 +469,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
         )),
       },
-      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
+      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length > 0 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
@@ -511,7 +511,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
   const setup1MacroRange = { high: macroHigh, low: macroLow };
   const extRange = (c?: Candle[]) => {
-    if (!c || c.length < 30) return undefined;
+    if (!c || c.length === 0) return undefined;
     const r = pdArrayFor(matrix.htf, c);
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
@@ -832,25 +832,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
-  // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
-  // Protected pivots are paired directionally; unrelated or out-of-order levels
-  // must not silently become a dealing range.
-  // The valid dealing range is always the matrix HTF external-low → external-high.
-  // Protected pivots, internal BOS legs, and Trade 2 re-entry legs are not substitutes
-  // for the external range used to calculate premium, equilibrium, discount and OTE.
-  const externalRange = resolveDealingRangeBounds(
-    direction, last.close, undefined, undefined, macroHigh, macroLow,
+  // ---- Premium / discount & Dealing Range: matrix-native protected external range ----
+  // Each matrix validates its own native HTF history. LONG is anchored to the
+  // protected sell-side raid (LL -> reclaim -> bullish body-close BOS); SHORT
+  // is anchored to the protected buy-side raid (HH -> reclaim -> bearish body-close BOS).
+  // The opposite boundary is the external extreme from that same complete HTF feed.
+  // Internal swings, internal BOS legs and continuation legs never replace either edge.
+  const protectedAnchor = direction === "LONG"
+    ? structure.extLevels.protectedLow
+    : structure.extLevels.protectedHigh;
+  const activeRange = resolveProtectedExternalDealingRangeBounds(
+    direction, last.close, protectedAnchor, macroHigh, macroLow,
   );
-  const observedRange = externalRange ??
-    resolveObservedDealingRangeBounds(last.close, fibSource, NaN, NaN);
-  const activeRange = observedRange;
-  if (!activeRange) {
-    throw new DealingRangeUnavailableError();
-  }
-  let swingHigh = activeRange.high;
-  let swingLow = activeRange.low;
-  let pdSource = activeRange.source;
+  if (!activeRange) throw new DealingRangeUnavailableError();
+  const swingHigh = activeRange.high;
+  const swingLow = activeRange.low;
+  const pdSource = activeRange.source;
 
 
   // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate

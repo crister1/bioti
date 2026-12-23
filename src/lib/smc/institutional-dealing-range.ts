@@ -132,6 +132,27 @@ export interface ContinuationReentryDealingRangeBounds extends DealingRangeBound
 }
 
 /**
+ * Resolve the full external top-to-bottom PD range around the directional
+ * protected HTF raid. LONG anchors the bottom to a protected LL; SHORT anchors
+ * the top to a protected HH. The opposite edge remains the external HTF extreme.
+ */
+export function resolveProtectedExternalDealingRangeBounds(
+  direction: Direction,
+  currentPrice: number,
+  protectedLevel: { price: number } | undefined,
+  externalHigh: number,
+  externalLow: number,
+): DealingRangeBounds | null {
+  if (!protectedLevel || !Number.isFinite(protectedLevel.price) ||
+      !Number.isFinite(currentPrice) || currentPrice <= 0 ||
+      !Number.isFinite(externalHigh) || !Number.isFinite(externalLow)) return null;
+  const high = direction === "LONG" ? externalHigh : protectedLevel.price;
+  const low = direction === "LONG" ? protectedLevel.price : externalLow;
+  if (!(high > low) || low <= 0 || currentPrice < low || currentPrice > high) return null;
+  return { high, low, source: "protected structural range" };
+}
+
+/**
  * Resolve a directionally coherent dealing range.
  * Protected pivots must be confirmed, correctly ordered for the setup direction,
  * contain current price, and have finite positive prices. Otherwise use the
