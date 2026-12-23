@@ -3,7 +3,7 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
-import { fibLevel, fibZone, validFibEntry } from "./fib";
+import { fibLevel, fibZone } from "./fib";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
@@ -26,7 +26,7 @@ import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
-import { checkDirectionalFibZone, evaluateFirstPostBosLiquiditySweep, findFirstPoiEngulfingEntry } from "./strategy-rules";
+import { checkDirectionalFibZone, evaluateFirstPostBosLiquiditySweep, findFirstPoiEngulfingEntry, resolveDirectionalSwingRange } from "./strategy-rules";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -705,8 +705,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const engulfingEntry = chochQualified
     ? findFirstPoiEngulfingEntry(ltfCandles, direction, poi.ob.high, poi.ob.low, choch.index ?? ltfCandles.length)
     : null;
+  // The execution timeframe must independently establish its own confirmed
+  // external swing range; HTF premium/discount cannot stand in for LTF location.
+  const ltfExternalRange = resolveDirectionalSwingRange(ltfCandles, direction);
+  const ltfFibCheck = ltfExternalRange
+    ? checkDirectionalFibZone(last.close, ltfExternalRange.high, ltfExternalRange.low, direction)
+    : null;
   const strategyExecutionReady = postBosLiquidity.swept &&
-    poiExternalLiquidity.length === 0 && engulfingEntry != null;
+    poiExternalLiquidity.length === 0 && engulfingEntry != null && ltfFibCheck?.valid === true;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -933,7 +939,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
   const tp2 = externalTargetValid ? externalTarget : selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
-  const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
+  const tp2Source = externalTargetValid ? "DEALING_RANGE" as const : selectedTarget?.source ?? "ATR_FALLBACK";
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
   const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
@@ -1035,6 +1041,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       label: direction === "LONG" ? "First post-BOS SSL sweep" : "First post-BOS BSL sweep",
       passed: postBosLiquidity.swept,
       detail: postBosLiquidity.detail,
+    },
+    {
+      key: "ltf_fib_position",
+      label: direction === "LONG" ? "LTF price in discount (<30%)" : "LTF price in premium (>70%)",
+      passed: ltfFibCheck?.valid === true,
+      detail: ltfFibCheck
+        ? `LTF external range ${ltfExternalRange!.low}–${ltfExternalRange!.high} · current ${(ltfFibCheck.level * 100).toFixed(1)}% · required ${direction === "LONG" ? "<30%" : ">70%"}`
+        : "No confirmed LTF external swing range containing current price",
     },
     {
       key: "poi_external_liquidity",
@@ -1168,6 +1182,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? "Both current price and the executable entry must be below 30% of the external dealing range"
     : "Both current price and the executable entry must be above 70% of the external dealing range");
   if (!postBosLiquidity.swept) failureReasons.push(postBosLiquidity.detail);
+  if (ltfFibCheck?.valid !== true) failureReasons.push("LTF current price has not reached the required 30% discount / 70% premium zone");
   if (poiExternalLiquidity.length > 0) failureReasons.push(`${poiExternalLiquidity.length} unswept opposing liquidity pool(s) remain beyond the POI`);
   if (!engulfingEntry) failureReasons.push("Waiting for the first POI-engulfing candle and its exact 50% entry");
   if (!externalTargetValid) failureReasons.push("No valid external structural take-profit target");
