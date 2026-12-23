@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, resolveProtectedExternalDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 
 describe("resolveDealingRangeBounds", () => {
   const high = { price: 120, index: 20, ts: 2000 };
@@ -34,6 +34,33 @@ describe("resolveDealingRangeBounds", () => {
   });
 });
 
+
+
+describe("resolveProtectedExternalDealingRangeBounds", () => {
+  it("anchors LONG PD from the swept protected LL to the external high", () => {
+    expect(resolveProtectedExternalDealingRangeBounds(
+      "LONG", 110, { price: 90 }, 140, 80,
+    )).toEqual({ high: 140, low: 90, source: "protected structural range" });
+  });
+
+  it("anchors SHORT PD from the external low to the swept protected HH", () => {
+    expect(resolveProtectedExternalDealingRangeBounds(
+      "SHORT", 110, { price: 130 }, 140, 80,
+    )).toEqual({ high: 130, low: 80, source: "protected structural range" });
+  });
+
+  it("does not fall back to an internal or unprotected range", () => {
+    expect(resolveProtectedExternalDealingRangeBounds(
+      "LONG", 110, undefined, 140, 80,
+    )).toBeNull();
+  });
+
+  it("rejects an external range that does not contain current price", () => {
+    expect(resolveProtectedExternalDealingRangeBounds(
+      "SHORT", 145, { price: 130 }, 150, 80,
+    )).toBeNull();
+  });
+});
 
 describe("resolveContinuationReentryDealingRangeBounds", () => {
   const make = (i: number, open: number, high: number, low: number, close: number) =>
