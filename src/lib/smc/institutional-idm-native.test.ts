@@ -32,22 +32,32 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
-  it("prefers the latest completed IDM sweep and subsequent POI tap on the same native feed", () => {
+  it("selects the latest completed discount IDM at the chart reference price 46,930", () => {
+    const chartPoi: POI = {
+      ob: { high: 46_920, low: 46_800, mid: 46_860, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected Low",
+    };
     const feed = [
-      mk(0, 102.8, 103, 102.6, 102.8),
-      mk(1, 102.5, 102.9, 102.2, 102.6), // older IDM
-      mk(2, 102.7, 102.9, 102.5, 102.8),
-      mk(3, 102.4, 102.6, 102.19, 102.3), // older sweep
-      mk(4, 101.8, 102.1, 101.5, 101.9), // older POI tap
-      mk(5, 102.8, 103, 102.7, 102.9),
-      mk(6, 102.6, 102.9, 102.4, 102.7), // newer IDM
-      mk(7, 102.7, 102.9, 102.6, 102.8),
-      mk(8, 102.4, 102.6, 102.39, 102.5), // newer sweep
-      mk(9, 101.8, 102.1, 101.6, 101.9), // newer POI tap
+      mk(0, 46_960, 46_970, 46_950, 46_960),
+      mk(1, 46_940, 46_955, 46_930, 46_935), // older IDM
+      mk(2, 46_945, 46_960, 46_940, 46_950),
+      mk(3, 46_940, 46_950, 46_929.9, 46_935), // older sweep
+      mk(4, 46_850, 46_925, 46_810, 46_900), // older POI tap
+      mk(5, 46_955, 46_970, 46_950, 46_960),
+      mk(6, 46_940, 46_955, 46_930, 46_935), // latest IDM at 46,930
+      mk(7, 46_945, 46_960, 46_940, 46_950),
+      mk(8, 46_940, 46_950, 46_929.8, 46_935), // latest sweep
+      mk(9, 46_850, 46_925, 46_805, 46_900), // subsequent POI tap
     ];
-    const result = evaluateSetup1([{ tf: "M30", candles: feed }], poi, "LONG");
+    const result = evaluateSetup1(
+      [{ tf: "30M", candles: feed }],
+      chartPoi,
+      "LONG",
+      { high: 50_000, low: 44_000 },
+    );
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.idm).toBe(102.4);
+    expect(result.idm).toBe(46_930);
     expect(result.idmTs).toBe(6);
     expect(result.sweepTs).toBe(8);
     expect(result.poiTapTs).toBe(9);
