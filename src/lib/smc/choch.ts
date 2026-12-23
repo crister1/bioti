@@ -105,12 +105,9 @@ export interface PoiChochContext {
 }
 
 /**
- * POI-anchored LTF CHoCH supports three valid reaction sequences:
+ * POI-anchored LTF CHoCH supports two post-tap reaction sequences:
  * 1) post-tap HL/LH -> body sweep of Candle A -> body confirmation through reaction;
- * 2) post-tap HL/LH -> wick sweep of Candle A -> body confirmation through reaction;
- * 3) nearby pre-tap HL/LH -> subsequent POI tap -> body confirmation through reaction.
- *
- * For option 3, "nearby" is bounded to one POI height beyond either OB boundary.
+ * 2) post-tap HL/LH -> wick sweep of Candle A -> body confirmation through reaction.
  * Pivot confirmation uses a right-hand candle, and events are evaluated chronologically.
  */
 function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiChochContext): CHoCHResult {
@@ -119,7 +116,6 @@ function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiC
     .map(({ i }) => i);
   if (!taps.length) return { valid: false, validationType: "NONE", message: "Waiting for the post-inducement POI tap (Candle A)" };
 
-  const firstTapIndex = taps[0];
   const aIndex = taps.reduce((best, i) => direction === "LONG"
     ? (candles[i].low < candles[best].low ? i : best)
     : (candles[i].high > candles[best].high ? i : best), taps[0]);
@@ -145,20 +141,6 @@ function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiC
     return null;
   };
 
-  // Option 3: the HL/LH may form before the first tap if it is inside the
-  // OB or within one OB-height beyond its nearest boundary.
-  const poiHeight = Math.max(0, context.poiHigh - context.poiLow);
-  const nearby = (price: number) => price >= context.poiLow - poiHeight && price <= context.poiHigh + poiHeight;
-  for (let j = 2; j + 1 < firstTapIndex; j++) {
-    const pivot = direction === "LONG"
-      ? candles[j].low < candles[j - 1].low && candles[j].low <= candles[j + 1].low
-      : candles[j].high > candles[j - 1].high && candles[j].high >= candles[j + 1].high;
-    const pivotPrice = direction === "LONG" ? candles[j].low : candles[j].high;
-    if (!pivot || !nearby(pivotPrice)) continue;
-    const result = confirmAfter(j, firstTapIndex + 1, "near-POI pre-tap reaction confirmed by a subsequent POI tap");
-    if (result) return result;
-  }
-
   // Options 1 and 2: post-tap HL/LH, then Candle A wick/body sweep,
   // followed by a directional body close through the reaction candle.
   for (let sweepIdx = aIndex + 3; sweepIdx < candles.length; sweepIdx++) {
@@ -178,8 +160,8 @@ function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiC
     valid: false, validationType: "NONE",
     preRaidLevel: direction === "LONG" ? a.low : a.high,
     message: direction === "LONG"
-      ? "Candle A identified — waiting for a valid HL, a wick/body sweep of A, then a bullish body close above the HL candle high (or a nearby pre-tap HL followed by POI tap)"
-      : "Candle A identified — waiting for a valid LH, a wick/body sweep of A, then a bearish body close below the LH candle low (or a nearby pre-tap LH followed by POI tap)",
+      ? "Candle A identified — waiting for a valid HL, a wick/body sweep of A, then a bullish body close above the HL candle high "
+      : "Candle A identified — waiting for a valid LH, a wick/body sweep of A, then a bearish body close below the LH candle low ",
   };
 }
 
