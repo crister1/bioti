@@ -64,7 +64,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       if (index - start < 5) continue;
 
       // Confirmed external swing: the prior pivot is the dealing-range extreme
-      // over the 20 HTF candles preceding the candidate.
+      // across all HTF candles available before the candidate.
       let sweptExternal = false;
       let sweptPoolPrice: number | undefined;
       for (let q = 0; q < p; q++) {
