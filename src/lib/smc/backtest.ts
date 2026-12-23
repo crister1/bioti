@@ -295,6 +295,24 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownI
   return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
+/**
+ * Monotonic historical-prefix cursor. Each newly closed candle is appended once,
+ * avoiding a full prefix allocation/copy on every backtest cutoff. The returned
+ * array is only consumed synchronously by the pipeline before the next advance.
+ */
+function createClosedCandleCursor(candles: Candle[] | undefined, interval: number) {
+  let next = 0;
+  const prefix: Candle[] = [];
+  return (cutoff: number): Candle[] | undefined => {
+    if (!candles?.length) return undefined;
+    while (next < candles.length && candles[next].ts + interval <= cutoff + 1) {
+      prefix.push(candles[next]);
+      next++;
+    }
+    return prefix.length ? prefix : undefined;
+  };
+}
+
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
@@ -307,6 +325,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
   const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
   const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
+  // Supporting streams are chronological: advance each closed prefix once rather
+  // than binary-searching and copying its entire history at every LTF cutoff.
+  const mtfAtCutoff = createClosedCandleCursor(opts.mtfCandles, mtfInterval);
+  const htfAtCutoff = createClosedCandleCursor(opts.htfCandles, htfInterval);
+  const btcMacroAtCutoff = createClosedCandleCursor(opts.btc?.macro, btcMacroInterval);
+  const btcInterAtCutoff = createClosedCandleCursor(opts.btc?.inter, btcInterInterval);
+  const btcMicroAtCutoff = createClosedCandleCursor(opts.btc?.micro, btcMicroInterval);
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
@@ -373,13 +398,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         matrix,
         mode,
         ltfCandles: slice,
-        mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
-        htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
+        mtfCandles: mtfAtCutoff(cutoff),
+        htfCandles: htfAtCutoff(cutoff),
         btc: opts.btc
           ? (() => {
-              const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
-              const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
-              const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
+              const macro = btcMacroAtCutoff(cutoff);
+              const inter = btcInterAtCutoff(cutoff);
+              const micro = btcMicroAtCutoff(cutoff);
               return macro && micro && macro.length >= 30 && micro.length >= 30
                 ? { macro, inter: inter ?? [], micro }
                 : undefined;
