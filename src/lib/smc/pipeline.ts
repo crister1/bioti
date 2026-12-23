@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type SetupModel, type SetupState,
+  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
@@ -357,11 +357,23 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   return input.btc ? profileStage(input, "btcModifier", () => applyBtcModifier(res, input)) : res;
 }
 
-function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
+function buildInstitutionalPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
   const instOBs = detectInstitutionalOBs(candles, direction);
-  // Pick the most recent valid institutional OB; taps do not consume it, boundary invalidation does.
-  const validOB = instOBs.filter((o) => o.isValid && !o.isSpent).at(-1);
+  // When external protection is confirmed, select the OB that actually contains
+  // that protected wick. Do not silently substitute a newer, unrelated internal OB.
+  const anchor = protectedLevel?.price;
+  const tolerance = anchor != null && anchor > 0
+    ? Math.pow(10, Math.floor(Math.log10(anchor)) - 4) * 2
+    : 0;
+  const validCandidates = instOBs.filter((o) => o.isValid && !o.isSpent);
+  const anchoredCandidates = anchor != null
+    ? validCandidates.filter((o) => o.low <= anchor + tolerance && o.high >= anchor - tolerance)
+    : validCandidates;
+  const validOB = anchoredCandidates.at(-1);
+  if (protectedLevel && !validOB) {
+    return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
+  }
   if (validOB) {
     const ob: OrderBlock = {
       high: validOB.high,
@@ -451,12 +463,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
   let structure = input.structureCache?.structures.get(structureKey);
   if (!structure) {
+    const extLevels = profileStage(input, "protectedLevelValidation", () => validateExternalProtectedLevels(views.htf));
     structure = {
       bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
-      // One POI source for every matrix: the matrix's native HTF only.
+      extLevels,
+      // One POI source for every matrix: its own native HTF, anchored to its
+      // own protected external wick whenever that level is confirmed.
       extremePois: {
-        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
-        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
+        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG", extLevels.protectedLow)),
+        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT", extLevels.protectedHigh)),
       },
       extremeOrigin: "HTF",
       // Keep all five POI families in the same HTF structural snapshot. Failed
@@ -471,7 +486,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
         )),
       },
-      extLevels: profileStage(input, "protectedLevelValidation", () => validateExternalProtectedLevels(views.htf)),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
@@ -634,6 +648,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     obHigh: poi.ob.high,
     obLow: poi.ob.low,
     poiCreatedTs: poi.ob.ts,
+    protectedLevel: direction === "LONG" ? structure.extLevels.protectedLow?.price : structure.extLevels.protectedHigh?.price,
   }));
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
