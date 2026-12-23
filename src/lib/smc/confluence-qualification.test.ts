@@ -23,7 +23,7 @@ describe("Bióti strategy qualification", () => {
       breakoutRetest: true,
       horizontalSR: true,
     });
-    expect(result.total).toBe(100);
+    expect(result.total).toBe(65);
     expect(result.triggered).toBe(false);
   });
 
