@@ -808,14 +808,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // tested and rejected at least twice. Touches are distinct episodes, not
   // consecutive candles, and the level must sit on the protective side of entry.
   const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
+  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const protectedStopLevel = protectedStopRecord?.price;
+  const protectedSweepMatchesLevel = sweep.swept &&
+    sweep.price != null && Number.isFinite(sweep.price) &&
+    sweep.level != null && Number.isFinite(sweep.level) &&
+    protectedStopRecord != null &&
+    Math.abs(sweep.level - protectedStopRecord.price) <= Math.max(1e-8, Math.abs(protectedStopRecord.price) * 1e-8);
   const sweepWickIsBeyondOb = sweep.swept && sweep.price != null && Number.isFinite(sweep.price) &&
     (direction === "LONG" ? sweep.price < poi.ob.low : sweep.price > poi.ob.high);
-  const safeAnchorSource = sweepWickIsBeyondOb
+  const useSweepWickAsStopAnchor = protectedSweepMatchesLevel || sweepWickIsBeyondOb;
+  const safeAnchorSource = useSweepWickAsStopAnchor
     ? "OB_RELATIVE_LIQUIDITY_SWEEP" as const
     : ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
-  // The protective extreme is the actual wick that swept liquidity beyond the
-  // active OB. Preserve the existing matrix ATR + spread buffer outside it.
-  const safeAnchor = sweepWickIsBeyondOb
+  // A raid of the matrix's protected external level is authoritative even when
+  // its wick lands inside the OB zone. The SL must clear that exact wick price.
+  // Keep the existing matrix ATR + spread buffer beyond the swept wick.
+  const safeAnchor = useSweepWickAsStopAnchor
     ? sweep.price!
     : ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
 
