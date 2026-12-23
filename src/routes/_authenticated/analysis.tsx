@@ -131,8 +131,8 @@ function AnalysisPage() {
 
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
-    ? `Execution Triggered — ${analysis.confluence.total}/100 Matrix Score`
-    : `Filtered — ${analysis.confluence.total}/100 Matrix Score`;
+    ? `Strategy Qualified — ${analysis.confluence.total}/100 (≥${analysis.confluence.threshold})`
+    : `Strategy Filtered — ${analysis.confluence.total}/100 (requires ≥${analysis.confluence.threshold} + independent confirmations)`;
     const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
     ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
     : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
@@ -262,8 +262,39 @@ function AnalysisPage() {
           <Row label="Trade Status"><span className={analysis.confluence.triggered ? "text-bull" : "text-warn"}>{analysis.tradeStatus}</span></Row>
         </dl>
 
+        <div className="mt-4 rounded-xl border border-border/70 bg-muted/20 p-3">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Live structural evidence · engine source values</div>
+          <dl className="mt-2 divide-y divide-border/60 text-[11px]">
+            <Row label="External dealing range"><span className="tabular-nums">{fmt(analysis.dealingRange.low)} — {fmt(analysis.dealingRange.high)}</span></Row>
+            <Row label="Equilibrium · 50%"><span className="tabular-nums">{fmt(analysis.dealingRange.equilibrium)}</span></Row>
+            <Row label="Protected HTF low / high"><span className="tabular-nums">{analysis.protectedLow != null ? fmt(analysis.protectedLow) : "not confirmed"} / {analysis.protectedHigh != null ? fmt(analysis.protectedHigh) : "not confirmed"}</span></Row>
+            <Row label={`Selected POI · ${analysis.poiOrigin ?? "—"}`}><span className="tabular-nums">{fmt(analysis.poi.ob.low)} — {fmt(analysis.poi.ob.high)} · {analysis.poi.status}</span></Row>
+            <Row label="POI midpoint"><span className="tabular-nums">{fmt(analysis.poi.ob.mid)}</span></Row>
+            <Row label="FVG bounds"><span className="tabular-nums">{analysis.poi.fvg ? `${fmt(analysis.poi.fvg.low)} — ${fmt(analysis.poi.fvg.high)}` : "no selected FVG"}</span></Row>
+            <Row label="Liquidity raid"><span>{analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${fmt(analysis.liquiditySweep.level ?? 0)} · wick ${fmt(analysis.liquiditySweep.price ?? 0)}` : "not confirmed"}</span></Row>
+            <Row label="Body-close CHoCH"><span>{analysis.choch.valid ? `${analysis.choch.validationType} · level ${fmt(analysis.choch.preRaidLevel ?? 0)}` : analysis.choch.message}</span></Row>
+            <Row label="Setup lifecycle"><span>{analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"}</span></Row>
+            <Row label="LTF confirmation"><span>{analysis.ltfTrigger ?? "NONE"} · {analysis.scob?.phase ?? "—"}</span></Row>
+            <Row label="TP2 provenance"><span>{analysis.targetAudit?.tp2Source ?? "not available"} · {analysis.targetAudit?.targetTimeframe ?? "—"}</span></Row>
+          </dl>
+          {analysis.institutional ? (
+            <div className="mt-3 border-t border-border/60 pt-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide">16-diagram institutional audit · {analysis.institutional.applied ? "APPLIED" : "NOT APPLIED"}</div>
+              {analysis.institutional.skippedReason ? <p className="mt-1 text-[10px] text-muted-foreground">{analysis.institutional.skippedReason}</p> : null}
+              <ul className="mt-2 space-y-1">
+                {analysis.institutional.checks.map((check) => (
+                  <li key={check.key} className="text-[10px] text-muted-foreground">
+                    <span className={check.passed ? "text-bull" : check.hard ? "text-bear" : "text-warn"}>{check.passed ? "PASS" : check.hard ? "BLOCK" : "FAIL"}</span>
+                    {" · "}{check.label} · diagrams {check.diagrams.join(", ")} · {check.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+
         <p className="mt-3 text-[10px] text-muted-foreground">
-          Filtered — {analysis.checklist.filter((r) => r.passed).length}/6 rules passing. {analysis.failureReasons.slice(0, 1).join(" · ")}
+          Core checklist: {analysis.checklist.filter((r) => r.passed).length}/6 · Full strategy gate: {analysis.confluence.triggered ? "QUALIFIED" : "FILTERED"}. {analysis.failureReasons.slice(0, 1).join(" · ")}
         </p>
 
         <div className="mt-4">
@@ -285,14 +316,14 @@ function AnalysisPage() {
 
         <ul className="mt-4 space-y-1.5">
           {analysis.checklist.map((r) => <ChecklistRow key={r.key} passed={r.passed} label={r.label} detail={r.detail} />)}
-          {analysis.confluence.modules.slice(1).map((m) => (
+          {analysis.confluence.modules.map((m) => (
             <ChecklistRow key={m.key} passed={m.passed} label={`${m.label} (+${m.max} pts)`} detail={m.detail} accent />
           ))}
         </ul>
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC PASSED" : "CORE SMC FAILED"}</span></span>
+             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "FULL STRATEGY QUALIFIED" : "FULL STRATEGY FILTERED"}</span></span>
         </div>
       </div>
 
