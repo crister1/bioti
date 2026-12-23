@@ -5,7 +5,7 @@ import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
-import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
+import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
@@ -469,7 +469,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
   // Resolve Bióti's existing broader macro dealing range before Setup 1
   // so inducement swings are classified against the same PD reference as entries.
-  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
+  const fibSource = views.htf.length >= 30 ? views.htf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
@@ -482,8 +482,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const r = pdArrayFor(matrix.htf, c);
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
-  // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
-  const checklistTf = profileStage(input, "checklistTimeframeSelection", () => getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) }));
+  // HTF is the fixed checklist and dealing-range reference for every matrix; no 80/20 switching.
+  const checklistTf = matrix.htf;
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
@@ -846,14 +846,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let swingLow = activeRange.low;
   let pdSource = activeRange.source;
 
-  if ((poiTrack as POITrack) === "DECISIONAL") {
-    const decisionalRange = resolveObservedDealingRangeBounds(last.close, fibWindow, NaN, NaN);
-    if (decisionalRange) {
-      swingHigh = decisionalRange.high;
-      swingLow = decisionalRange.low;
-      pdSource = "MTF decisional dealing range";
-    }
-  }
 
   // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate
   const dealingRange = calculateDealingRange(swingHigh, swingLow, last.close, direction);
@@ -869,17 +861,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
-  const tpSource = (poiTrack as POITrack) === "DECISIONAL" ? views.mtf : views.htf;
+  const tpSource = views.htf;
   const riskAmount = Math.abs(entryB - stopLoss);
   const hasNativeTargetHistory = tpSource.length >= 30;
   const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
-  const targetTimeframe = hasNativeTargetHistory
-    ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
-    : matrix.mtf;
+  const targetTimeframe = hasNativeTargetHistory ? matrix.htf : matrix.mtf;
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
     majorSwingTarget(targetStructure, entryB, direction));
-  // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
-  // HTF for EXTREME), not on the unrelated checklist timeframe.
+  // Build target liquidity pools on the HTF external structure timeframe.
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   const structuralCandidates = direction === "LONG"
     ? [
