@@ -280,7 +280,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         // at least 90%, with positive net expectancy and profit factor > 1.
         // A TP1 touch with negative realized R is a loss, never a scanner win.
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (!qualifiesForInstitutionalScan(bt)) { share(false); continue; }
+        if (!qualifiesForInstitutionalScan(bt.trades)) { share(false); continue; }
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
