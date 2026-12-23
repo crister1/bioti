@@ -143,6 +143,9 @@ export interface PipelineStructuralSnapshot {
   extremeOrigin: "HTF";
   structuralCandidates: Record<Direction, StructuralPOICandidate[]>;
   extLevels: ProtectedLevels;
+  marketRegime: ReturnType<typeof classifyMarketRegime>;
+  continuationRanges: Record<Direction, ReturnType<typeof resolveContinuationReentryDealingRangeBounds>>;
+  continuationPois: Record<Direction, POI | null>;
 }
 
 export interface PipelineStructureCache {
