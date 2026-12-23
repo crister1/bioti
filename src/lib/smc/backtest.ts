@@ -295,24 +295,6 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownI
   return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
-/**
- * Monotonic historical-prefix cursor. Each newly closed candle is appended once,
- * avoiding a full prefix allocation/copy on every backtest cutoff. The returned
- * array is only consumed synchronously by the pipeline before the next advance.
- */
-function createClosedCandleCursor(candles: Candle[] | undefined, interval: number) {
-  let next = 0;
-  const prefix: Candle[] = [];
-  return (cutoff: number): Candle[] | undefined => {
-    if (!candles?.length) return undefined;
-    while (next < candles.length && candles[next].ts + interval <= cutoff + 1) {
-      prefix.push(candles[next]);
-      next++;
-    }
-    return prefix.length ? prefix : undefined;
-  };
-}
-
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
@@ -325,13 +307,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
   const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
   const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
-  // Supporting streams are chronological: advance each closed prefix once rather
-  // than binary-searching and copying its entire history at every LTF cutoff.
-  const mtfAtCutoff = createClosedCandleCursor(opts.mtfCandles, mtfInterval);
-  const htfAtCutoff = createClosedCandleCursor(opts.htfCandles, htfInterval);
-  const btcMacroAtCutoff = createClosedCandleCursor(opts.btc?.macro, btcMacroInterval);
-  const btcInterAtCutoff = createClosedCandleCursor(opts.btc?.inter, btcInterInterval);
-  const btcMicroAtCutoff = createClosedCandleCursor(opts.btc?.micro, btcMicroInterval);
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
@@ -390,19 +365,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   for (let i = window; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
-    // The slice always ends at i - 1; avoid an additional indexed array read.
-    const cutoff = candles[i - 1].ts;
-    const mtf = mtfAtCutoff(cutoff);
-    const htf = htfAtCutoff(cutoff);
-    let btc: import("./btc-context").BTCCandles | undefined;
-    if (opts.btc) {
-      const macro = btcMacroAtCutoff(cutoff);
-      const inter = btcInterAtCutoff(cutoff);
-      const micro = btcMicroAtCutoff(cutoff);
-      if (macro && micro && macro.length >= 30 && micro.length >= 30) {
-        btc = { macro, inter: inter ?? [], micro };
-      }
-    }
+    const cutoff = slice[slice.length - 1].ts;
     let res: ReturnType<typeof processSMCStream>;
     try {
       res = processSMCStream({
@@ -410,9 +373,18 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         matrix,
         mode,
         ltfCandles: slice,
-        mtfCandles: mtf,
-        htfCandles: htf,
-        btc,
+        mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
+        htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
+        btc: opts.btc
+          ? (() => {
+              const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
+              const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
+              const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
+              return macro && micro && macro.length >= 30 && micro.length >= 30
+                ? { macro, inter: inter ?? [], micro }
+                : undefined;
+            })()
+          : undefined,
         // Reachability is proven by the fill loop below, not by a screen-distance filter.
         // Historical reachability is evaluated by the forward fill simulation below.
         // Keep the live scanner's proximity gate intact; only this backtest input opts out.
