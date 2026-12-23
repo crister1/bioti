@@ -76,9 +76,14 @@ export function selectDirectionalTp2(
 }
 
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
-function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
+function majorSwingTarget(
+  candles: Candle[],
+  entry: number,
+  direction: Direction,
+  swings: { highs: number[]; lows: number[] } = findSwings(candles.slice(-Math.min(candles.length, 200))),
+): number | null {
   const window = candles.slice(-Math.min(candles.length, 200));
-  const { highs, lows } = findSwings(window);
+  const { highs, lows } = swings;
   const lastClose = candles[candles.length - 1]?.close ?? entry;
   const boundary = direction === "LONG" ? Math.max(entry, lastClose) : Math.min(entry, lastClose);
   const candidates = direction === "LONG"
@@ -152,10 +157,11 @@ export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
   liquidityPools: Map<string, LiquidityPool[]>;
+  swingIndices: Map<string, { highs: number[]; lows: number[] }>;
 }
 
 export function createPipelineStructureCache(): PipelineStructureCache {
-  return { structures: new Map(), pdArrays: new Map(), liquidityPools: new Map() };
+  return { structures: new Map(), pdArrays: new Map(), liquidityPools: new Map(), swingIndices: new Map() };
 }
 
 const MAX_PIPELINE_CACHE_ENTRIES = 256;
@@ -913,8 +919,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const targetTimeframe = hasNativeTargetHistory
     ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
     : matrix.mtf;
+  const targetSwingKey = `${structureKey}|targetSwings|${targetTimeframe}`;
+  const cachedTargetSwings = input.structureCache?.swingIndices.get(targetSwingKey);
+  const targetSwings = cachedTargetSwings ?? profileStage(input, "targetSwingDetection", () =>
+    findSwings(targetStructure.slice(-Math.min(targetStructure.length, 200))));
+  if (!cachedTargetSwings && input.structureCache) {
+    setBounded(input.structureCache.swingIndices, targetSwingKey, targetSwings);
+  }
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
-    majorSwingTarget(targetStructure, entryB, direction));
+    majorSwingTarget(targetStructure, entryB, direction, targetSwings));
   // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
   // HTF for EXTREME), not on the unrelated checklist timeframe.
   const targetPoolKey = `${structureKey}|targetPools|${targetTimeframe}`;
