@@ -1,6 +1,7 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
 import { findSwings } from "./liquidity";
 import { detectCHoCH } from "./choch";
+import { validateExternalProtectedLevels } from "./external-liquidity";
 
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
@@ -40,54 +41,26 @@ function fmtPrice(p: number): string {
  */
 export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   const tag = tf ? `${tf} ` : "";
-  if (candles.length < 12) return { dir: "RANGING", reason: `Insufficient ${tag}data for a structural read` };
+  if (candles.length < 5) return { dir: "RANGING", reason: `Insufficient ${tag}data for a structural read` };
 
-  const { highs, lows } = findSwings(candles);
-  if (!highs.length || !lows.length) return { dir: "RANGING", reason: `No confirmed ${tag}swing structure yet` };
+  // Direction is established by a protected external swing: a real liquidity
+  // raid, reclaim, and confirmed body-close BOS. A lone close through an old
+  // internal pivot is not enough to reverse the matrix mandate.
+  const levels = validateExternalProtectedLevels(candles);
+  const candidates = [
+    levels.protectedLow ? { dir: "LONG" as const, level: levels.protectedLow } : null,
+    levels.protectedHigh ? { dir: "SHORT" as const, level: levels.protectedHigh } : null,
+  ].filter((candidate): candidate is { dir: "LONG" | "SHORT"; level: NonNullable<typeof levels.protectedLow> } => candidate != null)
+    .sort((a, b) => a.level.ts - b.level.ts);
 
-  // Latest confirmed bullish BOS: a bullish BODY close above the swing high wick
-  // (nothing left blocking it — a wick through the level is a sweep, not a break).
-  let bullBos: { at: number; level: number } | null = null;
-  for (const h of highs) {
-    const level = candles[h].high;
-    for (let i = h + 2; i < candles.length; i++) {
-      if (candles[i].close > candles[i].open && candles[i].close > level) {
-        if (!bullBos || i > bullBos.at) bullBos = { at: i, level };
-        break;
-      }
-    }
-  }
-  // Latest confirmed bearish BOS: a bearish BODY close below the swing low wick.
-  let bearBos: { at: number; level: number } | null = null;
-  for (const l of lows) {
-    const level = candles[l].low;
-    for (let i = l + 2; i < candles.length; i++) {
-      if (candles[i].close < candles[i].open && candles[i].close < level) {
-        if (!bearBos || i > bearBos.at) bearBos = { at: i, level };
-        break;
-      }
-    }
-  }
-
-  if (!bullBos && !bearBos) return { dir: "RANGING", reason: `${tag}ranging — no confirmed break of structure` };
-
-  const bullish = !!bullBos && (!bearBos || bullBos.at > bearBos.at);
-  const lastHighs = highs.slice(-2).map((i) => candles[i].high);
-  const lastLows = lows.slice(-2).map((i) => candles[i].low);
-
-  if (bullish) {
-    const hl = lastLows.length === 2 && lastLows[1] > lastLows[0];
-    return {
-      dir: "LONG",
-      reason: `Bullish ${tag}— close above swing high @ ${fmtPrice(bullBos!.level)}${hl ? ", higher low confirmed" : ", pullback in progress"}`,
-      ts: candles[bullBos!.at].ts,
-    };
-  }
-  const lh = lastHighs.length === 2 && lastHighs[1] < lastHighs[0];
+  const latest = candidates.at(-1);
+  if (!latest) return { dir: "RANGING", reason: `${tag}ranging — no confirmed swept-and-protected external swing` };
+  const level = latest.level;
+  const directionLabel = latest.dir === "LONG" ? "bullish protected low" : "bearish protected high";
   return {
-    dir: "SHORT",
-    reason: `Bearish ${tag}— close below swing low @ ${fmtPrice(bearBos!.level)}${lh ? ", lower high confirmed" : ", pullback in progress"}`,
-    ts: candles[bearBos!.at].ts,
+    dir: latest.dir,
+    reason: `${directionLabel} @ ${fmtPrice(level.price)} confirmed by liquidity raid, reclaim and body-close BOS`,
+    ts: level.ts,
   };
 }
 
