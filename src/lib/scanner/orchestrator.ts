@@ -258,27 +258,18 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
-        let analysis: ReturnType<typeof processSMCStream>;
-        try {
-          analysis = processSMCStream({
-            btc,
-            symbol: asset.symbol,
-            matrix,
-            mode,
-            ltfCandles: l,
-            mtfCandles: m,
-            htfCandles: h,
-            volumeMultiplier,
-            formingCandle,
-            assetType: asset.type,
-          });
-        } catch (error) {
-          if (error instanceof Error && error.name === "DealingRangeUnavailableError") {
-            share(false);
-            continue;
-          }
-          throw error;
-        }
+        const analysis = processSMCStream({
+          btc,
+          symbol: asset.symbol,
+          matrix,
+          mode,
+          ltfCandles: l,
+          mtfCandles: m,
+          htfCandles: h,
+          volumeMultiplier,
+          formingCandle,
+          assetType: asset.type,
+        });
                 // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
         if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
 
