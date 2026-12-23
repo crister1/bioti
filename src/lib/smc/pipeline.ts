@@ -433,8 +433,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Backtests supply native provider candles for every required timeframe. Do not
   // build synthetic timeframe views when both native streams are usable: besides wasted
   // CPU, this prevents an unnecessary alternate candle history from entering the pipeline.
-  const hasNativeMtf = (input.mtfCandles?.length ?? 0) > 0;
-  const hasNativeHtf = (input.htfCandles?.length ?? 0) > 0;
+  // Five bars are the minimum complete radius-2 swing window; do not require
+  // an arbitrary 30-bar buffer before using provider-native timeframe history.
+  const hasNativeMtf = (input.mtfCandles?.length ?? 0) >= 5;
+  const hasNativeHtf = (input.htfCandles?.length ?? 0) >= 5;
   const aggregated = !hasNativeMtf || !hasNativeHtf
     ? profileStage(input, "timeframeViews", () => buildTimeframeViews(matrix, ltfCandles))
     : undefined;
