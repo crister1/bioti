@@ -556,7 +556,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // discarding all but the newest repeated the expensive IDM scan unnecessarily.
   // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const selectedSetup1Candidate = [...structure.structuralCandidates[direction]]
+  const protectedAnchor = direction === "LONG" ? extLevels.protectedLow : extLevels.protectedHigh;
+  const anchorTolerance = protectedAnchor
+    ? Math.pow(10, Math.floor(Math.log10(protectedAnchor.price)) - 4) * 2
+    : 0;
+  const setup1Candidates = protectedAnchor
+    ? structure.structuralCandidates[direction].filter((candidate) =>
+        candidate.kind === "ORDER_BLOCK" &&
+        candidate.low <= protectedAnchor.price + anchorTolerance &&
+        candidate.high >= protectedAnchor.price - anchorTolerance,
+      )
+    : structure.structuralCandidates[direction];
+  const selectedSetup1Candidate = [...setup1Candidates]
     .sort((a, b) => {
       const aTs = a.kind === "MITIGATION_BLOCK" ? a.block.retestedAtTs : a.ts;
       const bTs = b.kind === "MITIGATION_BLOCK" ? b.block.retestedAtTs : b.ts;
