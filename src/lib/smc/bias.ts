@@ -1,5 +1,4 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
-import { findSwings } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { validateExternalProtectedLevels } from "./external-liquidity";
 import type { StructuralLevel } from "./institutional";
@@ -51,7 +50,7 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   const candidates: Array<{ dir: Direction; level: StructuralLevel }> = [];
   if (levels.protectedLow) candidates.push({ dir: "LONG", level: levels.protectedLow });
   if (levels.protectedHigh) candidates.push({ dir: "SHORT", level: levels.protectedHigh });
-  candidates.sort((a, b) => a.level.ts - b.level.ts);
+  candidates.sort((a, b) => (a.level.bosTs ?? a.level.ts) - (b.level.bosTs ?? b.level.ts));
 
   const latest = candidates.at(-1);
   if (!latest) return { dir: "RANGING", reason: `${tag}ranging — no confirmed swept-and-protected external swing` };
@@ -60,7 +59,7 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   return {
     dir: latest.dir,
     reason: `${directionLabel} @ ${fmtPrice(level.price)} confirmed by liquidity raid, reclaim and body-close BOS`,
-    ts: level.ts,
+    ts: level.bosTs ?? level.ts,
   };
 }
 
