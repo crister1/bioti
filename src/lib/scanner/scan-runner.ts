@@ -150,27 +150,18 @@ async function monitor(onlyPreEntry = false) {
       const rawLast = ltf.candles.at(-1);
       const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
       const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
-      let analysis: ReturnType<typeof processSMCStream>;
-      try {
-        analysis = processSMCStream({
-          btc,
-          symbol: s.symbol,
-          matrix,
-          mode: s.mode,
-          ltfCandles: l,
-          mtfCandles: m,
-          htfCandles: h,
-          volumeMultiplier,
-          formingCandle,
-          assetType: s.assetType,
-        });
-      } catch (error) {
-        if (error instanceof Error && error.name === "DealingRangeUnavailableError") {
-          console.info("[scan-runner] No confirmed protected HTF range; skipping symbol.", { symbol: s.symbol, matrix: matrix.name });
-          continue;
-        }
-        throw error;
-      }
+      const analysis = processSMCStream({
+        btc,
+        symbol: s.symbol,
+        matrix,
+        mode: s.mode,
+        ltfCandles: l,
+        mtfCandles: m,
+        htfCandles: h,
+        volumeMultiplier,
+        formingCandle,
+        assetType: s.assetType,
+      });
       // SCOB lifecycle: Condition C → Confirmed; Condition D (or the sequence vanishing) → cancelled.
       if (s.phase === "PRE_ENTRY") {
         const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
