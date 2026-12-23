@@ -630,7 +630,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction, {
+    obHigh: poi.ob.high,
+    obLow: poi.ob.low,
+    poiCreatedTs: poi.ob.ts,
+  }));
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
     ? (setup1.sweepTs ?? Infinity)
@@ -778,12 +782,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // tested and rejected at least twice. Touches are distinct episodes, not
   // consecutive candles, and the level must sit on the protective side of entry.
   const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
-  const safeAnchorSource = ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
-  const safeAnchor = ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
+  const sweepWickIsBeyondOb = sweep.swept && sweep.price != null && Number.isFinite(sweep.price) &&
+    (direction === "LONG" ? sweep.price < poi.ob.low : sweep.price > poi.ob.high);
+  const safeAnchorSource = sweepWickIsBeyondOb
+    ? "OB_RELATIVE_LIQUIDITY_SWEEP" as const
+    : ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
+  // The protective extreme is the actual wick that swept liquidity beyond the
+  // active OB. Preserve the existing matrix ATR + spread buffer outside it.
+  const safeAnchor = sweepWickIsBeyondOb
+    ? sweep.price!
+    : ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
 
-  // Apply the existing matrix-routed ATR + spread buffer outside the selected S&R.
-  // Keep only directional separation from the selected entry; do not widen the
-  // stop to an unrelated historical protected swing or the far POI boundary.
+  // Apply the existing matrix-routed ATR + spread buffer beyond the selected
+  // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;

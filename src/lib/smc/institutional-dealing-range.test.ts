@@ -5,6 +5,15 @@ describe("resolveDealingRangeBounds", () => {
   const high = { price: 120, index: 20, ts: 2000 };
   const low = { price: 80, index: 10, ts: 1000 };
 
+  it("uses the protected HTF high and low even when their pivot order is opposite the trade direction", () => {
+    const reverseOrderedHigh = { price: 120, index: 10, ts: 1000 };
+    const reverseOrderedLow = { price: 80, index: 20, ts: 2000 };
+    expect(resolveDealingRangeBounds("LONG", 100, reverseOrderedHigh, reverseOrderedLow, 130, 70))
+      .toEqual({ high: 120, low: 80, source: "protected structural range" });
+    expect(resolveDealingRangeBounds("SHORT", 100, reverseOrderedHigh, reverseOrderedLow, 130, 70))
+      .toEqual({ high: 120, low: 80, source: "protected structural range" });
+  });
+
   it("uses a chronologically coherent protected range for LONG", () => {
     expect(resolveDealingRangeBounds("LONG", 100, high, low, 130, 70)).toEqual({
       high: 120, low: 80, source: "protected structural range",
@@ -19,8 +28,8 @@ describe("resolveDealingRangeBounds", () => {
     });
   });
 
-  it("rejects unrelated or incorrectly ordered protected pivots", () => {
-    expect(resolveDealingRangeBounds("LONG", 100, { ...high, index: 8, ts: 800 }, low, 130, 70))
+  it("rejects malformed protected bounds and falls back to the validated macro range", () => {
+    expect(resolveDealingRangeBounds("LONG", 100, { ...high, price: 70 }, low, 130, 70))
       .toEqual({ high: 130, low: 70, source: "macro dealing range" });
   });
 

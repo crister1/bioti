@@ -133,12 +133,13 @@ export interface ContinuationReentryDealingRangeBounds extends DealingRangeBound
 
 /**
  * Resolve a directionally coherent dealing range.
- * Protected pivots must be confirmed, correctly ordered for the setup direction,
- * contain current price, and have finite positive prices. Otherwise use the
- * validated matrix/macro range; never manufacture bounds around current price.
+ * Protected HTF high/low are the authoritative external range boundaries when
+ * both confirmed pivots are valid and contain current price. Their temporal order
+ * does not change which price is the protected high or protected low. Otherwise
+ * use the validated matrix/macro range; never manufacture bounds around current price.
  */
 export function resolveDealingRangeBounds(
-  direction: Direction,
+  _direction: Direction,
   currentPrice: number,
   protectedHigh: { price: number; index: number; ts: number } | undefined,
   protectedLow: { price: number; index: number; ts: number } | undefined,
@@ -152,9 +153,6 @@ export function resolveDealingRangeBounds(
     protectedHigh.index >= 0 && protectedLow.index >= 0 &&
     Number.isFinite(protectedHigh.ts) && Number.isFinite(protectedLow.ts) &&
     protectedHigh.ts > 0 && protectedLow.ts > 0 &&
-    (direction === "LONG"
-      ? protectedLow.index < protectedHigh.index && protectedLow.ts < protectedHigh.ts
-      : protectedHigh.index < protectedLow.index && protectedHigh.ts < protectedLow.ts) &&
     Number.isFinite(currentPrice) && currentPrice > 0 &&
     currentPrice >= protectedLow.price && currentPrice <= protectedHigh.price;
   if (validPair) {

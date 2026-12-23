@@ -22,11 +22,21 @@ export interface SweepResult {
  * SHORT bias => raid of buy-side liquidity (a prior swing HIGH).
  * LONG  bias => raid of sell-side liquidity (a prior swing LOW).
  */
-export function detectLiquiditySweep(candles: Candle[], direction: Direction): SweepResult {
+export interface SweepPOIBounds { obHigh: number; obLow: number; poiCreatedTs?: number; }
+
+export function detectLiquiditySweep(candles: Candle[], direction: Direction, poi?: SweepPOIBounds): SweepResult {
   if (candles.length < 20) return { swept: false, message: "Insufficient candles" };
   const { highs, lows } = findSwings(candles);
-  const anchors = direction === "SHORT" ? highs : lows;
-  if (anchors.length === 0) return { swept: false, message: "No liquidity boundary mapped yet" };
+  const anchors = (direction === "SHORT" ? highs : lows).filter((index) => {
+    const level = direction === "SHORT" ? candles[index].high : candles[index].low;
+    if (!poi) return true;
+    // LONGs must raid sell-side liquidity below demand; SHORTs must raid
+    // buy-side liquidity above supply. A pool inside the OB is not eligible.
+    return direction === "LONG" ? level < poi.obLow : level > poi.obHigh;
+  });
+  if (anchors.length === 0) return { swept: false, message: poi
+    ? `No confirmed ${direction === "LONG" ? "SSL below" : "BSL above"} the selected OB`
+    : "No liquidity boundary mapped yet" };
 
   // Walk anchors newest-first; the most recent raid wins.
   for (let a = anchors.length - 1; a >= 0; a--) {
@@ -35,7 +45,7 @@ export function detectLiquiditySweep(candles: Candle[], direction: Direction): S
     for (let i = anchorIdx + 1; i < candles.length; i++) {
       const c = candles[i];
       const raided = direction === "SHORT" ? c.high > level && c.close <= level : c.low < level && c.close >= level;
-      if (!raided) continue;
+      if (!raided || (poi?.poiCreatedTs != null && c.ts < poi.poiCreatedTs)) continue;
       // The exact minor swing that immediately preceded and led to the raid.
       const opposite = direction === "SHORT" ? lows : highs;
       const minorIdx = opposite.filter((o) => o < i).at(-1);
@@ -46,7 +56,7 @@ export function detectLiquiditySweep(candles: Candle[], direction: Direction): S
         level,
         index: i,
         preRaidMinor,
-        message: `${direction === "SHORT" ? "BSL" : "SSL"} raided @ ${(direction === "SHORT" ? c.high : c.low).toFixed(4)}`,
+        message: `${direction === "SHORT" ? "BSL above OB" : "SSL below OB"} raided @ ${(direction === "SHORT" ? c.high : c.low).toFixed(4)}`,
       };
     }
   }
