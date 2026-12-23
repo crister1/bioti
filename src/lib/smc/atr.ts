@@ -1,16 +1,17 @@
 import type { Candle } from "./types";
 
 export function atr(candles: Candle[], period = 14): number {
-  if (candles.length < period + 1) return 0;
-  const trs: number[] = [];
-  for (let i = 1; i < candles.length; i++) {
+  if (period <= 0 || candles.length < period + 1) return 0;
+  // Only the final period true ranges contribute to this simple ATR. Starting
+  // at the first contributing candle avoids allocating and summing the full history.
+  const start = candles.length - period;
+  let total = 0;
+  for (let i = start; i < candles.length; i++) {
     const c = candles[i];
     const p = candles[i - 1];
-    const tr = Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
-    trs.push(tr);
+    total += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
   }
-  const slice = trs.slice(-period);
-  return slice.reduce((a, b) => a + b, 0) / slice.length;
+  return total / period;
 }
 
 export function slBufferCrypto(atrValue: number): number {
