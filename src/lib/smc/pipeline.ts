@@ -443,9 +443,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const cachedBias = profileStage(input, "biasResolution", () =>
       resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
     );
+    const continuationCandles = hasNativeHtf ? views.htf : [];
     const continuationRanges: Record<Direction, ReturnType<typeof resolveContinuationReentryDealingRangeBounds>> = {
-      LONG: resolveContinuationReentryDealingRangeBounds(views.htf, "LONG"),
-      SHORT: resolveContinuationReentryDealingRangeBounds(views.htf, "SHORT"),
+      LONG: resolveContinuationReentryDealingRangeBounds(continuationCandles, "LONG"),
+      SHORT: resolveContinuationReentryDealingRangeBounds(continuationCandles, "SHORT"),
     };
     structure = {
       bias: cachedBias,
@@ -477,10 +478,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       continuationRanges,
       continuationPois: {
         LONG: continuationRanges.LONG
-          ? buildContinuationInstitutionalPOI(views.htf, "LONG", continuationRanges.LONG.startTs)
+          ? buildContinuationInstitutionalPOI(continuationCandles, "LONG", continuationRanges.LONG.startTs)
           : null,
         SHORT: continuationRanges.SHORT
-          ? buildContinuationInstitutionalPOI(views.htf, "SHORT", continuationRanges.SHORT.startTs)
+          ? buildContinuationInstitutionalPOI(continuationCandles, "SHORT", continuationRanges.SHORT.startTs)
           : null,
       },
     };
