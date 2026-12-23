@@ -439,6 +439,51 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       },
       extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
+  if (!structure) {
+    const cachedBias = profileStage(input, "biasResolution", () =>
+      resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
+    );
+    const continuationRanges: Record<Direction, ReturnType<typeof resolveContinuationReentryDealingRangeBounds>> = {
+      LONG: resolveContinuationReentryDealingRangeBounds(views.htf, "LONG"),
+      SHORT: resolveContinuationReentryDealingRangeBounds(views.htf, "SHORT"),
+    };
+    structure = {
+      bias: cachedBias,
+      // One POI source for every matrix: the matrix's native HTF only.
+      extremePois: {
+        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
+        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
+      },
+      extremeOrigin: "HTF",
+      structuralCandidates: {
+        LONG: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
+          views.htf, "LONG",
+          detectInstitutionalOBs(views.htf, "SHORT").filter((ob) => !ob.isValid),
+        )),
+        SHORT: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
+          views.htf, "SHORT",
+          detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
+        )),
+      },
+      extLevels: profileStage(input, "protectedLevelValidation", () =>
+        views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] },
+      ),
+      marketRegime: classifyMarketRegime({
+        htfCandles: views.htf,
+        mtfCandles: views.mtf,
+        htfBias: cachedBias.htfBias,
+        mtfBias: cachedBias.mtfBias ?? "RANGING",
+      }),
+      continuationRanges,
+      continuationPois: {
+        LONG: continuationRanges.LONG
+          ? buildContinuationInstitutionalPOI(views.htf, "LONG", continuationRanges.LONG.startTs)
+          : null,
+        SHORT: continuationRanges.SHORT
+          ? buildContinuationInstitutionalPOI(views.htf, "SHORT", continuationRanges.SHORT.startTs)
+          : null,
+      },
+    };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
 
@@ -452,7 +497,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
     : null;
   const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
-  const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
+  const marketRegime = structure.marketRegime;
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
   const tfMap: Record<string, Candle[]> = {
