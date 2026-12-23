@@ -32,6 +32,27 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("prefers the latest completed IDM sweep and subsequent POI tap on the same native feed", () => {
+    const feed = [
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6), // older IDM
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3), // older sweep
+      mk(4, 101.8, 102.1, 101.5, 101.9), // older POI tap
+      mk(5, 102.8, 103, 102.7, 102.9),
+      mk(6, 102.6, 102.9, 102.4, 102.7), // newer IDM
+      mk(7, 102.7, 102.9, 102.6, 102.8),
+      mk(8, 102.4, 102.6, 102.39, 102.5), // newer sweep
+      mk(9, 101.8, 102.1, 101.6, 101.9), // newer POI tap
+    ];
+    const result = evaluateSetup1([{ tf: "M30", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(102.4);
+    expect(result.idmTs).toBe(6);
+    expect(result.sweepTs).toBe(8);
+    expect(result.poiTapTs).toBe(9);
+  });
+
   it("rejects IDM pivots outside the active protected POI bounds", () => {
     const outside = [
       mk(0, 102.0, 102.2, 101.9, 102.0),
