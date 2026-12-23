@@ -28,8 +28,8 @@ describe("resolveDealingRangeBounds", () => {
     });
   });
 
-  it("rejects unrelated or incorrectly ordered protected pivots", () => {
-    expect(resolveDealingRangeBounds("LONG", 100, { ...high, index: 8, ts: 800 }, low, 130, 70))
+  it("rejects malformed protected bounds and falls back to the validated macro range", () => {
+    expect(resolveDealingRangeBounds("LONG", 100, { ...high, price: 70 }, low, 130, 70))
       .toEqual({ high: 130, low: 70, source: "macro dealing range" });
   });
 
