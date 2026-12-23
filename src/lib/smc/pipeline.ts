@@ -507,26 +507,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // discarding all but the newest repeated the expensive IDM scan unnecessarily.
   // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const selectedSetup1Candidate = structure.structuralCandidates[direction]
-    .reduce<(typeof structure.structuralCandidates[typeof direction][number] & { activationTs: number }) | undefined>(
-      (newest, candidate) => {
-        const activationTs = candidate.kind === "MITIGATION_BLOCK"
-          ? candidate.block.retestedAtTs
-          : candidate.ts;
-        return !newest || activationTs > newest.activationTs
-          ? { ...candidate, activationTs }
-          : newest;
-      },
-      undefined,
-    );
-  const setup1Poi: POI = selectedSetup1Candidate
+  const selectedSetup1Candidate = [...structure.structuralCandidates[direction]]
+    .sort((a, b) => {
+      const aTs = a.kind === "MITIGATION_BLOCK" ? a.block.retestedAtTs : a.ts;
+      const bTs = b.kind === "MITIGATION_BLOCK" ? b.block.retestedAtTs : b.ts;
+      return bTs - aTs;
+    })[0];
+  const selectedSetup1ActivationTs = selectedSetup1Candidate
+    ? selectedSetup1Candidate.kind === "MITIGATION_BLOCK"
+      ? selectedSetup1Candidate.block.retestedAtTs
+      : selectedSetup1Candidate.ts
+    : undefined;
+  const setup1Poi: POI = selectedSetup1Candidate && selectedSetup1ActivationTs != null
     ? {
         ob: {
           high: selectedSetup1Candidate.high,
           low: selectedSetup1Candidate.low,
           mid: (selectedSetup1Candidate.high + selectedSetup1Candidate.low) / 2,
           direction,
-          ts: selectedSetup1Candidate.activationTs,
+          ts: selectedSetup1ActivationTs,
         },
         status: "VALID_PROTECTED",
         label: direction === "LONG" ? "Protected Low" : "Protected High",
