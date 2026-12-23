@@ -5,7 +5,7 @@ import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
-import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
+import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
