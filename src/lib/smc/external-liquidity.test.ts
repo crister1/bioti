@@ -23,12 +23,10 @@ function makeExternalSweepFixture(sweep: boolean, reclaim = true, invalidateAfte
     candles[i] = { ...candles[i], high: 113, close: 112 };
   }
   if (!reclaim) {
-    // Keep every later close above the swept low but below the reclaimed EQL.
-    // This verifies that a future unrelated rally cannot retroactively count as
-    // the required reclaim after the protected origin has failed to reclaim it.
-    for (let i = 17; i < candles.length; i++) {
-      candles[i] = { ...candles[i], open: 90, high: 105, low: 88.5, close: 89 };
+    for (const i of [17, 18, 19, 20]) {
+      candles[i] = { ...candles[i], low: 88.5, close: 89 };
     }
+    candles[21] = { ...candles[21], high: 112, close: 111 };
   }
   if (invalidateAfterBos) {
     candles[25] = { ...candles[25], low: 86, close: 87 };
@@ -63,20 +61,7 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedHigh?.price).toBe(112);
   });
 
-
-  it("keeps a valid protected origin when the pool reclaim takes more than three HTF candles", () => {
-    const candles = makeExternalSweepFixture(true);
-    for (const i of [17, 18, 19, 20]) {
-      candles[i] = { ...candles[i], open: 89, close: 89, high: 100, low: 88.5 };
-    }
-    candles[21] = { ...candles[21], open: 90, close: 91, high: 101, low: 89 };
-    candles[22] = { ...candles[22], open: 91, close: 92, high: 103, low: 90 };
-    candles[23] = { ...candles[23], open: 100, close: 112, high: 113, low: 99 };
-    const result = validateExternalProtectedLevels(candles);
-    expect(result.protectedLow?.index).toBe(16);
-  });
-
-  it("requires a close back inside the swept pool before the protected origin is invalidated", () => {
+  it("requires a close back inside the swept pool within three HTF candles", () => {
     const result = validateExternalProtectedLevels(makeExternalSweepFixture(true, false));
     expect(result.protectedLow).toBeUndefined();
   });
@@ -91,8 +76,9 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedLow).toBeUndefined();
   });
 
-  it("uses valid confirmed structure without imposing a fixed 30-candle minimum", () => {
+  it("does not fall back to a lower timeframe when HTF history is insufficient", () => {
     const result = validateExternalProtectedLevels(makeExternalSweepFixture(true).slice(0, 29));
-    expect(result.protectedLow?.tag).toBe("PROTECTED_LOW");
+    expect(result.protectedLow).toBeUndefined();
+    expect(result.protectedHigh).toBeUndefined();
   });
 });
