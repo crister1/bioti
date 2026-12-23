@@ -22,7 +22,7 @@ describe("directional strategy rules", () => {
 
   it("uses the first qualifying engulfing candle and its exact 50% range", () => {
     const candles = [
-      candle(1, 105, 108, 99, 106),
+      candle(1, 105, 108, 101, 106),
       candle(2, 98, 112, 95, 110),
       candle(3, 101, 115, 97, 114),
     ];
