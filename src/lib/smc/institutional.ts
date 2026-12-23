@@ -65,17 +65,24 @@ export function findProtectedBosIndex(
   tolerance: number,
 ): number {
   for (let i = Math.max(originIndex + 1, rejectionIndex + 1); i < candles.length; i++) {
-    const close = candles[i].close;
+    const candle = candles[i];
+    const close = candle.close;
     // Protected-origin invalidation is a body close through the origin itself.
     // Do not let the sweep/BOS distance tolerance create a grace zone after the close.
     const originInvalidated = side === "LOW"
       ? close < originPrice
       : close > originPrice;
     if (originInvalidated) return -1;
+    // BOS must be a directional body close AND hold beyond the broken swing
+    // on the following closed candle. A one-candle wick/spike is not structure.
+    const directionalBody = side === "LOW" ? close > candle.open : close < candle.open;
     const brokeStructure = side === "LOW"
       ? close > bosLevel + tolerance
       : close < bosLevel - tolerance;
-    if (brokeStructure) return i;
+    const followThrough = candles[i + 1] != null && (side === "LOW"
+      ? candles[i + 1].close > bosLevel + tolerance
+      : candles[i + 1].close < bosLevel - tolerance);
+    if (directionalBody && brokeStructure && followThrough) return i;
   }
   return -1;
 }
