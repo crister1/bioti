@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -76,14 +76,9 @@ export function selectDirectionalTp2(
 }
 
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
-function majorSwingTarget(
-  candles: Candle[],
-  entry: number,
-  direction: Direction,
-  swings: { highs: number[]; lows: number[] } = findSwings(candles.slice(-Math.min(candles.length, 200))),
-): number | null {
+function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 200));
-  const { highs, lows } = swings;
+  const { highs, lows } = findSwings(window);
   const lastClose = candles[candles.length - 1]?.close ?? entry;
   const boundary = direction === "LONG" ? Math.max(entry, lastClose) : Math.min(entry, lastClose);
   const candidates = direction === "LONG"
@@ -148,29 +143,15 @@ export interface PipelineStructuralSnapshot {
   extremeOrigin: "HTF";
   structuralCandidates: Record<Direction, StructuralPOICandidate[]>;
   extLevels: ProtectedLevels;
-  marketRegime: ReturnType<typeof classifyMarketRegime>;
-  continuationRanges: Record<Direction, ReturnType<typeof resolveContinuationReentryDealingRangeBounds>>;
-  continuationPois: Record<Direction, POI | null>;
 }
 
 export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
-  liquidityPools: Map<string, LiquidityPool[]>;
-  swingIndices: Map<string, { highs: number[]; lows: number[] }>;
-  checklistAtr: Map<string, number>;
-  liquiditySweeps: Map<string, ReturnType<typeof detectLiquiditySweep>>;
 }
 
 export function createPipelineStructureCache(): PipelineStructureCache {
-  return {
-    structures: new Map(),
-    pdArrays: new Map(),
-    liquidityPools: new Map(),
-    swingIndices: new Map(),
-    checklistAtr: new Map(),
-    liquiditySweeps: new Map(),
-  };
+  return { structures: new Map(), pdArrays: new Map() };
 }
 
 const MAX_PIPELINE_CACHE_ENTRIES = 256;
@@ -436,21 +417,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
   let structure = input.structureCache?.structures.get(structureKey);
   if (!structure) {
-    const cachedBias = profileStage(input, "biasResolution", () =>
-      resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
-    );
-    const continuationCandles = hasNativeHtf ? views.htf : [];
-    const continuationRanges: Record<Direction, ReturnType<typeof resolveContinuationReentryDealingRangeBounds>> = {
-      LONG: resolveContinuationReentryDealingRangeBounds(continuationCandles, "LONG"),
-      SHORT: resolveContinuationReentryDealingRangeBounds(continuationCandles, "SHORT"),
-    };
     structure = {
-      bias: cachedBias,
+      bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
+      // One POI source for every matrix: the matrix's native HTF only.
       extremePois: {
         LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
         SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
       },
       extremeOrigin: "HTF",
+      // Keep all five POI families in the same HTF structural snapshot. Failed
+      // opposite-direction institutional OBs are supplied only as Breaker origins.
       structuralCandidates: {
         LONG: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
           views.htf, "LONG",
@@ -461,24 +437,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
         )),
       },
-      extLevels: profileStage(input, "protectedLevelValidation", () =>
-        views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] },
-      ),
-      marketRegime: classifyMarketRegime({
-        htfCandles: views.htf,
-        mtfCandles: views.mtf,
-        htfBias: cachedBias.htfBias,
-        mtfBias: cachedBias.mtfBias ?? "RANGING",
-      }),
-      continuationRanges,
-      continuationPois: {
-        LONG: continuationRanges.LONG
-          ? buildContinuationInstitutionalPOI(continuationCandles, "LONG", continuationRanges.LONG.startTs)
-          : null,
-        SHORT: continuationRanges.SHORT
-          ? buildContinuationInstitutionalPOI(continuationCandles, "SHORT", continuationRanges.SHORT.startTs)
-          : null,
-      },
+      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
@@ -487,10 +446,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
-  const continuationRangeCandidate = structure.continuationRanges[direction];
-  const continuationPoi = structure.continuationPois[direction];
+  const nativeHtf = hasNativeHtf ? input.htfCandles! : [];
+  const continuationRangeCandidate = resolveContinuationReentryDealingRangeBounds(nativeHtf, direction);
+  const continuationPoi = continuationRangeCandidate
+    ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
+    : null;
   const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
-  const marketRegime = structure.marketRegime;
+  const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
   const tfMap: Record<string, Candle[]> = {
@@ -514,21 +476,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const checklistTf = profileStage(input, "checklistTimeframeSelection", () => getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) }));
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
-  const hasNativeChecklist = !!ckRaw && ckRaw.length >= 30;
-  const ck = hasNativeChecklist ? ckRaw! : ltfCandles;
-  const checklistAtrKey = hasNativeChecklist ? `${structureKey}|checklistAtr|${checklistTf}` : undefined;
-  const cachedChecklistAtr = checklistAtrKey ? input.structureCache?.checklistAtr.get(checklistAtrKey) : undefined;
-  const ckAtr = cachedChecklistAtr ?? profileStage(input, "checklistATR", () => atr(ck, 14));
-  if (checklistAtrKey && cachedChecklistAtr === undefined && input.structureCache) {
-    setBounded(input.structureCache.checklistAtr, checklistAtrKey, ckAtr);
-  }
+  const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
+  const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
-  const checklistPoolKey = ckRaw && ckRaw.length >= 30 ? `${structureKey}|checklistPools|${checklistTf}` : undefined;
-  const cachedChecklistPools = checklistPoolKey ? input.structureCache?.liquidityPools.get(checklistPoolKey) : undefined;
-  const pools = cachedChecklistPools ?? profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
-  if (checklistPoolKey && !cachedChecklistPools && input.structureCache) {
-    setBounded(input.structureCache.liquidityPools, checklistPoolKey, pools);
-  }
+  const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
   markProfilePhase("phase.structureAndMarketPrep");
 
     // ---- STEP 2: One protected POI source — matrix HTF only ----------------
@@ -638,12 +589,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweepKey = hasNativeChecklist ? `${structureKey}|liquiditySweep|${checklistTf}|${direction}` : undefined;
-  const cachedSweep = sweepKey ? input.structureCache?.liquiditySweeps.get(sweepKey) : undefined;
-  const sweep = cachedSweep ?? profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
-  if (sweepKey && !cachedSweep && input.structureCache) {
-    setBounded(input.structureCache.liquiditySweeps, sweepKey, sweep);
-  }
+  const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
     ? (setup1.sweepTs ?? Infinity)
@@ -860,15 +806,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const htfPoolKey = `${structureKey}|htfStopPools`;
-  const cachedHtfPools = input.structureCache?.liquidityPools.get(htfPoolKey);
-  const htfPools = cachedHtfPools ?? profileStage(input, "htfStopLiquidityBuild", () => buildLiquidityPools(views.htf));
-  if (!cachedHtfPools && input.structureCache) {
-    setBounded(input.structureCache.liquidityPools, htfPoolKey, htfPools);
-  }
-  const unsweptBeyond = profileStage(input, "htfStopLiquidityFilter", () =>
-    unsweptPoolsBeyondSL(htfPools, stopLoss, direction),
-  );
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
@@ -939,23 +877,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const targetTimeframe = hasNativeTargetHistory
     ? ((poiTrack as POITrack) === "DECISIONAL" ? matrix.mtf : matrix.htf)
     : matrix.mtf;
-  const targetSwingKey = `${structureKey}|targetSwings|${targetTimeframe}`;
-  const cachedTargetSwings = input.structureCache?.swingIndices.get(targetSwingKey);
-  const targetSwings = cachedTargetSwings ?? profileStage(input, "targetSwingDetection", () =>
-    findSwings(targetStructure.slice(-Math.min(targetStructure.length, 200))));
-  if (!cachedTargetSwings && input.structureCache) {
-    setBounded(input.structureCache.swingIndices, targetSwingKey, targetSwings);
-  }
   const swingTarget = profileStage(input, "majorSwingTarget", () =>
-    majorSwingTarget(targetStructure, entryB, direction, targetSwings));
+    majorSwingTarget(targetStructure, entryB, direction));
   // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
   // HTF for EXTREME), not on the unrelated checklist timeframe.
-  const targetPoolKey = `${structureKey}|targetPools|${targetTimeframe}`;
-  const cachedTargetPools = input.structureCache?.liquidityPools.get(targetPoolKey);
-  const targetPools = cachedTargetPools ?? profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
-  if (!cachedTargetPools && input.structureCache) {
-    setBounded(input.structureCache.liquidityPools, targetPoolKey, targetPools);
-  }
+  const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   const structuralCandidates = direction === "LONG"
     ? [
         { price: macroHigh, source: "DEALING_RANGE" as const },
