@@ -63,6 +63,17 @@ export function selectDirectionalTp2(
   if (!(entry > 0) || !Number.isFinite(entry)) return null;
   const targetSide = direction === "LONG" ? "BSL" : "SSL";
   const isBeyondEntry = (price: number) => direction === "LONG" ? price > entry : price < entry;
+
+  // TP2 is the external dealing-range objective when that boundary is valid
+  // and lies beyond entry. Internal equal highs/lows remain useful liquidity
+  // diagnostics, but must not pull the runner target back inside the external
+  // range. If no valid external boundary exists, fall back to unswept pools.
+  const externalTarget = structuralCandidates
+    .filter((candidate) => candidate.source === "DEALING_RANGE" &&
+      Number.isFinite(candidate.price) && candidate.price > 0 && isBeyondEntry(candidate.price))
+    .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
+  if (externalTarget) return { price: externalTarget.price, source: "DEALING_RANGE" };
+
   const liquidity = pools
     .filter((pool) => pool.side === targetSide && !pool.swept && Number.isFinite(pool.price) && pool.price > 0 && isBeyondEntry(pool.price))
     .sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price);
