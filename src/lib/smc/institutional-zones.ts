@@ -144,7 +144,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       let bosIdx = -1;
       const bosLevel = candles[confirmedHigh].high;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close > bosLevel) {
+        if (candles[k].close > candles[k].open && candles[k].close > bosLevel &&
+            candles[k + 1]?.close > bosLevel) {
           bosIdx = k;
           break;
         }
@@ -207,7 +208,8 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       let bosIdx = -1;
       const bosLevel = candles[confirmedLow].low;
       for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close < bosLevel) {
+        if (candles[k].close < candles[k].open && candles[k].close < bosLevel &&
+            candles[k + 1]?.close < bosLevel) {
           bosIdx = k;
           break;
         }
