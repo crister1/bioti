@@ -433,8 +433,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Backtests supply native provider candles for every required timeframe. Do not
   // build synthetic timeframe views when both native streams are usable: besides wasted
   // CPU, this prevents an unnecessary alternate candle history from entering the pipeline.
-  const hasNativeMtf = (input.mtfCandles?.length ?? 0) >= 30;
-  const hasNativeHtf = (input.htfCandles?.length ?? 0) >= 30;
+  const hasNativeMtf = (input.mtfCandles?.length ?? 0) > 0;
+  const hasNativeHtf = (input.htfCandles?.length ?? 0) > 0;
   const aggregated = !hasNativeMtf || !hasNativeHtf
     ? profileStage(input, "timeframeViews", () => buildTimeframeViews(matrix, ltfCandles))
     : undefined;
@@ -469,7 +469,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
         )),
       },
-      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
+      extLevels: profileStage(input, "protectedLevelValidation", () => validateExternalProtectedLevels(views.htf)),
     };
     if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
   }
@@ -834,13 +834,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
-  // Protected pivots are paired directionally; unrelated or out-of-order levels
-  // must not silently become a dealing range.
-  // The valid dealing range is always the matrix HTF external-low → external-high.
-  // Protected pivots, internal BOS legs, and Trade 2 re-entry legs are not substitutes
-  // for the external range used to calculate premium, equilibrium, discount and OTE.
+  // The matrix HTF's confirmed protected external high/low are the primary
+  // dealing-range anchors. Pair them only in directional chronological order;
+  // the full-history HTF extrema remain an explicitly labelled macro fallback.
+  // Internal BOS legs and Trade 2 re-entry legs never replace the external range.
   const externalRange = resolveDealingRangeBounds(
-    direction, last.close, undefined, undefined, macroHigh, macroLow,
+    direction, last.close,
+    levels.protectedHigh, levels.protectedLow,
+    macroHigh, macroLow,
   );
   const observedRange = externalRange ??
     resolveObservedDealingRangeBounds(last.close, fibSource, NaN, NaN);
