@@ -805,7 +805,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     diagnostic.realizedR = r;
     diagnostic.barsHeld = exitIdx - fillIdx;
     diagnostic.tp1Touched = tp1Touched;
-    const outcome = tp1Touched || r > 0 ? "WIN" : "LOSS";
+    const outcome = Number.isFinite(r) && r > 0 ? "WIN" : "LOSS";
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
