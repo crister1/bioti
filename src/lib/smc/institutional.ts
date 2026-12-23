@@ -504,7 +504,11 @@ export function evaluateSetup1(
       const invalidationIdx = firstIndex(pivotIdx + 1, c.length - 1, "invalidate",
         direction === "LONG" ? poi.ob.low : poi.ob.high);
       const validEnd = invalidationIdx >= 0 ? invalidationIdx - 1 : c.length - 1;
-      const sweepLevel = direction === "LONG" ? idm - 0.1 * pip : idm + 0.1 * pip;
+      const sweepTolerance = 0.1 * pip;
+      const sweepEpsilon = Number.EPSILON * Math.max(1, Math.abs(idm), sweepTolerance) * 4;
+      const sweepLevel = direction === "LONG"
+        ? idm - sweepTolerance + sweepEpsilon
+        : idm + sweepTolerance - sweepEpsilon;
       const sweepIdx = firstIndex(pivotIdx + 1, validEnd, "sweep", sweepLevel);
       const sweepTs = sweepIdx >= 0 ? c[sweepIdx].ts : undefined;
       const tapLevel = direction === "LONG" ? poi.ob.high + pip * 0.5 : poi.ob.low - pip * 0.5;
@@ -521,7 +525,7 @@ export function evaluateSetup1(
       const candidate: Setup1Result = {
         state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs,
         detail: invalidationIdx >= 0
-          ? feed.tf + " IDM @ " + idm + " · POI invalidated before lifecycle completion"
+          ? feed.tf + " IDM @ " + idm + " swept · POI subsequently invalidated"
           : sweepTs != null
             ? feed.tf + " IDM @ " + idm + " swept · waiting for a later POI tap"
             : feed.tf + " IDM @ " + idm + " · not swept",
