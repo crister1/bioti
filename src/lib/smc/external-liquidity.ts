@@ -89,8 +89,8 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       }
       if (!sweptExternal && !sweptEqualPool) continue;
       if (sweptPoolPrice == null) continue;
-      // Reclaim may occur later than three candles. Keep the origin eligible until
-      // it is invalidated by a body close; do not impose an arbitrary timeout.
+      // Keep the origin eligible until
+      // it is invalidated by a body close; do not impose a candle-count timeout.
       let rejectionIndex = -1;
       for (let i = index + 1; i < candles.length; i++) {
         const close = candles[i].close;
