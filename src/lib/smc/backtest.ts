@@ -709,7 +709,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       }
       return false;
     };
-    for (let j = fillIdx; j <= lastIdx; j++) {
+    // The fill candle only establishes the entry. Exit checks begin on the
+    // next fully subsequent candle so one OHLC bar cannot both fill and exit.
+    for (let j = fillIdx + 1; j <= lastIdx; j++) {
       exitIdx = j;
       if (processExitCandle(candles[j])) break;
     }
