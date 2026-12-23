@@ -26,6 +26,7 @@ import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
+import { checkDirectionalFibZone, evaluateFirstPostBosLiquiditySweep, findFirstPoiEngulfingEntry } from "./strategy-rules";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -690,6 +691,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   }
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI &&
     setupReady && setup2ChronologyValid && !setup2PoiInvalidated;
+  // Strategy execution requires the first post-BOS swing liquidity to be swept;
+  // a later swing cannot replace an unswept first swing.
+  const postBosLiquidity = profileStage(input, "postBosLiquidity", () =>
+    evaluateFirstPostBosLiquiditySweep(ltfCandles, direction, choch.valid ? choch.index : undefined));
+  // No long is permitted while SSL remains below its external-low POI; no short
+  // is permitted while BSL remains above its external-high POI.
+  const poiExternalLiquidity = pools.filter((pool) =>
+    !pool.swept && (direction === "LONG"
+      ? pool.side === "SSL" && pool.price < poi.ob.low
+      : pool.side === "BSL" && pool.price > poi.ob.high),
+  );
+  const engulfingEntry = chochQualified
+    ? findFirstPoiEngulfingEntry(ltfCandles, direction, poi.ob.high, poi.ob.low, choch.index ?? ltfCandles.length)
+    : null;
+  const strategyExecutionReady = postBosLiquidity.swept &&
+    poiExternalLiquidity.length === 0 && engulfingEntry != null;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -743,10 +760,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // SCOB is only an entry trigger; it cannot bypass a missing, invalid, opposing,
   // or POI-disconnected body-close CHoCH.
   if (setupReady && conservativeObTappedForChoch && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
-      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
+      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI && strategyExecutionReady) {
     ltfTrigger = "CHOCH";
   } else if (setupReady && conservativeObTappedForScob && chochQualified && !setup2PoiInvalidated &&
-      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
+      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid)) && strategyExecutionReady) {
     ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
@@ -764,8 +781,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ltfExecEntry: ltfExec.triggered && ltfExec.entryPrice > 0 ? ltfExec.entryPrice : undefined,
     lastClose: last.close,
   });
-  const entryA = ltfEntries.aggressive;
-  const entryB = ltfEntries.conservative;
+  // The strategy's executable limit is the exact 50% midpoint of the first
+  // qualifying POI-engulfing candle, not an FVG/OB-edge approximation.
+  const entryA = ltfTrigger !== "NONE" && engulfingEntry
+    ? engulfingEntry.entryPrice
+    : ltfEntries.aggressive;
+  const entryB = ltfTrigger !== "NONE" && engulfingEntry
+    ? engulfingEntry.entryPrice
+    : ltfEntries.conservative;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   const spread = estimatedSpread(last.close, symbol, input.assetType);
@@ -776,7 +799,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // consecutive candles, and the level must sit on the protective side of entry.
   const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
   const safeAnchorSource = ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
-  const safeAnchor = ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
+  const safeAnchor = direction === "LONG"
+    ? Math.min(ltfSr?.price ?? poi.ob.low, poi.ob.low)
+    : Math.max(ltfSr?.price ?? poi.ob.high, poi.ob.high);
 
   // Apply the existing matrix-routed ATR + spread buffer outside the selected S&R.
   // Keep only directional separation from the selected entry; do not widen the
@@ -871,11 +896,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const marketZone = fibZone(marketFib);
   const entryFib = fibLevel(entryB, swingHigh, swingLow);
   const entryZone = fibZone(entryFib);
-  const fibValid = entryB > 0 && Number.isFinite(entryB) && validFibEntry(entryB, swingHigh, swingLow, direction);
-  // Premium/discount eligibility belongs to the executable limit entry, not
-  // the current market close. A SHORT limit at discount (or LONG at premium)
-  // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  const marketFibCheck = checkDirectionalFibZone(last.close, swingHigh, swingLow, direction);
+  const entryFibCheck = checkDirectionalFibZone(entryB, swingHigh, swingLow, direction);
+  // Both current market and the actual executable limit must satisfy the strict
+  // 30%/70% strategy thresholds on this timeframe's active external range.
+  const premiumDiscountAligned = marketFibCheck.valid && entryFibCheck.valid;
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = views.htf;
@@ -902,8 +927,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // reward threshold. The backtester should reject inadequate reward, not reach
   // through real liquidity to manufacture a larger R multiple.
   const selectedTarget = selectDirectionalTp2(targetPools, structuralCandidates, entryB, direction);
+  const externalTarget = direction === "LONG" ? macroHigh : macroLow;
+  const externalTargetValid = Number.isFinite(externalTarget) && externalTarget > 0 &&
+    (direction === "LONG" ? externalTarget > entryB : externalTarget < entryB);
   const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = selectedTarget?.price ??
+  const tp2 = externalTargetValid ? externalTarget : selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
   const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
@@ -998,9 +1026,37 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "premium_discount",
-      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
+      label: direction === "LONG" ? "Discount market + entry (< 30% fib)" : "Premium market + entry (> 70% fib)",
       passed: premiumDiscountAligned,
-      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · Required ${direction === "LONG" ? "<30%" : ">70%"} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+    },
+    {
+      key: "post_bos_liquidity",
+      label: direction === "LONG" ? "First post-BOS SSL sweep" : "First post-BOS BSL sweep",
+      passed: postBosLiquidity.swept,
+      detail: postBosLiquidity.detail,
+    },
+    {
+      key: "poi_external_liquidity",
+      label: direction === "LONG" ? "No unswept SSL below POI" : "No unswept BSL above POI",
+      passed: poiExternalLiquidity.length === 0,
+      detail: poiExternalLiquidity.length === 0
+        ? "No opposing unswept liquidity beyond the POI"
+        : `${poiExternalLiquidity.length} opposing pool(s) remain beyond the POI`,
+    },
+    {
+      key: "poi_engulfing_entry",
+      label: "First POI-engulfing candle · 50% entry",
+      passed: engulfingEntry != null,
+      detail: engulfingEntry
+        ? `First qualifying candle at ${new Date(engulfingEntry.ts).toISOString()} · exact 50% = ${engulfingEntry.entryPrice}`
+        : "Waiting for the first directional candle to engulf the full POI and close beyond it",
+    },
+    {
+      key: "external_target",
+      label: direction === "LONG" ? "External-high take profit" : "External-low take profit",
+      passed: externalTargetValid,
+      detail: externalTargetValid ? `Structural external target: ${externalTarget}` : "No valid external structural target beyond the entry",
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
@@ -1108,7 +1164,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (!premiumDiscountAligned) failureReasons.push(direction === "LONG"
+    ? "Both current price and the executable entry must be below 30% of the external dealing range"
+    : "Both current price and the executable entry must be above 70% of the external dealing range");
+  if (!postBosLiquidity.swept) failureReasons.push(postBosLiquidity.detail);
+  if (poiExternalLiquidity.length > 0) failureReasons.push(`${poiExternalLiquidity.length} unswept opposing liquidity pool(s) remain beyond the POI`);
+  if (!engulfingEntry) failureReasons.push("Waiting for the first POI-engulfing candle and its exact 50% entry");
+  if (!externalTargetValid) failureReasons.push("No valid external structural take-profit target");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
