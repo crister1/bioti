@@ -17,6 +17,7 @@ const base = {
   setupState: "TRACKING",
   score: 100,
   threshold: 70,
+  confluenceQualified: true,
 };
 
 describe("classifySetupQuality", () => {
@@ -34,10 +35,20 @@ describe("classifySetupQuality", () => {
   });
 
   it("classifies qualified confirmed setups with fewer corroborating modules as B", () => {
-    const partial = modules.map((m, i) => ({ ...m, passed: i < 3, points: i < 3 ? m.max : 0 }));
+    const partial = modules.map((m) => {
+      const passed = ["CORE_SMC", "SUPPLY_DEMAND", "BREAKOUT_RETEST"].includes(m.key);
+      return { ...m, passed, points: passed ? m.max : 0 };
+    });
     const result = classifySetupQuality({ ...base, modules: partial, score: 70 });
     expect(result.grade).toBe("B");
     expect(result.status).toBe("READY");
+  });
+
+  it("does not mark a high-scoring setup READY when the full corroboration gate fails", () => {
+    const result = classifySetupQuality({ ...base, confluenceQualified: false, score: 85 });
+    expect(result.status).toBe("FORMING");
+    expect(result.grade).toBe("C");
+    expect(result.confluenceQualified).toBe(false);
   });
 
   it("keeps a valid but unconfirmed setup FORMING", () => {
