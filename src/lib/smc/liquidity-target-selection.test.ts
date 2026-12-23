@@ -66,7 +66,7 @@ describe("liquidity-based take-profit selection", () => {
       { price: 95, side: "SSL", swept: false, ts: 4 },
     ];
     expect(selectDirectionalTp2(pools, [{ price: 120, source: "DEALING_RANGE" }], 100, "LONG"))
-      .toEqual({ price: 108, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
+      .toEqual({ price: 120, source: "DEALING_RANGE" });
   });
 
   it("keeps TP2 at the external dealing-range boundary ahead of nearer internal pools", () => {
