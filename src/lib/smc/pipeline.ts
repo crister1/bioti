@@ -830,8 +830,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Apply the existing matrix-routed ATR + spread buffer beyond the selected
   // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
-  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  const protectedStopLevel = protectedStopRecord?.price;
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
