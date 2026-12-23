@@ -1,5 +1,5 @@
 import type { Candle } from "./types";
-import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, wasPoolAlreadySwept, type ProtectedLevels, type StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, sweepsLiquidityPool, wasPoolAlreadySwept, type ProtectedLevels, type StructuralLevel } from "./institutional";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
@@ -36,7 +36,7 @@ export function externalPoolWasAlreadySwept(
  */
 export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLevels {
   const out: ProtectedLevels = { engineered: [] };
-  if (candles.length < 30) return out;
+  if (candles.length === 0) return out;
   const { highs, lows } = findSwings(candles);
   const lastClose = candles[candles.length - 1].close;
   const tolerance = pipSize(lastClose) * 2;
