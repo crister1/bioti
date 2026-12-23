@@ -529,11 +529,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       };
     })
     .sort((a, b) => b.activationTs - a.activationTs);
-  // Prefer the newest candidate that independently completes Setup 1. If none
-  // completes, retain the original institutional POI path and its diagnostics.
-  const selectedSetup1Candidate = setup1Candidates.find(
-    (item) => item.evaluation.state === "AWAITING_LTF_CONFIRMATION",
-  );
+  // The newest activated structural POI is the only active Setup 1 lifecycle.
+  // Never fall back to an older POI merely because its historical sweep/tap completed.
+  const selectedSetup1Candidate = setup1Candidates[0];
   const extS1 = profileStage(input, "setup1Evaluation", () =>
     selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction, setup1MacroRange),
   );
