@@ -76,9 +76,8 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedLow).toBeUndefined();
   });
 
-  it("does not fall back to a lower timeframe when HTF history is insufficient", () => {
+  it("uses valid confirmed structure without imposing a fixed 30-candle minimum", () => {
     const result = validateExternalProtectedLevels(makeExternalSweepFixture(true).slice(0, 29));
-    expect(result.protectedLow).toBeUndefined();
-    expect(result.protectedHigh).toBeUndefined();
+    expect(result.protectedLow?.tag).toBe("PROTECTED_LOW");
   });
 });
