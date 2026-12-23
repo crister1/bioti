@@ -139,7 +139,7 @@ export interface ContinuationReentryDealingRangeBounds extends DealingRangeBound
  * use the validated matrix/macro range; never manufacture bounds around current price.
  */
 export function resolveDealingRangeBounds(
-  direction: Direction,
+  _direction: Direction,
   currentPrice: number,
   protectedHigh: { price: number; index: number; ts: number } | undefined,
   protectedLow: { price: number; index: number; ts: number } | undefined,
