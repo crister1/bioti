@@ -867,7 +867,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Premium/discount eligibility belongs to the executable limit entry, not
   // the current market close. A SHORT limit at discount (or LONG at premium)
   // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  // fibValid validates the executable limit entry; marketZone independently
+  // validates where price is trading now. Passing entryZone here would silently
+  // skip the live-market half of the PD rule.
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = views.htf;
