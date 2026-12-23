@@ -167,6 +167,26 @@ function ChartPage() {
         if (analysis.inducement.price) {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
+        // Plot actual structural evidence returned by the strategy engine.
+        if (analysis.dealingRange) {
+          series.createPriceLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, lineStyle: 0, title: "External Range High" });
+          series.createPriceLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 1, lineStyle: 2, title: "EQ 50%" });
+          series.createPriceLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, lineStyle: 0, title: "External Range Low" });
+        }
+        if (analysis.protectedHigh != null) series.createPriceLine({ price: analysis.protectedHigh, color: "#fb923c", lineWidth: 1, lineStyle: 3, title: "Protected HTF High" });
+        if (analysis.protectedLow != null) series.createPriceLine({ price: analysis.protectedLow, color: "#22d3ee", lineWidth: 1, lineStyle: 3, title: "Protected HTF Low" });
+        if (analysis.poi?.ob) {
+          series.createPriceLine({ price: analysis.poi.ob.high, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB High" });
+          series.createPriceLine({ price: analysis.poi.ob.mid, color: "#c084fc", lineWidth: 1, lineStyle: 3, title: "OB Mid" });
+          series.createPriceLine({ price: analysis.poi.ob.low, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB Low" });
+        }
+        if (analysis.poi?.fvg) {
+          series.createPriceLine({ price: analysis.poi.fvg.high, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG High" });
+          series.createPriceLine({ price: analysis.poi.fvg.low, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG Low" });
+        }
+        if (analysis.liquiditySweep?.level != null) series.createPriceLine({ price: analysis.liquiditySweep.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Swept Liquidity" });
+        if (analysis.choch.preRaidLevel != null) series.createPriceLine({ price: analysis.choch.preRaidLevel, color: "#f472b6", lineWidth: 1, lineStyle: 2, title: "Pre-raid CHoCH Level" });
+        if (analysis.setup2?.protectedLevel != null) series.createPriceLine({ price: analysis.setup2.protectedLevel, color: "#facc15", lineWidth: 1, lineStyle: 0, title: "Setup 2 Protected Level" });
       }
 
       if (analysis?.dealingRange) {
@@ -534,13 +554,29 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
               <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
-              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Core SMC gate</span>
+              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · {analysis.confluence.triggered ? "FULL STRATEGY QUALIFIED" : "FILTERED"}</span>
               <span className="text-muted-foreground">· {analysis.fibZone}</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
           ) : null}
         </div>
 
+        {analysis ? (
+          <div className="rounded-2xl border border-border bg-card p-3 space-y-1">
+            <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Chart structure trace · live engine evidence</div>
+            <p className="text-[11px]">External range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
+            <p className="text-[11px]">Protected HTF low/high: {analysis.protectedLow?.toPrecision(7) ?? "unconfirmed"} / {analysis.protectedHigh?.toPrecision(7) ?? "unconfirmed"}</p>
+            <p className="text-[11px]">Selected {analysis.poiOrigin ?? "—"} POI ({analysis.poi.status}): OB {analysis.poi.ob.low.toPrecision(7)}–{analysis.poi.ob.high.toPrecision(7)} · midpoint {analysis.poi.ob.mid.toPrecision(7)}</p>
+            <p className="text-[11px]">FVG: {analysis.poi.fvg ? `${analysis.poi.fvg.low.toPrecision(7)}–${analysis.poi.fvg.high.toPrecision(7)}` : "none selected"} · IDM {analysis.inducement.price ? analysis.inducement.price.toPrecision(7) : "none"}</p>
+            <p className="text-[11px]">Liquidity sweep: {analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${analysis.liquiditySweep.level?.toPrecision(7) ?? "—"} · wick ${analysis.liquiditySweep.price?.toPrecision(7) ?? "—"}` : "not confirmed"}</p>
+            <p className="text-[11px]">CHoCH: {analysis.choch.valid ? `${analysis.choch.validationType} · pre-raid level ${analysis.choch.preRaidLevel?.toPrecision(7) ?? "—"} · ${analysis.choch.ts != null ? new Date(analysis.choch.ts).toLocaleString() : "time unavailable"}` : analysis.choch.message}</p>
+            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"} / SCOB {analysis.scob?.phase ?? "—"}</p>
+            {analysis.institutional ? <div className="border-t border-border pt-2 mt-2">
+              <div className="text-[10px] uppercase tracking-wide">Institutional diagram checks · {analysis.institutional.applied ? "applied" : "not applied"}</div>
+              {analysis.institutional.checks.map((check) => <p key={check.key} className="text-[10px] text-muted-foreground">{check.passed ? "PASS" : check.hard ? "BLOCK" : "FAIL"} · {check.label} · {check.detail}</p>)}
+            </div> : null}
+          </div>
+        ) : null}
         {analysis ? (
           <div className="rounded-2xl border border-border bg-card p-3">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">Setup Checklist</div>
@@ -555,7 +591,7 @@ function ChartPage() {
                 </li>
               ))}
               {/* The other four confluence engines, same as the analysis page. */}
-              {analysis.confluence.modules.slice(1).map((m) => (
+              {analysis.confluence.modules.map((m) => (
                 <li key={m.key} className="flex items-start gap-2">
                   <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${m.passed ? "bg-emerald-400" : "bg-red-400"}`} />
                   <div className="flex-1">
