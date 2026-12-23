@@ -467,6 +467,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     return result;
   };
   const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
+  // Setup 1 inducement location uses the same broader macro dealing range
+  // already used by Bióti's premium/discount engine, never the individual POI.
+  // Reuse the macro dealing range resolved before Setup 1 inducement evaluation.
+  const setup1MacroRange = { high: macroHigh, low: macroLow };
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
     const r = pdArrayFor(matrix.htf, c);
@@ -515,7 +519,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         candidate,
         activationTs,
         poi: candidatePoi,
-        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction),
+        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction, setup1MacroRange),
       };
     })
     .sort((a, b) => b.activationTs - a.activationTs);
@@ -525,7 +529,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     (item) => item.evaluation.state === "AWAITING_LTF_CONFIRMATION",
   );
   const extS1 = profileStage(input, "setup1Evaluation", () =>
-    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction),
+    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction, setup1MacroRange),
   );
   const setup1Poi = selectedSetup1Candidate?.poi ?? extremePoi;
   // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
