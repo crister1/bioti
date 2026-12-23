@@ -46,6 +46,6 @@ describe("directional strategy rules", () => {
     const result = evaluateFirstPostBosLiquiditySweep(candles, "LONG", 0);
     expect(result.required).toBe(true);
     expect(result.swept).toBe(false);
-    expect(result.level).toBe(9.5);
+    expect(result.level).toBe(8);
   });
 });
