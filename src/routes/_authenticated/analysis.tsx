@@ -113,10 +113,22 @@ function AnalysisPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    return processSMCStream({
-      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
-      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
-    });
+    try {
+      return processSMCStream({
+        btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
+        symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
+      });
+    } catch (error) {
+      // A missing confirmed external protected range is a no-setup state,
+      // not a fatal page error. Do not substitute an internal range.
+      if (error instanceof Error && error.name === "DealingRangeUnavailableError") {
+        console.info("[analysis] Protected HTF dealing range unavailable; waiting for confirmed external structure.", {
+          symbol, matrix: matrix.name, mode,
+        });
+        return null;
+      }
+      throw error;
+    }
   }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
 
   if (!analysis) {
