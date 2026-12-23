@@ -590,12 +590,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
-  const choch = profileStage(input, "chochDirectional", () => detectCHoCH(ltfCandles, direction, mode));
+  // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
+  const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
+    ? (setup1.sweepTs ?? Infinity)
+    : setupModel === "SETUP_2_LIQUIDITY_RAID"
+      ? (raidTs ?? Infinity)
+      : Infinity;
+  const poiChochContext = {
+    poiHigh: poi.ob.high,
+    poiLow: poi.ob.low,
+    afterTs: poiLifecycleStartTs,
+  };
+  const choch = profileStage(input, "chochDirectional", () =>
+    detectCHoCH(ltfCandles, direction, mode, poiChochContext));
   // Setup 1 SCOB can substitute for CHoCH only when confirmed LTF structure aligns with the POI.
   const ltfStructuralBias = profileStage(input, "ltfStructuralBias", () => structuralBias(ltfCandles, matrix.ltf));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
-  const latestChoch = profileStage(input, "chochLatestBothDirections", () => detectLatestCHoCH(ltfCandles, mode));
+  const latestChoch = profileStage(input, "chochLatestBothDirections", () =>
+    detectLatestCHoCH(ltfCandles, mode, poiChochContext));
   const opposingChochLive =
     latestChoch.valid &&
     latestChoch.direction !== direction &&
@@ -612,11 +625,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The active protected POI owns both the IDM lifecycle and the stop anchor.
   // Only a real LTF candle overlapping this exact POI after the IDM sweep / raid
   // can authorize execution; a stale HTF protected swing is never a substitute.
-  const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
-    ? (setup1.sweepTs ?? Infinity)
-    : setupModel === "SETUP_2_LIQUIDITY_RAID"
-      ? (raidTs ?? Infinity)
-      : Infinity;
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
   const tapFrom = Math.max(0, ltfCandles.length - 30);
   const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
