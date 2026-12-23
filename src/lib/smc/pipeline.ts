@@ -889,10 +889,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tp2 = selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
   const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
-  // Preserve the existing internal TP1 scale-out, capped at 1.5R.
-  const tp1 = direction === "LONG"
-    ? Math.min(entryB + (tp2 - entryB) * 0.6, entryB + riskAmount * 1.5)
-    : Math.max(entryB - (entryB - tp2) * 0.6, entryB - riskAmount * 1.5);
+  // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
+  const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
     tp1Source: "INTERNAL_SCALE" as const,
     tp2Source,
@@ -927,15 +925,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.counterTrendAllowed ||
-        (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction),
-      detail: bias.counterTrendAllowed
-        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
+      passed: bias.mtfBias === direction &&
+        (bias.counterTrendAllowed ||
+          (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction)),
+      detail: bias.mtfBias !== direction
+        ? `MTF ${matrix.mtf} bias ${bias.mtfBias} does not align with ${direction}`
+        : bias.counterTrendAllowed
+        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from aligned ${matrix.mtf}`
         : bias.htfBias === "RANGING"
-        ? bias.mtfBias === direction
-          ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
-          : `${bias.htfReason} — no directional mandate`
-        : `${bias.htfReason} → HTF ${direction} authorized (MTF alignment optional)`,
+        ? `${bias.htfReason} — trading aligned ${matrix.mtf} internal range ${direction}`
+        : `${bias.htfReason} → HTF ${direction} authorized with mandatory MTF alignment`,
     },
     {
       key: "liq_sweep",

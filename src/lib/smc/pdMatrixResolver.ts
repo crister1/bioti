@@ -15,7 +15,7 @@ export interface MatrixResolution {
 
 /** Fixed HTF reference per supported matrix. */
 export const MATRIX_PD_TFS: Record<MatrixType, { base: string; override: string }> = {
-  A: { base: "M15", override: "M15" },
+  A: { base: "M30", override: "M30" },
   B: { base: "1H", override: "1H" },
   C: { base: "4H", override: "4H" },
   D: { base: "1D", override: "1D" },
