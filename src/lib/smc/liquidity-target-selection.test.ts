@@ -69,6 +69,23 @@ describe("liquidity-based take-profit selection", () => {
       .toEqual({ price: 108, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
   });
 
+  it("keeps TP2 at the external dealing-range boundary ahead of nearer internal pools", () => {
+    const pools: LiquidityPool[] = [
+      { price: 47_200, side: "BSL", swept: false, ts: 1 },
+      { price: 48_100, side: "BSL", swept: false, ts: 2 },
+      { price: 49_900, side: "BSL", swept: false, ts: 3 },
+    ];
+    expect(selectDirectionalTp2(
+      pools,
+      [
+        { price: 49_588, source: "DEALING_RANGE" },
+        { price: 50_200, source: "STRUCTURAL_SWING" },
+      ],
+      46_930,
+      "LONG",
+    )).toEqual({ price: 49_588, source: "DEALING_RANGE" });
+  });
+
   it("mirrors target-side selection for SHORT and ignores swept or wrong-side pools", () => {
     const pools: LiquidityPool[] = [
       { price: 92, side: "SSL", swept: false, ts: 1 },
