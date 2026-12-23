@@ -725,21 +725,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
-  // Stop anchor is the wick extreme of the last LTF candle that actually tapped
-  // the active protected POI after the IDM sweep / Setup 2 raid.
-  const activeLastPoiTap = ltfTrigger === "CHOCH"
-    ? lastPoiTapBeforeChoch
+  // Anchor the stop to the actual LTF trigger reaction candle, not the
+  // distant HTF POI perimeter or an unrelated earlier POI tap. CHoCH uses its
+  // body-close confirmation candle; SCOB uses its C2 sweep/reaction candle.
+  const triggerReactionCandle = ltfTrigger === "CHOCH"
+    ? (choch.index != null ? ltfCandles[choch.index] : undefined)
     : ltfTrigger === "SCOB"
-      ? lastPoiTapBeforeScob
+      ? scob.candle2
       : undefined;
-  const ltfReactionExtreme = activeLastPoiTap
-    ? (direction === "LONG" ? activeLastPoiTap.low : activeLastPoiTap.high)
+  const ltfReactionExtreme = triggerReactionCandle
+    ? (direction === "LONG" ? triggerReactionCandle.low : triggerReactionCandle.high)
     : undefined;
-  const hasLtfPoiAnchor = ltfReactionExtreme != null && Number.isFinite(ltfReactionExtreme);
-  const safeAnchorSource = hasLtfPoiAnchor ? "LTF_LAST_POI_TAP" as const : "NO_ACTIVE_POI_TAP" as const;
-  // This fallback is diagnostic-only: conservativeObTapped prevents execution
-  // unless hasLtfPoiAnchor is true.
-  const safeAnchor = hasLtfPoiAnchor
+  const hasLtfReactionAnchor = ltfReactionExtreme != null &&
+    Number.isFinite(ltfReactionExtreme) && ltfReactionExtreme > 0;
+  const safeAnchorSource = hasLtfReactionAnchor
+    ? "LTF_POI_REACTION_EXTREME" as const
+    : "NO_ACTIVE_POI_TAP" as const;
+  // A missing trigger candle must never silently move the stop back to the
+  // HTF POI perimeter. The trigger/POI gates should make this unreachable.
+  const safeAnchor = hasLtfReactionAnchor
     ? ltfReactionExtreme!
     : direction === "LONG" ? poi.ob.low : poi.ob.high;
 
