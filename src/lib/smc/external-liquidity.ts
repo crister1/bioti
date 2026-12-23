@@ -28,7 +28,7 @@ export function externalPoolWasAlreadySwept(
 
 /**
  * Setup 2 only: qualify a protected HTF extreme after it raids either:
- * - a confirmed external HTF swing (the prior 20-bar dealing-range extreme), or
+ * - a confirmed external HTF swing (the prior extreme across all available HTF history), or
  * - an established equal-high/equal-low pool made from at least two confirmed pivots.
  *
  * The raid must reject back inside within three HTF candles and then produce a body-close
@@ -36,11 +36,11 @@ export function externalPoolWasAlreadySwept(
  */
 export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLevels {
   const out: ProtectedLevels = { engineered: [] };
-  if (candles.length < 30) return out;
+  // Let the structural evidence determine sufficiency; do not impose a fixed history window.
+  if (candles.length < 5) return out;
   const { highs, lows } = findSwings(candles);
   const lastClose = candles[candles.length - 1].close;
   const tolerance = pipSize(lastClose) * 2;
-  const externalWindow = 20;
   const rejectBars = 3;
 
   const validateSide = (side: "LOW" | "HIGH"): StructuralLevel | undefined => {
@@ -59,7 +59,8 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
     for (let p = 0; p < pivots.length; p++) {
       const index = pivots[p];
       const tip = priceAt(index);
-      const start = Math.max(0, index - externalWindow);
+      // External liquidity is evaluated against the complete supplied HTF history.
+      const start = 0;
       if (index - start < 5) continue;
 
       // Confirmed external swing: the prior pivot is the dealing-range extreme
