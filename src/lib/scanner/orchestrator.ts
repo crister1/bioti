@@ -16,6 +16,18 @@ export const DEFAULT_CONCURRENCY = 12;
 /** Stable identity of the physical OB, deliberately independent of matrix and mode.
  * The same HTF order block must not be consumed again by another matrix/mode.
  */
+export function buildSharedScanCacheKey(input: {
+  symbol: string;
+  assetType: string;
+  pythSymbol?: string;
+  matrix: string;
+  mode: Mode;
+}): string {
+  // Provider identity is part of the cache identity: identical ticker text can
+  // resolve to different instruments/feeds across asset types and providers.
+  return JSON.stringify([input.symbol, input.assetType, input.pythSymbol ?? null, input.matrix, input.mode]);
+}
+
 export function buildPoiConsumptionKey(input: {
   symbol: string;
   direction: string;
@@ -92,7 +104,13 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
   const fresh = new Map<string, { at: number; candles: Candle[] }>();
   const inflight = new Map<string, Promise<{ candles: Candle[] }>>();
   return (args) => {
-    const key = `${args.data.symbol}|${args.data.timeframe}|${args.data.limit}`;
+    const key = JSON.stringify([
+      args.data.symbol,
+      args.data.assetType,
+      args.data.pythSymbol ?? null,
+      args.data.timeframe,
+      args.data.limit,
+    ]);
     const hit = fresh.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve({ candles: hit.candles });
     let p = inflight.get(key);
@@ -197,7 +215,13 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
-      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}`;
+      const cacheKey = buildSharedScanCacheKey({
+        symbol: asset.symbol,
+        assetType: asset.type,
+        pythSymbol: asset.pythSymbol,
+        matrix: matrix.name,
+        mode,
+      });
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.
