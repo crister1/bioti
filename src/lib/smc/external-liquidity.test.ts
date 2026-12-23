@@ -23,10 +23,12 @@ function makeExternalSweepFixture(sweep: boolean, reclaim = true, invalidateAfte
     candles[i] = { ...candles[i], high: 113, close: 112 };
   }
   if (!reclaim) {
-    for (const i of [17, 18, 19, 20]) {
-      candles[i] = { ...candles[i], low: 88.5, close: 89 };
+    // Keep every later close above the swept low but below the reclaimed EQL.
+    // This verifies that a future unrelated rally cannot retroactively count as
+    // the required reclaim after the protected origin has failed to reclaim it.
+    for (let i = 17; i < candles.length; i++) {
+      candles[i] = { ...candles[i], open: 90, high: 105, low: 88.5, close: 89 };
     }
-    candles[21] = { ...candles[21], high: 112, close: 111 };
   }
   if (invalidateAfterBos) {
     candles[25] = { ...candles[25], low: 86, close: 87 };
