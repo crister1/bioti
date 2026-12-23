@@ -20,7 +20,7 @@ import {
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveProtectedExternalDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -841,17 +841,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const protectedAnchor = direction === "LONG"
     ? structure.extLevels.protectedLow
     : structure.extLevels.protectedHigh;
-  const swingHigh = direction === "LONG" ? macroHigh : protectedAnchor?.price ?? NaN;
-  const swingLow = direction === "LONG" ? protectedAnchor?.price ?? NaN : macroLow;
-  if (
-    !protectedAnchor ||
-    !Number.isFinite(swingHigh) || !Number.isFinite(swingLow) ||
-    swingHigh <= swingLow || swingLow <= 0 ||
-    last.close < swingLow || last.close > swingHigh
-  ) {
-    throw new DealingRangeUnavailableError();
-  }
-  const pdSource = "protected structural range";
+  const activeRange = resolveProtectedExternalDealingRangeBounds(
+    direction, last.close, protectedAnchor, macroHigh, macroLow,
+  );
+  if (!activeRange) throw new DealingRangeUnavailableError();
+  const swingHigh = activeRange.high;
+  const swingLow = activeRange.low;
+  const pdSource = activeRange.source;
 
 
   // Recalculate dealing range with the finalized active boundaries so OTE and Equilibrium are 100% accurate
