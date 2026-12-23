@@ -2,7 +2,7 @@ import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, Che
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
-import { buildPOI } from "./pois";
+
 import { fibLevel, fibZone } from "./fib";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD } from "./pdMatrixResolver";
@@ -362,7 +362,17 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
   const instOBs = detectInstitutionalOBs(candles, direction);
   // Pick the most recent valid institutional OB; taps do not consume it, boundary invalidation does.
-  const validOB = instOBs.filter((o) => o.isValid && !o.isSpent).at(-1);
+  const validOBs = instOBs.filter((o) => o.isValid && !o.isSpent);
+  const swings = findSwings(candles);
+  const externalSwingIndex = direction === "LONG" ? swings.lows.at(-1) : swings.highs.at(-1);
+  // The POI must belong to the latest confirmed external-low/high BOS leg.
+  // Do not silently substitute an unrelated historical or generic zone.
+  const legCandidates = externalSwingIndex == null
+    ? []
+    : validOBs.filter((o) => o.bosCandleIndex > externalSwingIndex);
+  const validOB = legCandidates.sort((a, b) => direction === "LONG"
+    ? a.low - b.low
+    : b.high - a.high)[0];
   if (validOB) {
     const ob: OrderBlock = {
       high: validOB.high,
@@ -387,7 +397,11 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
       label,
     };
   }
-  return buildPOI(candles, direction);
+  return {
+    ob: { high: 0, low: 0, mid: 0, direction, ts: 0 },
+    status: "PENDING",
+    label,
+  };
 }
 
 /** Select a fresh, unspent institutional POI whose origin belongs to Trade 2's re-entry leg. */
@@ -540,30 +554,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // discarding all but the newest repeated the expensive IDM scan unnecessarily.
   // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const selectedSetup1Candidate = [...structure.structuralCandidates[direction]]
-    .sort((a, b) => {
-      const aTs = a.kind === "MITIGATION_BLOCK" ? a.block.retestedAtTs : a.ts;
-      const bTs = b.kind === "MITIGATION_BLOCK" ? b.block.retestedAtTs : b.ts;
-      return bTs - aTs;
-    })[0];
-  const selectedSetup1ActivationTs = selectedSetup1Candidate
-    ? selectedSetup1Candidate.kind === "MITIGATION_BLOCK"
-      ? selectedSetup1Candidate.block.retestedAtTs
-      : selectedSetup1Candidate.ts
-    : undefined;
-  const setup1Poi: POI = selectedSetup1Candidate && selectedSetup1ActivationTs != null
-    ? {
-        ob: {
-          high: selectedSetup1Candidate.high,
-          low: selectedSetup1Candidate.low,
-          mid: (selectedSetup1Candidate.high + selectedSetup1Candidate.low) / 2,
-          direction,
-          ts: selectedSetup1ActivationTs,
-        },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-      }
-    : extremePoi;
+  const setup1Poi: POI = { ...extremePoi, ob: { ...extremePoi.ob } };
   const extS1 = profileStage(input, "setup1Evaluation", () =>
     evaluateSetup1(feedsFor("EXTREME"), setup1Poi, direction, setup1MacroRange),
   );
