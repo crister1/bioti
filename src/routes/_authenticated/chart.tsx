@@ -41,11 +41,24 @@ export const Route = createFileRoute("/_authenticated/chart")({
 });
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
+type ChartTimeframe = "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+const CHART_TIMEFRAMES: { value: ChartTimeframe; label: string }[] = [
+  { value: "M5", label: "5m" },
+  { value: "M15", label: "15m" },
+  { value: "M30", label: "30m" },
+  { value: "1H", label: "1h" },
+  { value: "4H", label: "4h" },
+  { value: "1D", label: "1D" },
+];
 
 function ChartPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
   const symbol = asset.symbol;
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
+  // Display timeframe is independent from the selected strategy matrix.
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>("4H");
+  const [chartCandles, setChartCandles] = useState<Candle[]>([]);
+  const [chartSource, setChartSource] = useState<string>("");
   const [mode, setMode] = useState<Mode>("strict");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
@@ -74,6 +87,21 @@ function ChartPage() {
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
       setSource(res.source);
+
+      // Reuse a matrix stream when it already matches the requested chart TF;
+      // otherwise fetch native candles for the display timeframe only.
+      const matchingStream = chartTimeframe === matrix.ltf
+        ? res
+        : chartTimeframe === matrix.mtf
+          ? mtfRes
+          : chartTimeframe === matrix.htf
+            ? htfRes
+            : null;
+      const displayRes = matchingStream ?? await fetchOhlcv({
+        data: { ...base, timeframe: chartTimeframe, limit: 2000 },
+      });
+      setChartCandles(displayRes.candles);
+      setChartSource(displayRes.source);
     } catch (e) {
       console.error(e);
     } finally {
@@ -82,13 +110,13 @@ function ChartPage() {
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type, chartTimeframe]);
 
   useEffect(() => {
     const id = setInterval(() => { void load(); }, 15000);
     return () => clearInterval(id);
     // eslint-disable-next-line
-  }, [symbol, matrix, asset.type]);
+  }, [symbol, matrix, asset.type, chartTimeframe]);
 
   const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
   useEffect(() => {
@@ -125,7 +153,7 @@ function ChartPage() {
   // Render lightweight-chart. Dealing-range bands are kept in price-coordinate
   // space and refreshed whenever the chart's visible scale or dimensions change.
   useEffect(() => {
-    if (!chartRef.current || htfCandles.length === 0) return;
+    if (!chartRef.current || chartCandles.length === 0) return;
     let disposed = false;
     let chart: { remove: () => void } | null = null;
     let resizeObserver: ResizeObserver | null = null;
@@ -150,7 +178,7 @@ function ChartPage() {
         upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
         wickUpColor: "#10b981", wickDownColor: "#ef4444",
       });
-      series.setData(htfCandles.slice(-2000).map((k) => ({
+      series.setData(chartCandles.slice(-2000).map((k) => ({
         time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
@@ -274,7 +302,7 @@ function ChartPage() {
       cleanups.forEach((cleanup) => cleanup());
       chart?.remove();
     };
-  }, [htfCandles, analysis]);
+  }, [chartCandles, analysis]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
@@ -539,16 +567,22 @@ function ChartPage() {
           </div>
         ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
-          <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <SymbolPicker value={asset} onChange={setAsset} />
-            <select className="bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
+            <select aria-label="Strategy matrix" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
               {ALL_MATRICES.map((m) => <option key={m.name} value={m.name}>{m.label} · {m.ltf}</option>)}
+            </select>
+            <select aria-label="Chart candle timeframe" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={chartTimeframe} onChange={(e) => setChartTimeframe(e.target.value as ChartTimeframe)}>
+              {CHART_TIMEFRAMES.map((tf) => <option key={tf.value} value={tf.value}>{tf.label}</option>)}
             </select>
             <button onClick={load} disabled={loading || btRunning} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
-          <div className="text-[10px] text-muted-foreground uppercase tracking-widest">{formatMatrix(matrix)}</div>
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase tracking-widest">
+            <span>{formatMatrix(matrix)} · strategy matrix</span>
+            <span>Chart: {CHART_TIMEFRAMES.find((tf) => tf.value === chartTimeframe)?.label ?? chartTimeframe} · {chartCandles.length} candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}</span>
+          </div>
           <div ref={chartRef} className="w-full h-[360px] rounded-lg overflow-hidden" />
           {analysis ? (
             <div className="flex items-center gap-2 text-xs">
