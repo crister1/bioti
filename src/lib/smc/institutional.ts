@@ -443,49 +443,10 @@ export function evaluateSetup1(
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
 
-    // Range index lets every candidate IDM query its first sweep, first POI
-    // invalidation and first post-sweep tap in O(log n), instead of rescanning
-    // the remaining feed for every pivot (quadratic work on every backtest bar).
-    let size = 1;
-    while (size < c.length) size <<= 1;
-    const minLow = new Float64Array(size * 2);
-    const maxHigh = new Float64Array(size * 2);
-    const minClose = new Float64Array(size * 2);
-    const maxClose = new Float64Array(size * 2);
-    minLow.fill(Infinity); maxHigh.fill(-Infinity);
-    minClose.fill(Infinity); maxClose.fill(-Infinity);
-    for (let i = 0; i < c.length; i++) {
-      const at = size + i;
-      minLow[at] = c[i].low; maxHigh[at] = c[i].high;
-      minClose[at] = c[i].close; maxClose[at] = c[i].close;
-    }
-    for (let i = size - 1; i > 0; i--) {
-      const l = i * 2, r = l + 1;
-      minLow[i] = Math.min(minLow[l], minLow[r]);
-      maxHigh[i] = Math.max(maxHigh[l], maxHigh[r]);
-      minClose[i] = Math.min(minClose[l], minClose[r]);
-      maxClose[i] = Math.max(maxClose[l], maxClose[r]);
-    }
-    type Query = "sweep" | "tap" | "invalidate";
-    const firstIndex = (from: number, to: number, query: Query, level: number): number => {
-      if (from > to) return -1;
-      const matches = (node: number): boolean => query === "sweep"
-        ? (direction === "LONG" ? minLow[node] <= level : maxHigh[node] >= level)
-        : query === "tap"
-          ? (direction === "LONG" ? minLow[node] <= level : maxHigh[node] >= level)
-          : (direction === "LONG" ? minClose[node] < level : maxClose[node] > level);
-      const visit = (node: number, left: number, right: number): number => {
-        if (right < from || left > to || !matches(node)) return -1;
-        if (left === right) return left < c.length ? left : -1;
-        const mid = (left + right) >>> 1;
-        const a = visit(node * 2, left, mid);
-        return a >= 0 ? a : visit(node * 2 + 1, mid + 1, right);
-      };
-      return visit(1, 0, size - 1);
-    };
-
-    let feedBest: Setup1Result | undefined;
-    // Final candle has no right-hand confirmation bar and cannot be an IDM pivot.
+    // Identify eligible IDM pivots before building the range index. Most historical
+    // cutoffs have no qualifying pivot for the active POI; those cutoffs should not
+    // allocate or populate an index they will never query.
+    const pivots: { index: number; idm: number }[] = [];
     for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < c.length - 1; pivotIdx++) {
       const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
       const isIdm = direction === "LONG"
@@ -497,7 +458,53 @@ export function evaluateSetup1(
       const inRequiredMacroZone = macroEquilibrium == null || (direction === "LONG"
         ? idm < macroEquilibrium
         : idm > macroEquilibrium);
-      if (!inRequiredMacroZone) continue;
+      if (inRequiredMacroZone) pivots.push({ index: pivotIdx, idm });
+    }
+    if (!pivots.length) continue;
+
+    // Only two aggregates are needed for the active direction: wick extremes
+    // for sweep/tap and body closes for POI invalidation. Building the opposite
+    // direction's arrays duplicated memory traffic without serving any query.
+    let size = 1;
+    while (size < c.length) size <<= 1;
+    const wickExtreme = new Float64Array(size * 2);
+    const closeExtreme = new Float64Array(size * 2);
+    const isLong = direction === "LONG";
+    wickExtreme.fill(isLong ? Infinity : -Infinity);
+    closeExtreme.fill(isLong ? Infinity : -Infinity);
+    for (let i = 0; i < c.length; i++) {
+      const at = size + i;
+      wickExtreme[at] = isLong ? c[i].low : c[i].high;
+      closeExtreme[at] = c[i].close;
+    }
+    for (let i = size - 1; i > 0; i--) {
+      const l = i * 2, r = l + 1;
+      wickExtreme[i] = isLong
+        ? Math.min(wickExtreme[l], wickExtreme[r])
+        : Math.max(wickExtreme[l], wickExtreme[r]);
+      closeExtreme[i] = isLong
+        ? Math.min(closeExtreme[l], closeExtreme[r])
+        : Math.max(closeExtreme[l], closeExtreme[r]);
+    }
+    type Query = "sweep" | "tap" | "invalidate";
+    const firstIndex = (from: number, to: number, query: Query, level: number): number => {
+      if (from > to) return -1;
+      const matches = (node: number): boolean => query === "invalidate"
+        ? (isLong ? closeExtreme[node] < level : closeExtreme[node] > level)
+        : (isLong ? wickExtreme[node] <= level : wickExtreme[node] >= level);
+      const visit = (node: number, left: number, right: number): number => {
+        if (right < from || left > to || !matches(node)) return -1;
+        if (left === right) return left < c.length ? left : -1;
+        const mid = (left + right) >>> 1;
+        const a = visit(node * 2, left, mid);
+        return a >= 0 ? a : visit(node * 2 + 1, mid + 1, right);
+      };
+      return visit(1, 0, size - 1);
+    };
+
+    let feedBest: Setup1Result | undefined;
+    for (const { index: pivotIdx, idm } of pivots) {
+      const pivot = c[pivotIdx];
 
       // A body close through the POI anywhere after the IDM pivot invalidates
       // this lifecycle, including a close on the would-be sweep candle.
