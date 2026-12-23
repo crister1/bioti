@@ -390,7 +390,19 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   for (let i = window; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
     const slice = candles.slice(i - window, i);
-    const cutoff = slice[slice.length - 1].ts;
+    // The slice always ends at i - 1; avoid an additional indexed array read.
+    const cutoff = candles[i - 1].ts;
+    const mtf = mtfAtCutoff(cutoff);
+    const htf = htfAtCutoff(cutoff);
+    let btc: import("./btc-context").BTCCandles | undefined;
+    if (opts.btc) {
+      const macro = btcMacroAtCutoff(cutoff);
+      const inter = btcInterAtCutoff(cutoff);
+      const micro = btcMicroAtCutoff(cutoff);
+      if (macro && micro && macro.length >= 30 && micro.length >= 30) {
+        btc = { macro, inter: inter ?? [], micro };
+      }
+    }
     let res: ReturnType<typeof processSMCStream>;
     try {
       res = processSMCStream({
@@ -398,18 +410,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         matrix,
         mode,
         ltfCandles: slice,
-        mtfCandles: mtfAtCutoff(cutoff),
-        htfCandles: htfAtCutoff(cutoff),
-        btc: opts.btc
-          ? (() => {
-              const macro = btcMacroAtCutoff(cutoff);
-              const inter = btcInterAtCutoff(cutoff);
-              const micro = btcMicroAtCutoff(cutoff);
-              return macro && micro && macro.length >= 30 && micro.length >= 30
-                ? { macro, inter: inter ?? [], micro }
-                : undefined;
-            })()
-          : undefined,
+        mtfCandles: mtf,
+        htfCandles: htf,
+        btc,
         // Reachability is proven by the fill loop below, not by a screen-distance filter.
         // Historical reachability is evaluated by the forward fill simulation below.
         // Keep the live scanner's proximity gate intact; only this backtest input opts out.
