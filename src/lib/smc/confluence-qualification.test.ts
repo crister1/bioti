@@ -61,7 +61,7 @@ describe("Bióti strategy qualification", () => {
     expect(result.triggered).toBe(false);
   });
 
-  it("qualifies two price/structure corroborators when their combined evidence reaches 70", () => {
+  it("does not qualify when two 15-point structural corroborators leave the score below 70", () => {
     const result = scoreConfluence({
       coreSMCValid: true,
       sdVolumeBacked: false,
