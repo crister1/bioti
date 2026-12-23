@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -834,7 +834,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  const htfPoolKey = `${structureKey}|htfStopPools`;
+  const cachedHtfPools = input.structureCache?.liquidityPools.get(htfPoolKey);
+  const htfPools = cachedHtfPools ?? profileStage(input, "htfStopLiquidityBuild", () => buildLiquidityPools(views.htf));
+  if (!cachedHtfPools && input.structureCache) {
+    setBounded(input.structureCache.liquidityPools, htfPoolKey, htfPools);
+  }
+  const unsweptBeyond = profileStage(input, "htfStopLiquidityFilter", () =>
+    unsweptPoolsBeyondSL(htfPools, stopLoss, direction),
+  );
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
