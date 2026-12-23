@@ -115,24 +115,11 @@ function ChartPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    try {
-      return processSMCStream({
-        btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
-        symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
-        assetType: asset.type,
-      });
-    } catch (error) {
-      // A missing directional protected HTF anchor means there is no valid PD
-      // range/setup yet. Keep the live chart and candles rendered; never let an
-      // unavailable strategy range crash the entire chart route.
-      if (error instanceof Error && error.name === "DealingRangeUnavailableError") {
-        console.info("[chart] HTF protected dealing range unavailable; waiting for confirmed external structure.", {
-          symbol, matrix: matrix.name, mode,
-        });
-        return null;
-      }
-      throw error;
-    }
+    return processSMCStream({
+      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
+      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
+      assetType: asset.type,
+    });
   }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
 
   // Render lightweight-chart. Dealing-range bands are kept in price-coordinate
