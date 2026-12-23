@@ -417,29 +417,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const structureKey = `${matrix.name}|${mode}|${views.mtf.at(-1)?.ts ?? 0}|${views.htf.at(-1)?.ts ?? 0}`;
   let structure = input.structureCache?.structures.get(structureKey);
   if (!structure) {
-    structure = {
-      bias: profileStage(input, "biasResolution", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })),
-      // One POI source for every matrix: the matrix's native HTF only.
-      extremePois: {
-        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
-        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
-      },
-      extremeOrigin: "HTF",
-      // Keep all five POI families in the same HTF structural snapshot. Failed
-      // opposite-direction institutional OBs are supplied only as Breaker origins.
-      structuralCandidates: {
-        LONG: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
-          views.htf, "LONG",
-          detectInstitutionalOBs(views.htf, "SHORT").filter((ob) => !ob.isValid),
-        )),
-        SHORT: profileStage(input, "structuralPoiCandidates", () => detectStructuralPOICandidates(
-          views.htf, "SHORT",
-          detectInstitutionalOBs(views.htf, "LONG").filter((ob) => !ob.isValid),
-        )),
-      },
-      extLevels: profileStage(input, "protectedLevelValidation", () => views.htf.length >= 30 ? validateExternalProtectedLevels(views.htf) : { engineered: [] }),
-    };
-  if (!structure) {
     const cachedBias = profileStage(input, "biasResolution", () =>
       resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }),
     );
@@ -450,7 +427,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     };
     structure = {
       bias: cachedBias,
-      // One POI source for every matrix: the matrix's native HTF only.
       extremePois: {
         LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
         SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
@@ -492,11 +468,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
-  const nativeHtf = hasNativeHtf ? input.htfCandles! : [];
-  const continuationRangeCandidate = resolveContinuationReentryDealingRangeBounds(nativeHtf, direction);
-  const continuationPoi = continuationRangeCandidate
-    ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
-    : null;
+  const continuationRangeCandidate = structure.continuationRanges[direction];
+  const continuationPoi = structure.continuationPois[direction];
   const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
   const marketRegime = structure.marketRegime;
 
