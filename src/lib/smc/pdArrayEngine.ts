@@ -160,17 +160,12 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
       trend = "bull";
       event = { kind, direction: "bull", index: i };
       breaks.push({ index: i, dir: "bull", level: lastHigh });
-      // leg low = lowest low between broken high and break candle
-      let lo = lastHigh.index;
-      for (let j = lastHigh.index; j <= i; j++) if (candles[j].low < candles[lo].low) lo = j;
       lastHigh = null;
     } else if (lastLow && lt(c.close, lastLow.price, eps) && c.close < c.open && i > lastLow.index) {
       const kind = trend === "bull" ? "MSS" : "BOS";
       trend = "bear";
       event = { kind, direction: "bear", index: i };
       breaks.push({ index: i, dir: "bear", level: lastLow });
-      let hi = lastLow.index;
-      for (let j = lastLow.index; j <= i; j++) if (candles[j].high > candles[hi].high) hi = j;
       lastLow = null;
     }
   }
