@@ -61,7 +61,20 @@ describe("Setup 2 external HTF liquidity validation", () => {
     expect(result.protectedHigh?.price).toBe(112);
   });
 
-  it("requires a close back inside the swept pool within three HTF candles", () => {
+
+  it("keeps a valid protected origin when the pool reclaim takes more than three HTF candles", () => {
+    const candles = makeExternalSweepFixture(true);
+    for (const i of [17, 18, 19, 20]) {
+      candles[i] = { ...candles[i], open: 89, close: 89, high: 100, low: 88.5 };
+    }
+    candles[21] = { ...candles[21], open: 90, close: 91, high: 101, low: 89 };
+    candles[22] = { ...candles[22], open: 91, close: 92, high: 103, low: 90 };
+    candles[23] = { ...candles[23], open: 100, close: 112, high: 113, low: 99 };
+    const result = validateExternalProtectedLevels(candles);
+    expect(result.protectedLow?.index).toBe(16);
+  });
+
+  it("requires a close back inside the swept pool before the protected origin is invalidated", () => {
     const result = validateExternalProtectedLevels(makeExternalSweepFixture(true, false));
     expect(result.protectedLow).toBeUndefined();
   });
