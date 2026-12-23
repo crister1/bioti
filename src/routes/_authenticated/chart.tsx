@@ -122,17 +122,24 @@ function ChartPage() {
     });
   }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
 
-  // Render lightweight-chart
+  // Render lightweight-chart. Dealing-range bands are kept in price-coordinate
+  // space and refreshed whenever the chart's visible scale or dimensions change.
   useEffect(() => {
     if (!chartRef.current || htfCandles.length === 0) return;
     let disposed = false;
     let chart: { remove: () => void } | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let rangeLayer: HTMLDivElement | null = null;
+    let frame = 0;
+    const cleanups: (() => void)[] = [];
+
     (async () => {
       const lib = await import("lightweight-charts");
       if (disposed || !chartRef.current) return;
-      chartRef.current.innerHTML = "";
-      const c = lib.createChart(chartRef.current, {
-        width: chartRef.current.clientWidth,
+      const container = chartRef.current;
+      container.innerHTML = "";
+      const c = lib.createChart(container, {
+        width: container.clientWidth,
         height: 360,
         layout: { background: { color: "transparent" }, textColor: "#9ca3af", fontFamily: "Inter" },
         grid: { vertLines: { color: "#1f2937" }, horzLines: { color: "#1f2937" } },
@@ -147,64 +154,106 @@ function ChartPage() {
         time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
-        if (analysis) {
-    const entryTitle = analysis.ltfTrigger === "SCOB"
-      ? "Entry B (SCOB)"
-      : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
-    series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
-    series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
-    series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-    series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-    series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
+
+      if (analysis) {
+        const entryTitle = analysis.ltfTrigger === "SCOB"
+          ? "Entry B (SCOB)"
+          : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
+        series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
+        series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
+        series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
+        series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
+        series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
         if (analysis.inducement.price) {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
-        if (analysis.dealingRange) {
-          // Show the complete structural dealing range as a price-area rectangle.
-          // The equilibrium splits the range into premium (upper half) and
-          // discount (lower half); it is not represented by three unrelated lines.
+      }
+
+      if (analysis?.dealingRange) {
+        container.style.position = "relative";
+        rangeLayer = document.createElement("div");
+        rangeLayer.style.position = "absolute";
+        rangeLayer.style.left = "0";
+        rangeLayer.style.top = "0";
+        rangeLayer.style.height = "360px";
+        rangeLayer.style.pointerEvents = "none";
+        rangeLayer.style.zIndex = "2";
+
+        const premium = document.createElement("div");
+        premium.style.position = "absolute";
+        premium.style.left = "0";
+        premium.style.right = "0";
+        premium.style.background = "rgba(249, 115, 22, 0.10)";
+        premium.style.borderTop = "1px solid rgba(249, 115, 22, 0.75)";
+        premium.style.borderBottom = "1px dashed rgba(167, 139, 250, 0.85)";
+
+        const discount = document.createElement("div");
+        discount.style.position = "absolute";
+        discount.style.left = "0";
+        discount.style.right = "0";
+        discount.style.background = "rgba(6, 182, 212, 0.10)";
+        discount.style.borderBottom = "1px solid rgba(6, 182, 212, 0.75)";
+        rangeLayer.append(premium, discount);
+        container.appendChild(rangeLayer);
+
+        const updateRangePosition = () => {
+          if (disposed || !rangeLayer || !analysis?.dealingRange) return;
           const highY = series.priceToCoordinate(analysis.dealingRange.high);
           const equilibriumY = series.priceToCoordinate(analysis.dealingRange.equilibrium);
           const lowY = series.priceToCoordinate(analysis.dealingRange.low);
-          if (highY != null && equilibriumY != null && lowY != null && highY < lowY) {
-            chartRef.current.style.position = "relative";
-            const rangeLayer = document.createElement("div");
-            rangeLayer.style.position = "absolute";
-            rangeLayer.style.left = "0";
-            rangeLayer.style.top = "0";
-            rangeLayer.style.width = `${c.timeScale().width()}px`;
-            rangeLayer.style.height = "360px";
-            rangeLayer.style.pointerEvents = "none";
-            rangeLayer.style.zIndex = "2";
-
-            const premium = document.createElement("div");
-            premium.style.position = "absolute";
-            premium.style.left = "0";
-            premium.style.right = "0";
-            premium.style.top = `${highY}px`;
-            premium.style.height = `${Math.max(0, equilibriumY - highY)}px`;
-            premium.style.background = "rgba(249, 115, 22, 0.10)";
-            premium.style.borderTop = "1px solid rgba(249, 115, 22, 0.75)";
-            premium.style.borderBottom = "1px dashed rgba(167, 139, 250, 0.85)";
-
-            const discount = document.createElement("div");
-            discount.style.position = "absolute";
-            discount.style.left = "0";
-            discount.style.right = "0";
-            discount.style.top = `${equilibriumY}px`;
-            discount.style.height = `${Math.max(0, lowY - equilibriumY)}px`;
-            discount.style.background = "rgba(6, 182, 212, 0.10)";
-            discount.style.borderBottom = "1px solid rgba(6, 182, 212, 0.75)";
-
-            rangeLayer.append(premium, discount);
-            chartRef.current.appendChild(rangeLayer);
+          rangeLayer.style.width = `${c.timeScale().width()}px`;
+          if (highY == null || equilibriumY == null || lowY == null) {
+            rangeLayer.style.display = "none";
+            return;
           }
+          rangeLayer.style.display = "block";
+          premium.style.top = `${Math.min(highY, equilibriumY)}px`;
+          premium.style.height = `${Math.abs(equilibriumY - highY)}px`;
+          discount.style.top = `${Math.min(equilibriumY, lowY)}px`;
+          discount.style.height = `${Math.abs(lowY - equilibriumY)}px`;
+        };
+        const scheduleRangeUpdate = () => {
+          if (frame) cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(updateRangePosition);
+        };
+
+        c.timeScale().subscribeVisibleLogicalRangeChange(scheduleRangeUpdate);
+        c.subscribeCrosshairMove(scheduleRangeUpdate);
+        cleanups.push(() => c.timeScale().unsubscribeVisibleLogicalRangeChange(scheduleRangeUpdate));
+        cleanups.push(() => c.unsubscribeCrosshairMove(scheduleRangeUpdate));
+        container.addEventListener("pointermove", scheduleRangeUpdate, { passive: true });
+        container.addEventListener("wheel", scheduleRangeUpdate, { passive: true });
+        cleanups.push(() => container.removeEventListener("pointermove", scheduleRangeUpdate));
+        cleanups.push(() => container.removeEventListener("wheel", scheduleRangeUpdate));
+        resizeObserver = new ResizeObserver(scheduleRangeUpdate);
+        resizeObserver.observe(container);
+      }
+
+      // Establish the final candle/price scale before positioning the range.
+      c.timeScale().fitContent();
+      if (rangeLayer) {
+        const highY = series.priceToCoordinate(analysis!.dealingRange!.high);
+        const equilibriumY = series.priceToCoordinate(analysis!.dealingRange!.equilibrium);
+        const lowY = series.priceToCoordinate(analysis!.dealingRange!.low);
+        rangeLayer.style.width = `${c.timeScale().width()}px`;
+        if (highY != null && equilibriumY != null && lowY != null) {
+          const [premium, discount] = Array.from(rangeLayer.children) as HTMLDivElement[];
+          premium.style.top = `${Math.min(highY, equilibriumY)}px`;
+          premium.style.height = `${Math.abs(equilibriumY - highY)}px`;
+          discount.style.top = `${Math.min(equilibriumY, lowY)}px`;
+          discount.style.height = `${Math.abs(lowY - equilibriumY)}px`;
         }
       }
-      c.timeScale().fitContent();
       chart = c;
     })();
-    return () => { disposed = true; chart?.remove(); };
+
+    return () => {
+      disposed = true;
+      if (frame) cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
+      cleanups.forEach((cleanup) => cleanup());
+      chart?.remove();
+    };
   }, [htfCandles, analysis]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
