@@ -502,40 +502,39 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
 
-  // Evaluate every valid HTF POI family independently for Setup 1. Setup 2
-  // deliberately retains its existing protected-level / OB-specific lifecycle.
+  // Setup 1 is bound to the newest activated structural POI. Select that POI
+  // before lifecycle evaluation: evaluating every historical candidate and then
+  // discarding all but the newest repeated the expensive IDM scan unnecessarily.
+  // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const setup1Candidates = structure.structuralCandidates[direction]
-    .map((candidate) => {
-      const activationTs = candidate.kind === "MITIGATION_BLOCK"
-        ? candidate.block.retestedAtTs
-        : candidate.ts;
-      const candidatePoi: POI = {
+  const selectedSetup1Candidate = structure.structuralCandidates[direction]
+    .reduce<(typeof structure.structuralCandidates[typeof direction][number] & { activationTs: number }) | undefined>(
+      (newest, candidate) => {
+        const activationTs = candidate.kind === "MITIGATION_BLOCK"
+          ? candidate.block.retestedAtTs
+          : candidate.ts;
+        return !newest || activationTs > newest.activationTs
+          ? { ...candidate, activationTs }
+          : newest;
+      },
+      undefined,
+    );
+  const setup1Poi: POI = selectedSetup1Candidate
+    ? {
         ob: {
-          high: candidate.high,
-          low: candidate.low,
-          mid: (candidate.high + candidate.low) / 2,
+          high: selectedSetup1Candidate.high,
+          low: selectedSetup1Candidate.low,
+          mid: (selectedSetup1Candidate.high + selectedSetup1Candidate.low) / 2,
           direction,
-          ts: activationTs,
+          ts: selectedSetup1Candidate.activationTs,
         },
         status: "VALID_PROTECTED",
         label: direction === "LONG" ? "Protected Low" : "Protected High",
-      };
-      return {
-        candidate,
-        activationTs,
-        poi: candidatePoi,
-        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction, setup1MacroRange),
-      };
-    })
-    .sort((a, b) => b.activationTs - a.activationTs);
-  // The newest activated structural POI is the only active Setup 1 lifecycle.
-  // Never fall back to an older POI merely because its historical sweep/tap completed.
-  const selectedSetup1Candidate = setup1Candidates[0];
+      }
+    : extremePoi;
   const extS1 = profileStage(input, "setup1Evaluation", () =>
-    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction, setup1MacroRange),
+    evaluateSetup1(feedsFor("EXTREME"), setup1Poi, direction, setup1MacroRange),
   );
-  const setup1Poi = selectedSetup1Candidate?.poi ?? extremePoi;
   // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
   const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
 
