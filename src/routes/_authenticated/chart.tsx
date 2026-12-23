@@ -501,30 +501,6 @@ function ChartPage() {
               >
                 {btRunning ? "Exclusive run…" : backtest ? "Re-run 30d" : "Run 30d"}
               </button>
-              {backtestSnapshot ? (
-                <button
-                  onClick={() => {
-                    const quote = (value: string | number) => '"' + String(value).replaceAll('"', '""') + '"';
-                    const rows = [
-                      ["symbol", "provider", "timeframe", "timestamp", "open", "high", "low", "close", "volume"],
-                      ...backtestSnapshot.streams.flatMap((stream) => stream.candles.map((c) => [
-                        backtestSnapshot.symbol, backtestSnapshot.provider, stream.timeframe,
-                        new Date(c.ts).toISOString(), c.open, c.high, c.low, c.close, c.volume ?? "",
-                      ])),
-                    ];
-                    const csv = rows.map((row) => row.map(quote).join(",")).join("\n");
-                    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = "bioti-" + backtestSnapshot.symbol.replace(/[^a-z0-9]/gi, "-") + "-" + backtestSnapshot.matrix + "-native-candles.csv";
-                    link.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  className="rounded border border-border px-2 py-0.5 text-foreground"
-                >
-                  Export candles CSV
-                </button>
-              ) : null}
             </div>
           </div>
           {btRunning ? (
