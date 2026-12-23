@@ -137,3 +137,33 @@ export function evaluateFirstPostBosLiquiditySweep(
       : "First post-BOS swing high is still unswept (BSL)",
   };
 }
+
+/** Latest confirmed external swing pair on the execution timeframe. */
+export function resolveDirectionalSwingRange(
+  candles: Candle[],
+  direction: Direction,
+): { high: number; low: number } | null {
+  if (candles.length < 10) return null;
+  const { highs, lows } = findSwings(candles);
+  const current = candles[candles.length - 1].close;
+  if (direction === "LONG") {
+    for (let hi = highs.length - 1; hi >= 0; hi--) {
+      const highIndex = highs[hi];
+      const lowIndex = [...lows].reverse().find((i) => i < highIndex);
+      if (lowIndex == null) continue;
+      const high = candles[highIndex].high;
+      const low = candles[lowIndex].low;
+      if (high > low && current >= low && current <= high) return { high, low };
+    }
+  } else {
+    for (let lo = lows.length - 1; lo >= 0; lo--) {
+      const lowIndex = lows[lo];
+      const highIndex = [...highs].reverse().find((i) => i < lowIndex);
+      if (highIndex == null) continue;
+      const high = candles[highIndex].high;
+      const low = candles[lowIndex].low;
+      if (high > low && current >= low && current <= high) return { high, low };
+    }
+  }
+  return null;
+}
