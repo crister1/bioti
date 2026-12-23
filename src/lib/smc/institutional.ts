@@ -503,7 +503,6 @@ export function evaluateSetup1(
     };
 
     let feedBest: Setup1Result | undefined;
-    let feedBest: Setup1Result | undefined;
     for (const { index: pivotIdx, idm } of pivots) {
       const pivot = c[pivotIdx];
 
