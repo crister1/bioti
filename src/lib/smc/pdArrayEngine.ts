@@ -146,7 +146,6 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
   let lastHigh: Pivot | null = null, lastLow: Pivot | null = null;
   let trend: "bull" | "bear" | null = null;
   let event: PDEngineResult["lastStructureEvent"] = null;
-  let anchorHigh: Pivot | null = null, anchorLow: Pivot | null = null;
   let pIdx = 0;
   const breaks: { index: number; dir: "bull" | "bear"; level: Pivot }[] = [];
 
@@ -164,8 +163,6 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
       // leg low = lowest low between broken high and break candle
       let lo = lastHigh.index;
       for (let j = lastHigh.index; j <= i; j++) if (candles[j].low < candles[lo].low) lo = j;
-      anchorLow = { index: lo, price: candles[lo].low, kind: "low" };
-      anchorHigh = null;
       lastHigh = null;
     } else if (lastLow && lt(c.close, lastLow.price, eps) && c.close < c.open && i > lastLow.index) {
       const kind = trend === "bull" ? "MSS" : "BOS";
@@ -174,8 +171,6 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
       breaks.push({ index: i, dir: "bear", level: lastLow });
       let hi = lastLow.index;
       for (let j = lastLow.index; j <= i; j++) if (candles[j].high > candles[hi].high) hi = j;
-      anchorHigh = { index: hi, price: candles[hi].high, kind: "high" };
-      anchorLow = null;
       lastLow = null;
     }
   }
