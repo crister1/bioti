@@ -32,6 +32,37 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("selects the latest completed discount IDM at the chart reference price 46,930", () => {
+    const chartPoi: POI = {
+      ob: { high: 46_920, low: 46_800, mid: 46_860, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected Low",
+    };
+    const feed = [
+      mk(0, 46_960, 46_970, 46_950, 46_960),
+      mk(1, 46_940, 46_955, 46_930, 46_935), // older IDM
+      mk(2, 46_945, 46_960, 46_940, 46_950),
+      mk(3, 46_940, 46_950, 46_929.9, 46_935), // older sweep
+      mk(4, 46_850, 46_925, 46_810, 46_900), // older POI tap
+      mk(5, 46_955, 46_970, 46_950, 46_960),
+      mk(6, 46_940, 46_955, 46_930, 46_935), // latest IDM at 46,930
+      mk(7, 46_945, 46_960, 46_940, 46_950),
+      mk(8, 46_940, 46_950, 46_929.8, 46_935), // latest sweep
+      mk(9, 46_850, 46_925, 46_805, 46_900), // subsequent POI tap
+    ];
+    const result = evaluateSetup1(
+      [{ tf: "30M", candles: feed }],
+      chartPoi,
+      "LONG",
+      { high: 50_000, low: 44_000 },
+    );
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.idm).toBe(46_930);
+    expect(result.idmTs).toBe(6);
+    expect(result.sweepTs).toBe(8);
+    expect(result.poiTapTs).toBe(9);
+  });
+
   it("rejects IDM pivots outside the active protected POI bounds", () => {
     const outside = [
       mk(0, 102.0, 102.2, 101.9, 102.0),

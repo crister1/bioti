@@ -538,6 +538,7 @@ export function evaluateSetup1(
     };
 
     let feedBest: Setup1Result | undefined;
+    let feedQualified: Setup1Result | undefined;
     for (const { index: pivotIdx, idm } of pivots) {
       const pivot = c[pivotIdx];
 
@@ -558,11 +559,15 @@ export function evaluateSetup1(
       const poiTapTs = tapIdx >= 0 ? c[tapIdx].ts : undefined;
 
       if (sweepTs != null && poiTapTs != null) {
-        return {
+        // Keep scanning this native feed: the most recently formed valid IDM
+        // that completes sweep -> POI tap is the active inducement, not a stale
+        // earlier pivot. Feed priority remains MTF before LTF for EXTREME setups.
+        feedQualified = {
           state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf,
           idmTs: pivot.ts, sweepTs, poiTapTs,
           detail: feed.tf + " IDM " + idm + " swept at " + sweepTs + " · subsequent conservative POI tap at " + poiTapTs,
         };
+        continue;
       }
       const candidate: Setup1Result = {
         state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs,
@@ -574,6 +579,7 @@ export function evaluateSetup1(
       };
       if (!feedBest || sweepTs != null || feedBest.sweepTs == null) feedBest = candidate;
     }
+    if (feedQualified) return feedQualified;
     if (feedBest) best = feedBest;
   }
   return best;
