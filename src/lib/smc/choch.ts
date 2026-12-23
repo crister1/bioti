@@ -97,15 +97,76 @@ function chochStructural(candles: Candle[], direction: Direction): CHoCHResult {
   };
 }
 
-export function detectCHoCH(candles: Candle[], direction: Direction, _mode: Mode): CHoCHResult {
+
+export interface PoiChochContext {
+  poiHigh: number;
+  poiLow: number;
+  afterTs: number;
+}
+
+/** Two-stage POI CHoCH: sweep Candle A by body close, then body-close through the reaction candle. */
+function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiChochContext): CHoCHResult {
+  const taps = candles.map((c, i) => ({ c, i }))
+    .filter(({ c }) => c.ts > context.afterTs && c.high >= context.poiLow && c.low <= context.poiHigh)
+    .map(({ i }) => i);
+  if (!taps.length) return { valid: false, validationType: "NONE", message: "Waiting for the post-inducement POI tap (Candle A)" };
+
+  // Candle A is the deepest bullish POI tap or highest bearish POI tap in this setup lifecycle.
+  const aIndex = taps.reduce((best, i) => direction === "LONG"
+    ? (candles[i].low < candles[best].low ? i : best)
+    : (candles[i].high > candles[best].high ? i : best), taps[0]);
+  const a = candles[aIndex];
+
+  for (let sweepIdx = aIndex + 3; sweepIdx < candles.length; sweepIdx++) {
+    const sweptA = direction === "LONG" ? candles[sweepIdx].close < a.low : candles[sweepIdx].close > a.high;
+    if (!sweptA) continue;
+
+    // Select the latest valid reaction pivot formed after A and before the close through A.
+    let reactionIdx = -1;
+    for (let j = aIndex + 2; j < sweepIdx; j++) {
+      const pivot = direction === "LONG"
+        ? candles[j].low > a.low && candles[j].low < candles[j - 1].low && candles[j].low <= candles[j + 1].low
+        : candles[j].high < a.high && candles[j].high > candles[j - 1].high && candles[j].high >= candles[j + 1].high;
+      if (pivot) reactionIdx = j;
+    }
+    if (reactionIdx < 0) continue;
+    const reactionLevel = direction === "LONG" ? candles[reactionIdx].high : candles[reactionIdx].low;
+
+    // Confirmation must occur after the candle-body close beyond Candle A.
+    for (let confirmIdx = sweepIdx + 1; confirmIdx < candles.length; confirmIdx++) {
+      const confirmed = direction === "LONG"
+        ? candles[confirmIdx].close > reactionLevel && candles[confirmIdx].close > candles[confirmIdx].open
+        : candles[confirmIdx].close < reactionLevel && candles[confirmIdx].close < candles[confirmIdx].open;
+      if (!confirmed) continue;
+      return {
+        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: reactionLevel,
+        sweepPrice: direction === "LONG" ? candles[sweepIdx].low : candles[sweepIdx].high,
+        message: direction === "LONG"
+          ? "Bullish POI CHoCH: Candle A body-closed below, then bullish body closed above the HL candle high"
+          : "Bearish POI CHoCH: Candle A body-closed above, then bearish body closed below the LH candle low",
+        index: confirmIdx, ts: candles[confirmIdx].ts, direction,
+      };
+    }
+  }
+
+  return {
+    valid: false, validationType: "NONE",
+    preRaidLevel: direction === "LONG" ? a.low : a.high,
+    message: direction === "LONG"
+      ? "Candle A identified — waiting for a Higher Low, body close below A, then body close above the HL candle high"
+      : "Candle A identified — waiting for a Lower High, body close above A, then body close below the LH candle low",
+  };
+}
+
+export function detectCHoCH(candles: Candle[], direction: Direction, _mode: Mode, poiContext?: PoiChochContext): CHoCHResult {
   if (candles.length < 20) return { valid: false, validationType: "NONE", message: "Insufficient candles" };
-  return chochStructural(candles, direction);
+  return poiContext ? poiAnchoredChoch(candles, direction, poiContext) : chochStructural(candles, direction);
 }
 
 /** Most recent CHoCH of either direction, used to reject a superseded directional break. */
-export function detectLatestCHoCH(candles: Candle[], mode: Mode): CHoCHResult {
-  const long = detectCHoCH(candles, "LONG", mode);
-  const short = detectCHoCH(candles, "SHORT", mode);
+export function detectLatestCHoCH(candles: Candle[], mode: Mode, poiContext?: PoiChochContext): CHoCHResult {
+  const long = detectCHoCH(candles, "LONG", mode, poiContext);
+  const short = detectCHoCH(candles, "SHORT", mode, poiContext);
   if (long.valid && short.valid) return (long.index ?? -1) >= (short.index ?? -1) ? long : short;
   if (long.valid) return long;
   if (short.valid) return short;
