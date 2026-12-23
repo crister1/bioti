@@ -18,6 +18,19 @@ The corrected backtester is intentionally stricter than the legacy simulation.
 
 The minimum is configurable through `BacktestOptions`. Stop distance is reported in both the matrix-routed ATR used to construct the stop and LTF ATR for comparison. A hard 3-ATR ceiling is intentionally not applied: it could reject a legitimate structural invalidation level or silently encourage a stop to be moved inside structure. Wide stops must still pass the net-reward and friction checks. These are diagnostic starting thresholds, not optimized values.
 
+## Strategy qualification gate
+
+A trade is actionable only when all of the following are true:
+
+- The existing six-rule Core SMC checklist passes (the un-swept-pools-beyond-SL item remains advisory for protective management).
+- Total confluence is at least 70/100.
+- At least two supplemental confluence modules pass.
+- At least one supplemental confirmation is price/structure based: Structural Breakout & Retest or Macro Horizontal S&R. The two volume-derived modules (Supply/Demand and CRT) cannot qualify a trade by themselves.
+- Both the executable limit entry and the live market price must be on the correct side of the external dealing-range equilibrium (LONG in discount; SHORT in premium).
+- The LTF confirmation and protected-POI lifecycle requirements remain mandatory.
+
+This is a deterministic selectivity gate, not a win-probability estimate. It is applied through the existing analysis result and therefore powers the existing checklist and execution consumers without changing the UI. Its impact must be measured across every symbol, matrix, mode and non-overlapping date window before the threshold is tuned.
+
 ## Setup-quality classification
 
 Live analysis now reports a rule-evidence grade alongside the raw confluence score:

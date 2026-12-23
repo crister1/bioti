@@ -1,6 +1,7 @@
 import type { Candle, ConfluenceModule, Direction } from "./types";
 
 export const CONFLUENCE_THRESHOLD = 70;
+/** Legacy diagnostic constant; Core SMC alone is no longer an execution qualification. */
 export const CORE_SMC_THRESHOLD = 35;
 
 export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
@@ -12,7 +13,16 @@ export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked:
     { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 15, passed: params.horizontalSR, points: params.horizontalSR ? 15 : 0, detail: params.horizontalSR ? "≥2 touches within ±0.25·ATR or validated protected level" : "No macro boundary confluence" },
   ];
   const total = modules.reduce((a, m) => a + m.points, 0);
-  return { modules, total, triggered: params.coreSMCValid, threshold: CORE_SMC_THRESHOLD };
+  const corroborators = modules.filter((module) => module.key !== "CORE_SMC" && module.passed);
+  // Require independent corroboration beyond the six-rule Core SMC anchor.
+  // At least one corroborator must be price/structure based; volume-only evidence
+  // (S&D + CRT) cannot qualify a trade by itself.
+  const hasStructuralCorroboration = params.breakoutRetest || params.horizontalSR;
+  const triggered = params.coreSMCValid &&
+    total >= CONFLUENCE_THRESHOLD &&
+    corroborators.length >= 2 &&
+    hasStructuralCorroboration;
+  return { modules, total, triggered, threshold: CONFLUENCE_THRESHOLD };
 }
 
 export function detectCRT(candles: Candle[], direction: Direction): boolean {

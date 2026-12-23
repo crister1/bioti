@@ -337,8 +337,8 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
-    setupQuality: classifySetupQuality({ modules: res.confluence.modules, poiStatus: res.poi.status, ltfTrigger: res.ltfTrigger ?? "NONE", setupState: res.setupState, score: total, threshold: res.confluence.threshold }),
-    winRateProjection: Math.min(95, 40 + total * 0.55),
+    setupQuality: classifySetupQuality({ modules: res.confluence.modules, poiStatus: res.poi.status, ltfTrigger: res.ltfTrigger ?? "NONE", setupState: res.setupState, score: total, threshold: res.confluence.threshold, confluenceQualified: res.confluence.triggered }),
+    winRateProjection: 0,
     criticalFilterFailed: !res.confluence.triggered,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
@@ -867,7 +867,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Premium/discount eligibility belongs to the executable limit entry, not
   // the current market close. A SHORT limit at discount (or LONG at premium)
   // must not inherit the opposite classification from current price.
-  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, entryZone);
+  // fibValid validates the executable limit entry; marketZone independently
+  // validates where price is trading now. Passing entryZone here would silently
+  // skip the live-market half of the PD rule.
+  const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = views.htf;
@@ -1112,6 +1115,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     score: confluence.total,
     threshold: confluence.threshold,
+    confluenceQualified: confluence.triggered,
   });
   markProfilePhase("phase.resultAssembly");
 
@@ -1165,7 +1169,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     rr,
     setupQuality,
     marketRegime,
-    winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
+    // Score-derived win-rate projections are not statistically valid; keep the legacy
+    // field at zero until an empirical, prior-outcome-only estimate is available.
+    winRateProjection: 0,
     criticalFilterFailed,
     failureReasons,
     tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",

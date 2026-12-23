@@ -28,12 +28,15 @@ export function classifySetupQuality(input: {
   setupState?: string;
   score: number;
   threshold: number;
+  /** The complete strategy gate, including independent corroboration requirements. */
+  confluenceQualified?: boolean;
 }): SetupQuality {
   const core = input.modules.find((module) => module.key === "CORE_SMC");
   const coreValid = Boolean(core?.passed);
   const poiValid = input.poiStatus === "VALID_PROTECTED";
   const ltfConfirmed = input.ltfTrigger !== "NONE";
-  const confluenceQualified = Number.isFinite(input.score) && input.score >= input.threshold;
+  const confluenceQualified = input.confluenceQualified ??
+    (Number.isFinite(input.score) && input.score >= input.threshold);
   const passedModules = input.modules.filter((module) => module.passed).length;
   const totalModules = input.modules.length;
   const invalidated = input.setupState === "INVALIDATED";
