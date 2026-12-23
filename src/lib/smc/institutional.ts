@@ -492,14 +492,40 @@ export function evaluateSetup1(
       const matches = (node: number): boolean => query === "invalidate"
         ? (isLong ? closeExtreme[node] < level : closeExtreme[node] > level)
         : (isLong ? wickExtreme[node] <= level : wickExtreme[node] >= level);
-      const visit = (node: number, left: number, right: number): number => {
-        if (right < from || left > to || !matches(node)) return -1;
-        if (left === right) return left < c.length ? left : -1;
-        const mid = (left + right) >>> 1;
-        const a = visit(node * 2, left, mid);
-        return a >= 0 ? a : visit(node * 2 + 1, mid + 1, right);
-      };
-      return visit(1, 0, size - 1);
+
+      // Decompose the inclusive query into canonical segment-tree nodes in
+      // chronological order. Only the first matching node needs to be descended;
+      // this avoids recursive visits to unrelated branches on every IDM query.
+      let left = from + size;
+      let right = to + size + 1;
+      const leftNodes: number[] = [];
+      const rightNodes: number[] = [];
+      while (left < right) {
+        if (left & 1) leftNodes.push(left++);
+        if (right & 1) rightNodes.push(--right);
+        left >>>= 1;
+        right >>>= 1;
+      }
+      let candidate = -1;
+      for (const node of leftNodes) {
+        if (matches(node)) { candidate = node; break; }
+      }
+      if (candidate < 0) {
+        for (let i = rightNodes.length - 1; i >= 0; i--) {
+          if (matches(rightNodes[i])) { candidate = rightNodes[i]; break; }
+        }
+      }
+      if (candidate < 0) return -1;
+
+      // Each selected node is fully contained in [from, to]. Descend left-first
+      // to retain the exact earliest matching candle semantics.
+      let node = candidate;
+      while (node < size) {
+        const child = node * 2;
+        node = matches(child) ? child : child + 1;
+      }
+      const index = node - size;
+      return index < c.length ? index : -1;
     };
 
     let feedBest: Setup1Result | undefined;
