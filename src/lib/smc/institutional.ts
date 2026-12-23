@@ -571,10 +571,19 @@ export function evaluateSetup2(
   let firstRaid: Candle | undefined;
   let raidExtreme: number | undefined;
 
-  for (const c of ltf) {
-    // A raid is only eligible after the active protected swing has been established.
-    if (protectedLevel.ts != null && c.ts <= protectedLevel.ts) continue;
-
+  // LTF candles are chronological. Jump directly to the first candle strictly
+  // after the protected swing instead of scanning the pre-swing prefix.
+  let raidLo = 0;
+  let raidHi = ltf.length;
+  if (protectedLevel.ts != null) {
+    while (raidLo < raidHi) {
+      const mid = (raidLo + raidHi) >>> 1;
+      if (ltf[mid].ts <= protectedLevel.ts) raidLo = mid + 1;
+      else raidHi = mid;
+    }
+  }
+  for (let i = raidLo; i < ltf.length; i++) {
+    const c = ltf[i];
     const swept = direction === "LONG"
       ? idmSwept(prot, c.low, "LONG", pip) && c.close > prot
       : idmSwept(prot, c.high, "SHORT", pip) && c.close < prot;
@@ -595,7 +604,23 @@ export function evaluateSetup2(
     };
   }
 
-  const htfBreak = htf.some((c) => c.ts > firstRaid!.ts && (direction === "LONG" ? c.close < prot : c.close > prot));
+  // Only HTF candles strictly after the raid can invalidate Setup 2. Binary
+  // search that chronological boundary, then stop at the first body-close break.
+  let htfLo = 0;
+  let htfHi = htf.length;
+  while (htfLo < htfHi) {
+    const mid = (htfLo + htfHi) >>> 1;
+    if (htf[mid].ts <= firstRaid.ts) htfLo = mid + 1;
+    else htfHi = mid;
+  }
+  let htfBreak = false;
+  for (let i = htfLo; i < htf.length; i++) {
+    const close = htf[i].close;
+    if (direction === "LONG" ? close < prot : close > prot) {
+      htfBreak = true;
+      break;
+    }
+  }
   if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, raidCandle: firstRaid, detail: "HTF body closed beyond protected level · dealing range reset" };
   return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, raidTs: firstRaid.ts, raidCandle: firstRaid, detail: "VALID_LIQUIDITY_RAID · wick swept ≥0.1 pip and close returned inside" };
 }
