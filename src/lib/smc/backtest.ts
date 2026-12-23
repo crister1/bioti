@@ -598,6 +598,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
     let fillIdx = -1;
     let runnerIdx = -1;
+    let preFillStopIdx = -1;
     // Setup 2 remains active until TP2 is reached unfilled or a candle body closes
     // completely beyond its POI. It does not inherit the generic 30-bar fill expiry.
     const fillLimit = setup2Active ? candles.length - i : scobPre ? 1 : fillWindow;
@@ -611,11 +612,25 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         setup2InvalidatedIdx = j;
         break;
       }
+      // A stop touched before the OB limit is filled invalidates the pending order;
+      // it is a NO_FILL, never a losing trade. Check this before entry on the same OHLC
+      // candle too, because intrabar ordering cannot prove that the limit filled first.
+      if (dir === "LONG" ? c.low <= sl : c.high >= sl) {
+        preFillStopIdx = j;
+        break;
+      }
       if (tp2Reached(c)) { runnerIdx = j; break; }
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // Setup 2 remains pending unless its POI closes through or TP2 is reached.
-      // The generic pre-fill stop touch is not an additional Setup 2 expiry condition.
-      if (!setup2Active && (dir === "LONG" ? c.low <= sl : c.high >= sl)) break;
+    }
+
+    if (fillIdx < 0 && preFillStopIdx >= 0) {
+      diagnostic.status = "NO_FILL";
+      diagnostic.detail = "Stop-loss level was reached after confirmation but before the OB limit entry filled; no trade was opened";
+      noFill++;
+      seenSetups.add(setupKey);
+      consumedPoiKeys.add(poiLifecycleKey);
+      busyUntil = preFillStopIdx;
+      continue;
     }
 
     if (fillIdx < 0 && setup2InvalidatedIdx >= 0) {
