@@ -158,10 +158,19 @@ export interface PipelineStructureCache {
   pdArrays: Map<string, PDEngineResult | null>;
   liquidityPools: Map<string, LiquidityPool[]>;
   swingIndices: Map<string, { highs: number[]; lows: number[] }>;
+  checklistAtr: Map<string, number>;
+  liquiditySweeps: Map<string, ReturnType<typeof detectLiquiditySweep>>;
 }
 
 export function createPipelineStructureCache(): PipelineStructureCache {
-  return { structures: new Map(), pdArrays: new Map(), liquidityPools: new Map(), swingIndices: new Map() };
+  return {
+    structures: new Map(),
+    pdArrays: new Map(),
+    liquidityPools: new Map(),
+    swingIndices: new Map(),
+    checklistAtr: new Map(),
+    liquiditySweeps: new Map(),
+  };
 }
 
 const MAX_PIPELINE_CACHE_ENTRIES = 256;
@@ -505,8 +514,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const checklistTf = profileStage(input, "checklistTimeframeSelection", () => getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) }));
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
-  const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
-  const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
+  const hasNativeChecklist = !!ckRaw && ckRaw.length >= 30;
+  const ck = hasNativeChecklist ? ckRaw! : ltfCandles;
+  const checklistAtrKey = hasNativeChecklist ? `${structureKey}|checklistAtr|${checklistTf}` : undefined;
+  const cachedChecklistAtr = checklistAtrKey ? input.structureCache?.checklistAtr.get(checklistAtrKey) : undefined;
+  const ckAtr = cachedChecklistAtr ?? profileStage(input, "checklistATR", () => atr(ck, 14));
+  if (checklistAtrKey && cachedChecklistAtr === undefined && input.structureCache) {
+    setBounded(input.structureCache.checklistAtr, checklistAtrKey, ckAtr);
+  }
 
   const checklistPoolKey = ckRaw && ckRaw.length >= 30 ? `${structureKey}|checklistPools|${checklistTf}` : undefined;
   const cachedChecklistPools = checklistPoolKey ? input.structureCache?.liquidityPools.get(checklistPoolKey) : undefined;
@@ -623,7 +638,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  const sweepKey = hasNativeChecklist ? `${structureKey}|liquiditySweep|${checklistTf}|${direction}` : undefined;
+  const cachedSweep = sweepKey ? input.structureCache?.liquiditySweeps.get(sweepKey) : undefined;
+  const sweep = cachedSweep ?? profileStage(input, "liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  if (sweepKey && !cachedSweep && input.structureCache) {
+    setBounded(input.structureCache.liquiditySweeps, sweepKey, sweep);
+  }
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
     ? (setup1.sweepTs ?? Infinity)
