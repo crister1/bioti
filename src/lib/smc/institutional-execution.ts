@@ -11,7 +11,8 @@ export function evaluateLTFExecution(
   direction: Direction,
   htfPoiHigh: number,
   htfPoiLow: number,
-  atr14: number
+  atr14: number,
+  chochLevel?: number
 ): LTFConfirmationResult {
   if (ltfCandles.length < 5) {
     return {
@@ -75,12 +76,12 @@ export function evaluateLTFExecution(
 
   // MODEL 1: VALID CHOCH + FVG
   const recentPivots = ltfCandles.slice(-12);
-  let pivotLevel = 0;
+  let pivotLevel = chochLevel ?? 0;
   let sweepCandleLow = Infinity;
   let sweepCandleHigh = -Infinity;
 
   if (direction === "LONG") {
-    for (let i = 1; i < recentPivots.length - 2; i++) {
+    if (chochLevel == null) for (let i = 1; i < recentPivots.length - 2; i++) {
       if (recentPivots[i].high > recentPivots[i - 1].high && recentPivots[i].high > recentPivots[i + 1].high) {
         pivotLevel = recentPivots[i].high;
       }
@@ -146,7 +147,7 @@ export function evaluateLTFExecution(
     }
   } else {
     // BEARISH CHOCH
-    for (let i = 1; i < recentPivots.length - 2; i++) {
+    if (chochLevel == null) for (let i = 1; i < recentPivots.length - 2; i++) {
       if (recentPivots[i].low < recentPivots[i - 1].low && recentPivots[i].low < recentPivots[i + 1].low) {
         pivotLevel = recentPivots[i].low;
       }
