@@ -2,6 +2,7 @@ import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types"
 import { findSwings } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { validateExternalProtectedLevels } from "./external-liquidity";
+import type { StructuralLevel } from "./institutional";
 
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
@@ -47,11 +48,10 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   // raid, reclaim, and confirmed body-close BOS. A lone close through an old
   // internal pivot is not enough to reverse the matrix mandate.
   const levels = validateExternalProtectedLevels(candles);
-  const candidates = [
-    levels.protectedLow ? { dir: "LONG" as const, level: levels.protectedLow } : null,
-    levels.protectedHigh ? { dir: "SHORT" as const, level: levels.protectedHigh } : null,
-  ].filter((candidate): candidate is { dir: "LONG" | "SHORT"; level: NonNullable<typeof levels.protectedLow> } => candidate != null)
-    .sort((a, b) => a.level.ts - b.level.ts);
+  const candidates: Array<{ dir: Direction; level: StructuralLevel }> = [];
+  if (levels.protectedLow) candidates.push({ dir: "LONG", level: levels.protectedLow });
+  if (levels.protectedHigh) candidates.push({ dir: "SHORT", level: levels.protectedHigh });
+  candidates.sort((a, b) => a.level.ts - b.level.ts);
 
   const latest = candidates.at(-1);
   if (!latest) return { dir: "RANGING", reason: `${tag}ranging — no confirmed swept-and-protected external swing` };
