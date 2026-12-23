@@ -88,6 +88,38 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
     : (candidates.length ? Math.max(...candidates) : null);
 }
 
+/** Nearest LTF swing level with at least two separate wick-test/rejection events. */
+function nearestRespectedLtfSr(candles: Candle[], entry: number, direction: Direction, tolerance: number): { price: number; touches: number } | null {
+  if (candles.length < 8 || !(tolerance > 0) || !Number.isFinite(tolerance)) return null;
+  const windowStart = Math.max(0, candles.length - 100);
+  const window = candles.slice(windowStart);
+  const swings = findSwings(window);
+  const indices = direction === "LONG" ? swings.lows : swings.highs;
+  const candidates = indices
+    .map((index) => ({ index, price: direction === "LONG" ? window[index].low : window[index].high }))
+    .filter(({ price }) => Number.isFinite(price) && price > 0 &&
+      (direction === "LONG" ? price < entry : price > entry));
+  const qualified: Array<{ price: number; touches: number; distance: number }> = [];
+  for (const candidate of candidates) {
+    let touches = 0;
+    let inTouchEpisode = false;
+    for (let i = candidate.index + 1; i < window.length; i++) {
+      const candle = window[i];
+      const intersects = candle.low <= candidate.price + tolerance && candle.high >= candidate.price - tolerance;
+      const rejected = direction === "LONG" ? candle.close > candidate.price : candle.close < candidate.price;
+      if (!intersects) {
+        inTouchEpisode = false;
+        continue;
+      }
+      if (!inTouchEpisode && rejected) touches++;
+      inTouchEpisode = true;
+    }
+    if (touches >= 2) qualified.push({ ...candidate, touches, distance: Math.abs(entry - candidate.price) });
+  }
+  qualified.sort((a, b) => a.distance - b.distance);
+  return qualified.length ? { price: qualified[0].price, touches: qualified[0].touches } : null;
+}
+
 /**
  * Did price actually WORK the POI?
  *
@@ -739,29 +771,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
-  // Anchor the stop to the actual LTF trigger reaction candle, not the
-  // distant HTF POI perimeter or an unrelated earlier POI tap. CHoCH uses its
-  // body-close confirmation candle; SCOB uses its C2 sweep/reaction candle.
-  const triggerReactionCandle = ltfTrigger === "CHOCH"
-    ? (choch.index != null ? ltfCandles[choch.index] : undefined)
-    : ltfTrigger === "SCOB"
-      ? scob.candle2
-      : undefined;
-  const ltfReactionExtreme = triggerReactionCandle
-    ? (direction === "LONG" ? triggerReactionCandle.low : triggerReactionCandle.high)
-    : undefined;
-  const hasLtfReactionAnchor = ltfReactionExtreme != null &&
-    Number.isFinite(ltfReactionExtreme) && ltfReactionExtreme > 0;
-  const safeAnchorSource = hasLtfReactionAnchor
-    ? "LTF_POI_REACTION_EXTREME" as const
-    : "NO_ACTIVE_POI_TAP" as const;
-  // A missing trigger candle must never silently move the stop back to the
-  // HTF POI perimeter. The trigger/POI gates should make this unreachable.
-  const safeAnchor = hasLtfReactionAnchor
-    ? ltfReactionExtreme!
-    : direction === "LONG" ? poi.ob.low : poi.ob.high;
+  // Stop anchor: nearest confirmed LTF support/resistance swing that price has
+  // tested and rejected at least twice. Touches are distinct episodes, not
+  // consecutive candles, and the level must sit on the protective side of entry.
+  const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
+  const safeAnchorSource = ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
+  const safeAnchor = ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
 
-  // The ATR + spread buffer is applied outside the exact last-tap wick extreme.
+  // Apply the existing matrix-routed ATR + spread buffer outside the selected S&R.
   // Keep only directional separation from the selected entry; do not widen the
   // stop to an unrelated historical protected swing or the far POI boundary.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
@@ -811,8 +828,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  let unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
-  let unsweptCount = unsweptBeyond.length;
+  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
@@ -862,7 +879,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = views.htf;
-  let riskAmount = Math.abs(entryB - stopLoss);
+  const riskAmount = Math.abs(entryB - stopLoss);
   const hasNativeTargetHistory = tpSource.length >= 30;
   const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
   const targetTimeframe = hasNativeTargetHistory ? matrix.htf : matrix.mtf;
@@ -889,26 +906,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tp2 = selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
   const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
-  // When the selected TP2 offers more than 5R against the initial structural stop,
-  // widen the complete ATR+spread buffer by 1.5× and rebuild the stop from the
-  // same LTF reaction extreme. TP2 remains the same market objective.
-  const initialRR = riskAmount > 0 ? Math.abs(tp2 - entryB) / riskAmount : 0;
-  if (initialRR > 5) {
-    const widenedBuffer = rb.total * 1.5;
-    stopLoss = direction === "LONG"
-      ? Math.min(safeAnchor - widenedBuffer, entryB - widenedBuffer)
-      : Math.max(safeAnchor + widenedBuffer, entryB + widenedBuffer);
-    riskAmount = Math.abs(entryB - stopLoss);
-    stopAudit.atrBuffer = rb.atrBuffer * 1.5;
-    stopAudit.spreadBuffer = Math.max(0, rb.total - rb.atrBuffer) * 1.5;
-    stopAudit.totalBuffer = widenedBuffer;
-    stopAudit.stopBeyondProtectedLevel = isStopBeyondProtectedLevel(direction, stopLoss, protectedStopLevel);
-    stopAudit.stopDistanceFromProtectedLevel = protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
-      ? Math.abs(stopLoss - protectedStopLevel)
-      : undefined;
-    unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
-    unsweptCount = unsweptBeyond.length;
-  }
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
   const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
