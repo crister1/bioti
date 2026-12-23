@@ -69,7 +69,7 @@ function ChartPage() {
       // Serialize every provider request rather than hitting the provider concurrently.
       const res = await fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } });
       const mtfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } });
-      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } });
+      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } });
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
@@ -124,7 +124,7 @@ function ChartPage() {
 
   // Render lightweight-chart
   useEffect(() => {
-    if (!chartRef.current || candles.length === 0) return;
+    if (!chartRef.current || htfCandles.length === 0) return;
     let disposed = false;
     let chart: { remove: () => void } | null = null;
     (async () => {
@@ -143,7 +143,7 @@ function ChartPage() {
         upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
         wickUpColor: "#10b981", wickDownColor: "#ef4444",
       });
-      series.setData(candles.slice(-600).map((k) => ({
+      series.setData(htfCandles.slice(-2000).map((k) => ({
         time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
@@ -159,12 +159,17 @@ function ChartPage() {
         if (analysis.inducement.price) {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
+        if (analysis.dealingRange) {
+          series.createPriceLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "HTF Range High" });
+          series.createPriceLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 2, lineStyle: 2, title: "HTF Equilibrium" });
+          series.createPriceLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "HTF Range Low" });
+        }
       }
       c.timeScale().fitContent();
       chart = c;
     })();
     return () => { disposed = true; chart?.remove(); };
-  }, [candles, analysis]);
+  }, [htfCandles, analysis]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
