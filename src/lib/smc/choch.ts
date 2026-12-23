@@ -104,57 +104,82 @@ export interface PoiChochContext {
   afterTs: number;
 }
 
-/** Two-stage POI CHoCH: sweep Candle A by body close, then body-close through the reaction candle. */
+/**
+ * POI-anchored LTF CHoCH supports three valid reaction sequences:
+ * 1) post-tap HL/LH -> body sweep of Candle A -> body confirmation through reaction;
+ * 2) post-tap HL/LH -> wick sweep of Candle A -> body confirmation through reaction;
+ * 3) nearby pre-tap HL/LH -> subsequent POI tap -> body confirmation through reaction.
+ *
+ * For option 3, "nearby" is bounded to one POI height beyond either OB boundary.
+ * Pivot confirmation uses a right-hand candle, and events are evaluated chronologically.
+ */
 function poiAnchoredChoch(candles: Candle[], direction: Direction, context: PoiChochContext): CHoCHResult {
   const taps = candles.map((c, i) => ({ c, i }))
     .filter(({ c }) => c.ts > context.afterTs && c.high >= context.poiLow && c.low <= context.poiHigh)
     .map(({ i }) => i);
   if (!taps.length) return { valid: false, validationType: "NONE", message: "Waiting for the post-inducement POI tap (Candle A)" };
 
-  // Candle A is the deepest bullish POI tap or highest bearish POI tap in this setup lifecycle.
+  const firstTapIndex = taps[0];
   const aIndex = taps.reduce((best, i) => direction === "LONG"
     ? (candles[i].low < candles[best].low ? i : best)
     : (candles[i].high > candles[best].high ? i : best), taps[0]);
   const a = candles[aIndex];
-
-  for (let sweepIdx = aIndex + 3; sweepIdx < candles.length; sweepIdx++) {
-    const sweptA = direction === "LONG" ? candles[sweepIdx].close < a.low : candles[sweepIdx].close > a.high;
-    if (!sweptA) continue;
-
-    // Select the latest valid reaction pivot formed after A and before the close through A.
-    let reactionIdx = -1;
-    for (let j = aIndex + 2; j < sweepIdx; j++) {
-      const pivot = direction === "LONG"
-        ? candles[j].low > a.low && candles[j].low < candles[j - 1].low && candles[j].low <= candles[j + 1].low
-        : candles[j].high < a.high && candles[j].high > candles[j - 1].high && candles[j].high >= candles[j + 1].high;
-      if (pivot) reactionIdx = j;
-    }
-    if (reactionIdx < 0) continue;
-    const reactionLevel = direction === "LONG" ? candles[reactionIdx].high : candles[reactionIdx].low;
-
-    // Confirmation must occur after the candle-body close beyond Candle A.
-    for (let confirmIdx = sweepIdx + 1; confirmIdx < candles.length; confirmIdx++) {
-      const confirmed = direction === "LONG"
-        ? candles[confirmIdx].close > reactionLevel && candles[confirmIdx].close > candles[confirmIdx].open
-        : candles[confirmIdx].close < reactionLevel && candles[confirmIdx].close < candles[confirmIdx].open;
-      if (!confirmed) continue;
+  const isPivot = (j: number, from: number, to: number): boolean => {
+    if (j <= from || j + 1 >= to) return false;
+    return direction === "LONG"
+      ? candles[j].low > a.low && candles[j].low < candles[j - 1].low && candles[j].low <= candles[j + 1].low
+      : candles[j].high < a.high && candles[j].high > candles[j - 1].high && candles[j].high >= candles[j + 1].high;
+  };
+  const confirmAfter = (reactionIdx: number, startIdx: number, label: string): CHoCHResult | null => {
+    const level = direction === "LONG" ? candles[reactionIdx].high : candles[reactionIdx].low;
+    for (let i = startIdx; i < candles.length; i++) {
+      if (!bodyBreaks(candles[i], level, direction)) continue;
       return {
-        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: reactionLevel,
-        sweepPrice: direction === "LONG" ? candles[sweepIdx].low : candles[sweepIdx].high,
+        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: level,
         message: direction === "LONG"
-          ? "Bullish POI CHoCH: Candle A body-closed below, then bullish body closed above the HL candle high"
-          : "Bearish POI CHoCH: Candle A body-closed above, then bearish body closed below the LH candle low",
-        index: confirmIdx, ts: candles[confirmIdx].ts, direction,
+          ? `Bullish POI CHoCH: ${label}; bullish body closed above the HL candle high`
+          : `Bearish POI CHoCH: ${label}; bearish body closed below the LH candle low`,
+        index: i, ts: candles[i].ts, direction,
       };
     }
+    return null;
+  };
+
+  // Option 3: the HL/LH may form before the first tap if it is inside the
+  // OB or within one OB-height beyond its nearest boundary.
+  const poiHeight = Math.max(0, context.poiHigh - context.poiLow);
+  const nearby = (price: number) => price >= context.poiLow - poiHeight && price <= context.poiHigh + poiHeight;
+  for (let j = 2; j + 1 < firstTapIndex; j++) {
+    const pivot = direction === "LONG"
+      ? candles[j].low < candles[j - 1].low && candles[j].low <= candles[j + 1].low
+      : candles[j].high > candles[j - 1].high && candles[j].high >= candles[j + 1].high;
+    const pivotPrice = direction === "LONG" ? candles[j].low : candles[j].high;
+    if (!pivot || !nearby(pivotPrice)) continue;
+    const result = confirmAfter(j, firstTapIndex + 1, "near-POI pre-tap reaction confirmed by a subsequent POI tap");
+    if (result) return result;
+  }
+
+  // Options 1 and 2: post-tap HL/LH, then Candle A wick/body sweep,
+  // followed by a directional body close through the reaction candle.
+  for (let sweepIdx = aIndex + 3; sweepIdx < candles.length; sweepIdx++) {
+    const wickSweptA = direction === "LONG" ? candles[sweepIdx].low < a.low : candles[sweepIdx].high > a.high;
+    if (!wickSweptA) continue;
+    let reactionIdx = -1;
+    for (let j = aIndex + 2; j < sweepIdx; j++) {
+      if (isPivot(j, aIndex + 1, sweepIdx)) reactionIdx = j;
+    }
+    if (reactionIdx < 0) continue;
+    const bodySweptA = direction === "LONG" ? candles[sweepIdx].close < a.low : candles[sweepIdx].close > a.high;
+    const result = confirmAfter(reactionIdx, sweepIdx + 1, bodySweptA ? "Candle A body-swept" : "Candle A wick-swept");
+    if (result) return { ...result, sweepPrice: direction === "LONG" ? candles[sweepIdx].low : candles[sweepIdx].high };
   }
 
   return {
     valid: false, validationType: "NONE",
     preRaidLevel: direction === "LONG" ? a.low : a.high,
     message: direction === "LONG"
-      ? "Candle A identified — waiting for a Higher Low, body close below A, then body close above the HL candle high"
-      : "Candle A identified — waiting for a Lower High, body close above A, then body close below the LH candle low",
+      ? "Candle A identified — waiting for a valid HL, a wick/body sweep of A, then a bullish body close above the HL candle high (or a nearby pre-tap HL followed by POI tap)"
+      : "Candle A identified — waiting for a valid LH, a wick/body sweep of A, then a bearish body close below the LH candle low (or a nearby pre-tap LH followed by POI tap)",
   };
 }
 
