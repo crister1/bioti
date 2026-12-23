@@ -38,6 +38,8 @@ export interface StructuralLevel {
   price: number;
   index: number;
   ts: number;
+  /** Timestamp of the confirming body-close BOS (not the pivot timestamp). */
+  bosTs?: number;
   side: "LOW" | "HIGH";
   tag: StructuralTag;
   /** Every non-protected swing is an IDM target usable by Setup 1. */
