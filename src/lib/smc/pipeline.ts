@@ -808,6 +808,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // tested and rejected at least twice. Touches are distinct episodes, not
   // consecutive candles, and the level must sit on the protective side of entry.
   const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
+  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const protectedStopLevel = protectedStopRecord?.price;
   const protectedSweepMatchesLevel = sweep.swept &&
     sweep.price != null && Number.isFinite(sweep.price) &&
     sweep.level != null && Number.isFinite(sweep.level) &&
@@ -828,8 +830,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Apply the existing matrix-routed ATR + spread buffer beyond the selected
   // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
-  const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  const protectedStopLevel = protectedStopRecord?.price;
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
