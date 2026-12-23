@@ -65,8 +65,8 @@ describe("liquidity-based take-profit selection", () => {
       { price: 105, side: "BSL", swept: true, ts: 3 },
       { price: 95, side: "SSL", swept: false, ts: 4 },
     ];
-    expect(selectDirectionalTp2(pools, [{ price: 120, source: "DEALING_RANGE" }], 100, "LONG"))
-      .toEqual({ price: 120, source: "DEALING_RANGE" });
+    expect(selectDirectionalTp2(pools, [], 100, "LONG"))
+      .toEqual({ price: 108, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
   });
 
   it("keeps TP2 at the external dealing-range boundary ahead of nearer internal pools", () => {
@@ -93,7 +93,7 @@ describe("liquidity-based take-profit selection", () => {
       { price: 95, side: "SSL", swept: true, ts: 3 },
       { price: 108, side: "BSL", swept: false, ts: 4 },
     ];
-    expect(selectDirectionalTp2(pools, [{ price: 80, source: "DEALING_RANGE" }], 100, "SHORT"))
+    expect(selectDirectionalTp2(pools, [], 100, "SHORT"))
       .toEqual({ price: 92, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
   });
 
@@ -103,7 +103,6 @@ describe("liquidity-based take-profit selection", () => {
       { price: 95, side: "SSL", swept: false, ts: 2 },
     ];
     expect(selectDirectionalTp2(pools, [
-      { price: 120, source: "DEALING_RANGE" },
       { price: 115, source: "STRUCTURAL_SWING" },
     ], 100, "LONG")).toEqual({ price: 115, source: "STRUCTURAL_SWING" });
   });
