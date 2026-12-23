@@ -151,10 +151,11 @@ export interface PipelineStructuralSnapshot {
 export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
+  liquidityPools: Map<string, LiquidityPool[]>;
 }
 
 export function createPipelineStructureCache(): PipelineStructureCache {
-  return { structures: new Map(), pdArrays: new Map() };
+  return { structures: new Map(), pdArrays: new Map(), liquidityPools: new Map() };
 }
 
 const MAX_PIPELINE_CACHE_ENTRIES = 256;
@@ -501,7 +502,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
-  const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
+  const checklistPoolKey = ckRaw && ckRaw.length >= 30 ? `${structureKey}|checklistPools|${checklistTf}` : undefined;
+  const cachedChecklistPools = checklistPoolKey ? input.structureCache?.liquidityPools.get(checklistPoolKey) : undefined;
+  const pools = cachedChecklistPools ?? profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
+  if (checklistPoolKey && !cachedChecklistPools && input.structureCache) {
+    setBounded(input.structureCache.liquidityPools, checklistPoolKey, pools);
+  }
   markProfilePhase("phase.structureAndMarketPrep");
 
     // ---- STEP 2: One protected POI source — matrix HTF only ----------------
@@ -903,7 +909,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     majorSwingTarget(targetStructure, entryB, direction));
   // Build pools on the target's own native structure timeframe (MTF for DECISIONAL,
   // HTF for EXTREME), not on the unrelated checklist timeframe.
-  const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
+  const targetPoolKey = `${structureKey}|targetPools|${targetTimeframe}`;
+  const cachedTargetPools = input.structureCache?.liquidityPools.get(targetPoolKey);
+  const targetPools = cachedTargetPools ?? profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
+  if (!cachedTargetPools && input.structureCache) {
+    setBounded(input.structureCache.liquidityPools, targetPoolKey, targetPools);
+  }
   const structuralCandidates = direction === "LONG"
     ? [
         { price: macroHigh, source: "DEALING_RANGE" as const },
