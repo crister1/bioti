@@ -40,8 +40,6 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
   const { highs, lows } = findSwings(candles);
   const lastClose = candles[candles.length - 1].close;
   const tolerance = pipSize(lastClose) * 2;
-  const externalWindow = 20;
-  const rejectBars = 3;
 
   const validateSide = (side: "LOW" | "HIGH"): StructuralLevel | undefined => {
     const pivots = side === "LOW" ? lows : highs;
@@ -59,21 +57,18 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
     for (let p = 0; p < pivots.length; p++) {
       const index = pivots[p];
       const tip = priceAt(index);
-      const start = Math.max(0, index - externalWindow);
-      if (index - start < 5) continue;
+      if (index <= 0) continue;
 
-      // Confirmed external swing: the prior pivot is the dealing-range extreme
-      // over the 20 HTF candles preceding the candidate.
+      // External swing: evaluate the prior pivot against all supplied HTF history.
       let sweptExternal = false;
       let sweptPoolPrice: number | undefined;
       for (let q = 0; q < p; q++) {
         const priorIndex = pivots[q];
-        if (priorIndex < start) continue;
         const pool = priceAt(priorIndex);
         if (externalPoolWasAlreadySwept(candles, side, pool, priorIndex, index, tolerance)) continue;
         const isRangeExtreme = side === "LOW"
-          ? pool <= externalExtreme(start, index - 1) + tolerance
-          : pool >= externalExtreme(start, index - 1) - tolerance;
+          ? pool <= externalExtreme(0, index - 1) + tolerance
+          : pool >= externalExtreme(0, index - 1) - tolerance;
         const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
         if (isRangeExtreme && breached) { sweptExternal = true; sweptPoolPrice = pool; break; }
       }
@@ -83,9 +78,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       let sweptEqualPool = false;
       for (let q = 1; q < p && !sweptEqualPool; q++) {
         const poolA = priceAt(pivots[q]);
-        if (pivots[q] < start) continue;
         for (let r = 0; r < q; r++) {
-          if (pivots[r] < start) continue;
           const poolB = priceAt(pivots[r]);
           if (Math.abs(poolA - poolB) > tolerance) continue;
           const pool = (poolA + poolB) / 2;
@@ -98,10 +91,16 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       }
       if (!sweptExternal && !sweptEqualPool) continue;
       if (sweptPoolPrice == null) continue;
-      // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
-      const rejectionIndex = findProtectedRejectionIndex(
-        candles, side, index, tip, sweptPoolPrice, tolerance, rejectBars
-      );
+      // Reclaim may occur later than three candles. Keep the origin eligible until
+      // it is invalidated by a body close; do not impose an arbitrary timeout.
+      let rejectionIndex = -1;
+      for (let i = index + 1; i < candles.length; i++) {
+        const close = candles[i].close;
+        const invalidated = side === "LOW" ? close < tip : close > tip;
+        if (invalidated) break;
+        const reclaimed = side === "LOW" ? close > sweptPoolPrice : close < sweptPoolPrice;
+        if (reclaimed) { rejectionIndex = i; break; }
+      }
       if (rejectionIndex < 0) continue;
 
       const opposingIndex = [...opposite].reverse().find(i => i < index);
