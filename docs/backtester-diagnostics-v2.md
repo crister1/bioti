@@ -97,3 +97,9 @@ The rejection counters on `BacktestResult` identify setups rejected by HTF bias,
 ## Important limitation
 
 These checks improve measurement and reject known execution-quality problems. They do not guarantee a higher live win rate. Validate the new defaults against out-of-sample real candle data and compare each rejection category before changing the thresholds.
+
+## Institutional scanner qualification
+
+Scanner promotion is stricter than the backtest display threshold. A candidate must have at least 35 resolved trades in the exact symbol / matrix / mode sample, an observed net win rate of at least 90%, profit factor greater than 1, positive average net R, and a 95% Wilson lower confidence bound of at least 90%. Open TP1 runners are excluded from the validation sample; only fully resolved trades count. Thirty-five consecutive net-positive trades is the smallest sample that can meet that confidence-bound requirement. This intentionally prefers no setup over a weakly supported setup; it does not manufacture trades or guarantee future performance. The gate is applied uniformly to every supported matrix and both modes.
+
+A win is now defined consistently throughout trade creation, headline statistics, grouped diagnostics, and empirical calibration as realized net R > 0 after modeled spread and fees. TP1 touch remains a separate execution statistic and is not sufficient to classify a trade as a win when the final realized net result is zero or negative.

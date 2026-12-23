@@ -775,7 +775,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         diagnostic.exitReason = "TP1";
         diagnostic.exit = tp1;
         diagnostic.realizedR = partialNetR;
-        const outcome: "WIN" = "WIN";
+        const outcome: "WIN" | "LOSS" = Number.isFinite(partialNetR) && partialNetR > 0 ? "WIN" : "LOSS";
         trades.push({
           ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: tp1Ts ?? exitTs,
           direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
@@ -805,7 +805,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     diagnostic.realizedR = r;
     diagnostic.barsHeld = exitIdx - fillIdx;
     diagnostic.tp1Touched = tp1Touched;
-    const outcome = tp1Touched || r > 0 ? "WIN" : "LOSS";
+    const outcome = Number.isFinite(r) && r > 0 ? "WIN" : "LOSS";
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,

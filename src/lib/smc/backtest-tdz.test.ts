@@ -241,4 +241,76 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.trades[0].outcome).toBe("WIN");
   });
 
+
+  it("does not count a negative-net TP1 partial as a win while its runner remains open", () => {
+    processSMCStreamMock.mockReset();
+    const now = Date.now();
+    const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
+      ts: now - (210 - index) * 5 * 60_000,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100,
+      volume: 1,
+    }));
+    // Fill on 200; TP1 is touched on 201. Price then holds above breakeven
+    // without reaching TP2 or the stop, leaving only the partial realization.
+    candles[201] = { ...candles[201], open: 100.2, high: 100.5, low: 100.1, close: 100.3 };
+    for (let i = 202; i < candles.length; i++) {
+      candles[i] = { ...candles[i], open: 100.2, high: 100.5, low: 100.1, close: 100.3 };
+    }
+
+    processSMCStreamMock.mockReturnValue({
+      direction: "LONG",
+      entryConservative: 100,
+      stopLoss: 98,
+      tp1: 100.001,
+      tp2: 104,
+      atr14: 1,
+      stopAtr14: 1,
+      stopAtrTimeframe: "M15",
+      spread: 0,
+      confluence: { total: 80, threshold: 35, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }] },
+      checklist: [{ key: "htf_bias", label: "HTF bias", passed: true, detail: "aligned" }],
+      poi: {
+        status: "VALID_PROTECTED",
+        label: "Protected Low",
+        ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 },
+      },
+      ltfTrigger: "SCOB",
+      scob: { phase: "PRE_ENTRY", candle1Ts: candles[199].ts },
+      choch: { valid: false, validationType: "NONE", message: "not used" },
+      liquiditySweep: { swept: true, message: "fixture" },
+      htfBias: "LONG",
+      mtfBias: "LONG",
+      biasTimeframe: "1H",
+      biasReason: "fixture",
+      counterTrendAllowed: false,
+      counterTrendReason: "",
+      poiTrack: "DECISIONAL",
+      poiOrigin: "HTF",
+      setupModel: "SETUP_1_INDUCED_OB",
+      setupState: "TRACKING",
+      setupLabel: "fixture",
+      stopAtrTimeframe: "M15",
+    });
+
+    const result = runBacktest({
+      symbol: "BTCUSDT",
+      matrix: MATRIX_C,
+      mode: "strict",
+      candles,
+      fillWindow: 1,
+      minNetTargetR: 0.9,
+    });
+
+    expect(result.totalTrades).toBe(1);
+    expect(result.trades[0].runnerOpen).toBe(true);
+    expect(result.trades[0].tp1Touched).toBe(true);
+    expect(result.trades[0].r).toBeLessThan(0);
+    expect(result.trades[0].outcome).toBe("LOSS");
+    expect(result.winRate).toBe(0);
+    expect(result.winningTrades).toBe(0);
+  });
+
 });
