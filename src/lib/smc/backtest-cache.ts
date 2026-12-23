@@ -74,12 +74,12 @@ export function statsFromTrades(
     rejectedFriction?: number;
   },
 ): BacktestResult {
-  // A confirmed TP1 touch counts as a win even when fees make the partial net R
-  // slightly negative. Keep profitability metrics based on actual realized net R.
+  // A trade is a win only when its fully realized net R is positive after modeled
+  // spread and fees. TP1 touches remain a separate execution diagnostic.
   const sorted = [...trades]
     .map((trade) => ({
       ...trade,
-      outcome: trade.tp1Touched || (Number.isFinite(trade.r) && trade.r > 0) ? "WIN" as const : "LOSS" as const,
+      outcome: Number.isFinite(trade.r) && trade.r > 0 ? "WIN" as const : "LOSS" as const,
     }))
     .sort((a, b) => a.ts - b.ts);
   const wins = sorted.filter((t) => t.outcome === "WIN");
