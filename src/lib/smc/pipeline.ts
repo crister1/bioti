@@ -494,16 +494,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const pdArrayFor = (timeframe: string, candles: Candle[]): PDEngineResult | null => {
     const key = `${structureKey}|${timeframe}`;
     if (input.structureCache?.pdArrays.has(key)) return input.structureCache.pdArrays.get(key) ?? null;
-    const result = profileStage(input, "pdArrayEngine", () => runPDArrayEngine(candles.slice(-500)));
+    const result = profileStage(input, "pdArrayEngine", () => runPDArrayEngine(candles));
     if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result);
     return result;
   };
   const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
   // Resolve Bióti's existing broader macro dealing range before Setup 1
   // so inducement swings are classified against the same PD reference as entries.
-  const fibSource = views.htf.length >= 30 ? views.htf : ltfCandles;
-  const fibWindow = fibSource.slice(-50);
-  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
+  const fibSource = views.htf.length > 0 ? views.htf : ltfCandles;
+  // Keep the complete available HTF history for external high/low resolution.
+  const fibWindow = fibSource;
+  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
@@ -837,25 +838,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // must not silently become a dealing range.
   const protectedHighLevel = structure.extLevels.protectedHigh;
   const protectedLowLevel = structure.extLevels.protectedLow;
-  const resolvedRange = resolveDealingRangeBounds(
-    direction,
-    last.close,
-    protectedHighLevel,
-    protectedLowLevel,
-    macroHigh,
-    macroLow,
+  // The valid dealing range is always the matrix HTF external-low → external-high.
+  // Protected pivots, internal BOS legs, and Trade 2 re-entry legs are not substitutes
+  // for the external range used to calculate premium, equilibrium, discount and OTE.
+  const externalRange = resolveDealingRangeBounds(
+    direction, last.close, undefined, undefined, macroHigh, macroLow,
   );
-  // If protected/macro bounds are unusable, derive the fallback strictly from
-  // real candle highs/lows. Prefer the MTF window only when it contains price;
-  // otherwise use the LTF window, which includes the current closed candle.
-  const observedRange =
-    resolveObservedDealingRangeBounds(last.close, fibWindow, macroHigh, macroLow) ??
-    resolveObservedDealingRangeBounds(last.close, ltfCandles.slice(-50), NaN, NaN);
-  // Trade 2 gets its own HTF re-entry range: the complete candle high/low envelope
-  // from the preceding directional BOS through the current continuation leg.
-  // Trade 1 retains the existing protected/macro/observed dealing-range resolution.
-  const continuationRange = useContinuationTrade2 ? continuationRangeCandidate : null;
-  const activeRange = continuationRange ?? resolvedRange ?? observedRange;
+  const observedRange = externalRange ??
+    resolveObservedDealingRangeBounds(last.close, fibSource, NaN, NaN);
+  const activeRange = observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
   }
