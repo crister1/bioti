@@ -47,8 +47,10 @@ export function resolveMatrixPD(
 ): { resolution: MatrixResolution; pd: PDEngineResult } | null {
   const timeframe = MATRIX_PD_TFS[matrix].base;
   const candles = tfCandles[timeframe];
-  if (!candles || candles.length < 30) return null;
-  const pd = getCachedPD ? getCachedPD(timeframe, candles) : runPDArrayEngine(candles.slice(-500));
+  if (!candles || candles.length === 0) return null;
+  // Never truncate the matrix HTF history: the external range is derived from
+  // every candle the provider supplied for this timeframe.
+  const pd = getCachedPD ? getCachedPD(timeframe, candles) : runPDArrayEngine(candles);
   if (!pd) return null;
   const resolution = resolveActiveMatrixPDArray(matrix, currentPrice, {
     [timeframe]: { high: pd.state.highestHigh, low: pd.state.lowestLow },
