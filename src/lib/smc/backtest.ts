@@ -295,6 +295,26 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownI
   return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
+/**
+ * Monotonic closed-prefix cursor for historical backtests. Supporting feeds are
+ * timestamp-sorted and each backtest cutoff only moves forward, so append newly
+ * closed candles once instead of binary-searching and copying the entire prefix
+ * on every evaluation. The returned prefix is consumed synchronously by the
+ * pipeline; callers must not retain or mutate it.
+ */
+function createClosedPrefixCursor(candles: Candle[] | undefined, interval: number) {
+  let next = 0;
+  const prefix: Candle[] = [];
+  return (cutoff: number): Candle[] | undefined => {
+    if (!candles?.length) return undefined;
+    while (next < candles.length && candles[next].ts + interval <= cutoff + 1) {
+      prefix.push(candles[next]);
+      next++;
+    }
+    return prefix.length ? prefix : undefined;
+  };
+}
+
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
@@ -307,6 +327,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
   const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
   const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
+  // Every historical cutoff advances monotonically. Maintain one append-only
+  // closed prefix per supporting stream to avoid repeatedly copying all prior
+  // MTF/HTF/BTC candles at every LTF evaluation.
+  const closedMtfAt = createClosedPrefixCursor(opts.mtfCandles, mtfInterval);
+  const closedHtfAt = createClosedPrefixCursor(opts.htfCandles, htfInterval);
+  const closedBtcMacroAt = createClosedPrefixCursor(opts.btc?.macro, btcMacroInterval);
+  const closedBtcInterAt = createClosedPrefixCursor(opts.btc?.inter, btcInterInterval);
+  const closedBtcMicroAt = createClosedPrefixCursor(opts.btc?.micro, btcMicroInterval);
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
@@ -373,13 +401,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         matrix,
         mode,
         ltfCandles: slice,
-        mtfCandles: closedUpTo(opts.mtfCandles, cutoff, mtfInterval),
-        htfCandles: closedUpTo(opts.htfCandles, cutoff, htfInterval),
+        mtfCandles: closedMtfAt(cutoff),
+        htfCandles: closedHtfAt(cutoff),
         btc: opts.btc
           ? (() => {
-              const macro = closedUpTo(opts.btc.macro, cutoff, btcMacroInterval);
-              const inter = closedUpTo(opts.btc.inter, cutoff, btcInterInterval);
-              const micro = closedUpTo(opts.btc.micro, cutoff, btcMicroInterval);
+              const macro = closedBtcMacroAt(cutoff);
+              const inter = closedBtcInterAt(cutoff);
+              const micro = closedBtcMicroAt(cutoff);
               return macro && micro && macro.length >= 30 && micro.length >= 30
                 ? { macro, inter: inter ?? [], micro }
                 : undefined;
