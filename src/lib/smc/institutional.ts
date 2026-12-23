@@ -470,17 +470,17 @@ export function evaluateSetup1(
       let poiInvalidated = false;
       for (let i = pivotIdx + 1; i < c.length; i++) {
         const bar = c[i], wick = direction === "LONG" ? bar.low : bar.high;
+        // The active POI must remain intact from its activation through the IDM
+        // sweep. A POI broken before the sweep cannot be revived by a later raid.
+        const closedThroughPoi = direction === "LONG"
+          ? bar.close < poi.ob.low
+          : bar.close > poi.ob.high;
+        if (closedThroughPoi) { poiInvalidated = true; poiTapTs = undefined; break; }
         if (sweepTs == null) {
           if (idmSwept(idm, wick, direction, pip)) sweepTs = bar.ts;
           continue;
         }
         if (bar.ts <= sweepTs) continue;
-        // A body close beyond the far OB boundary invalidates this entire lifecycle.
-        // Later wick revisits cannot resurrect an already-broken POI.
-        const closedThroughPoi = direction === "LONG"
-          ? bar.close < poi.ob.low
-          : bar.close > poi.ob.high;
-        if (closedThroughPoi) { poiInvalidated = true; poiTapTs = undefined; break; }
         if (poiTapTs == null) {
           const taps = direction === "LONG"
             ? bar.low <= poi.ob.high + pip * 0.5

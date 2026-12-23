@@ -182,7 +182,7 @@ export interface AnalysisResult {
   entryAggressive: number; // Layer A — FVG 0.5
   entryConservative: number; // Layer B — OB 0.5
   stopLoss: number;
-  inducement: { price: number; state: "pending" | "swept" };
+  inducement: { price: number; state: "pending" | "swept" | "no IDM" };
   tp1: number;
   tp2: number;
   /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */

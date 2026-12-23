@@ -215,6 +215,23 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.detail).toContain("POI subsequently invalidated");
   });
 
+  it("rejects a lifecycle when the POI is already broken on the would-be sweep candle", () => {
+    const feed = [
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6),
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      // This candle reaches below the IDM but also body-closes beyond the POI.
+      // POI invalidation takes precedence; this cannot qualify as a valid sweep.
+      mk(3, 102.4, 102.6, 100.8, 100.9),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("TRACKING");
+    expect(result.sweepTs).toBeUndefined();
+    expect(result.poiTapTs).toBeUndefined();
+    expect(result.detail).toContain("POI subsequently invalidated");
+  });
+
   it("does not accept a POI tap on the same candle that sweeps the IDM", () => {
     const feed = [
       mk(0, 102.8, 103, 102.6, 102.8),
