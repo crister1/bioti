@@ -432,11 +432,8 @@ export function evaluateSetup1(
   if (macroRange != null && !validMacroRange) {
     return { state: "TRACKING", detail: "waiting for valid macro dealing range for inducement classification" };
   }
-  const macroDiscountBoundary = validMacroRange
-    ? macroRange!.low + (macroRange!.high - macroRange!.low) * 0.3
-    : undefined;
-  const macroPremiumBoundary = validMacroRange
-    ? macroRange!.low + (macroRange!.high - macroRange!.low) * 0.7
+  const macroEquilibrium = validMacroRange
+    ? macroRange!.low + (macroRange!.high - macroRange!.low) * 0.5
     : undefined;
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for IDM pullback sweep and POI tap" };
   for (const feed of idmFeeds) {
@@ -458,9 +455,9 @@ export function evaluateSetup1(
       if (!isIdm) continue;
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;
-      const inRequiredMacroZone = direction === "LONG"
-        ? macroDiscountBoundary == null || idm < macroDiscountBoundary
-        : macroPremiumBoundary == null || idm > macroPremiumBoundary;
+      const inRequiredMacroZone = macroEquilibrium == null || (direction === "LONG"
+        ? idm < macroEquilibrium
+        : idm > macroEquilibrium);
       if (inRequiredMacroZone) pivots.push({ index: pivotIdx, idm });
     }
     if (!pivots.length) continue;
