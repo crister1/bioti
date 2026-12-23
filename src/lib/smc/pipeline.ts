@@ -811,8 +811,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ssl = sslPool?.price ?? last.close * 0.995;
 
   // Stop-side protective pools are sourced from the matrix HTF, not the decisional checklist timeframe.
-  const unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
-  const unsweptCount = unsweptBeyond.length;
+  let unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+  let unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
   // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
@@ -862,7 +862,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
     // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
   const tpSource = views.htf;
-  const riskAmount = Math.abs(entryB - stopLoss);
+  let riskAmount = Math.abs(entryB - stopLoss);
   const hasNativeTargetHistory = tpSource.length >= 30;
   const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
   const targetTimeframe = hasNativeTargetHistory ? matrix.htf : matrix.mtf;
@@ -889,6 +889,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tp2 = selectedTarget?.price ??
     (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
   const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
+  // When the selected TP2 offers more than 5R against the initial structural stop,
+  // widen the complete ATR+spread buffer by 1.5× and rebuild the stop from the
+  // same LTF reaction extreme. TP2 remains the same market objective.
+  const initialRR = riskAmount > 0 ? Math.abs(tp2 - entryB) / riskAmount : 0;
+  if (initialRR > 5) {
+    const widenedBuffer = rb.total * 1.5;
+    stopLoss = direction === "LONG"
+      ? Math.min(safeAnchor - widenedBuffer, entryB - widenedBuffer)
+      : Math.max(safeAnchor + widenedBuffer, entryB + widenedBuffer);
+    riskAmount = Math.abs(entryB - stopLoss);
+    stopAudit.atrBuffer = rb.atrBuffer * 1.5;
+    stopAudit.spreadBuffer = Math.max(0, rb.total - rb.atrBuffer) * 1.5;
+    stopAudit.totalBuffer = widenedBuffer;
+    stopAudit.stopBeyondProtectedLevel = isStopBeyondProtectedLevel(direction, stopLoss, protectedStopLevel);
+    stopAudit.stopDistanceFromProtectedLevel = protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
+      ? Math.abs(stopLoss - protectedStopLevel)
+      : undefined;
+    unsweptBeyond = profileStage(input, "htfStopLiquidity", () => unsweptHtfPoolsBeyondSL(views.htf, stopLoss, direction));
+    unsweptCount = unsweptBeyond.length;
+  }
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
   const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
