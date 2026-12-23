@@ -612,10 +612,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         setup2InvalidatedIdx = j;
         break;
       }
-      // A stop touched before the OB limit is filled invalidates the pending order;
-      // it is a NO_FILL, never a losing trade. Check this before entry on the same OHLC
-      // candle too, because intrabar ordering cannot prove that the limit filled first.
-      if (dir === "LONG" ? c.low <= sl : c.high >= sl) {
+      // Before the OB limit fills, only a candle BODY CLOSE beyond the stop
+      // invalidates the pending order as NO_FILL. A wick through the stop is not
+      // enough: if price also reaches the entry, the limit order is considered filled.
+      // LONG invalidation is a close below SL; SHORT invalidation is a close above SL.
+      if (dir === "LONG" ? c.close < sl : c.close > sl) {
         preFillStopIdx = j;
         break;
       }
@@ -625,7 +626,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     if (fillIdx < 0 && preFillStopIdx >= 0) {
       diagnostic.status = "NO_FILL";
-      diagnostic.detail = "Stop-loss level was reached after confirmation but before the OB limit entry filled; no trade was opened";
+      diagnostic.detail = "A candle closed beyond the stop after confirmation but before the OB limit entry filled; no trade was opened";
       noFill++;
       seenSetups.add(setupKey);
       consumedPoiKeys.add(poiLifecycleKey);
