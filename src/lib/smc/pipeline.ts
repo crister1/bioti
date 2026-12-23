@@ -659,7 +659,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     direction,
     poi.ob.high,
     poi.ob.low,
-    atr14
+    atr14,
+    choch.valid ? choch.preRaidLevel : undefined
   ));
 
   // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
