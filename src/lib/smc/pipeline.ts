@@ -467,6 +467,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     return result;
   };
   const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
+  // Resolve Bióti's existing broader macro dealing range before Setup 1
+  // so inducement swings are classified against the same PD reference as entries.
+  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
+  const fibWindow = fibSource.slice(-50);
+  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
+  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
+    && pd.state.highestHigh > pd.state.lowestLow;
+  const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
+  const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
+  const setup1MacroRange = { high: macroHigh, low: macroLow };
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
     const r = pdArrayFor(matrix.htf, c);
@@ -515,7 +525,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         candidate,
         activationTs,
         poi: candidatePoi,
-        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction),
+        evaluation: evaluateSetup1(feedsFor("EXTREME"), candidatePoi, direction, setup1MacroRange),
       };
     })
     .sort((a, b) => b.activationTs - a.activationTs);
@@ -525,7 +535,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     (item) => item.evaluation.state === "AWAITING_LTF_CONFIRMATION",
   );
   const extS1 = profileStage(input, "setup1Evaluation", () =>
-    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction),
+    selectedSetup1Candidate?.evaluation ?? evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction, setup1MacroRange),
   );
   const setup1Poi = selectedSetup1Candidate?.poi ?? extremePoi;
   // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
@@ -809,13 +819,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const unsweptCount = unsweptBeyond.length;
 
   // ---- Premium / discount & Dealing Range: anchored to the current SL position ----
-  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
-  const fibWindow = fibSource.slice(-50);
-  const pd = matrixPd?.pd ?? profileStage(input, "pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
-  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
-    && pd.state.highestHigh > pd.state.lowestLow;
-  const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
-  const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
+  // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
   // Protected pivots are paired directionally; unrelated or out-of-order levels
   // must not silently become a dealing range.
   const protectedHighLevel = structure.extLevels.protectedHigh;
