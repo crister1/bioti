@@ -199,6 +199,33 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(result.poiTapTs).toBe(4);
   });
 
+  it("invalidates a swept-and-tapped Setup 1 when the POI later closes through its far boundary", () => {
+    const feed = [
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6),
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 102.19, 102.3),
+      mk(4, 101.8, 102.1, 101.5, 101.9),
+      mk(5, 101.2, 101.4, 100.7, 100.9),
+      mk(6, 101.7, 102.1, 101.4, 101.8),
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("TRACKING");
+    expect(result.poiTapTs).toBeUndefined();
+    expect(result.detail).toContain("POI subsequently invalidated");
+  });
+
+  it("does not accept a POI tap on the same candle that sweeps the IDM", () => {
+    const feed = [
+      mk(0, 102.8, 103, 102.6, 102.8),
+      mk(1, 102.5, 102.9, 102.2, 102.6),
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.4, 102.6, 101.5, 101.9),
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles: feed }], poi, "LONG");
+    expect(result.state).toBe("TRACKING");
+    expect(result.poiTapTs).toBeUndefined();
+  });
   it("rejects an IDM lifecycle when the supplied POI is not the active direction-matched protected POI", () => {
     const feed = [
       mk(0, 101.8, 102, 101.6, 101.8),

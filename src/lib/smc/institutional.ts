@@ -466,14 +466,43 @@ export function evaluateSetup1(
         : idm > macroEquilibrium);
       if (!inRequiredMacroZone) continue;
       let sweepTs: number | undefined;
+      let poiTapTs: number | undefined;
+      let poiInvalidated = false;
       for (let i = pivotIdx + 1; i < c.length; i++) {
         const bar = c[i], wick = direction === "LONG" ? bar.low : bar.high;
-        if (sweepTs == null) { if (idmSwept(idm, wick, direction, pip)) sweepTs = bar.ts; continue; }
+        if (sweepTs == null) {
+          if (idmSwept(idm, wick, direction, pip)) sweepTs = bar.ts;
+          continue;
+        }
         if (bar.ts <= sweepTs) continue;
-        const taps = direction === "LONG" ? bar.low <= poi.ob.high + pip * 0.5 : bar.high >= poi.ob.low - pip * 0.5;
-        if (taps) return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, poiTapTs: bar.ts, detail: `${feed.tf} IDM ${idm} swept at ${sweepTs} · subsequent conservative POI tap at ${bar.ts}` };
+        // A body close beyond the far OB boundary invalidates this entire lifecycle.
+        // Later wick revisits cannot resurrect an already-broken POI.
+        const closedThroughPoi = direction === "LONG"
+          ? bar.close < poi.ob.low
+          : bar.close > poi.ob.high;
+        if (closedThroughPoi) { poiInvalidated = true; poiTapTs = undefined; break; }
+        if (poiTapTs == null) {
+          const taps = direction === "LONG"
+            ? bar.low <= poi.ob.high + pip * 0.5
+            : bar.high >= poi.ob.low - pip * 0.5;
+          if (taps) poiTapTs = bar.ts;
+        }
       }
-      const candidate: Setup1Result = { state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs, detail: sweepTs != null ? feed.tf + " IDM @ " + idm + " swept · waiting for a later POI tap" : feed.tf + " IDM @ " + idm + " · not swept" };
+      if (sweepTs != null && poiTapTs != null && !poiInvalidated) {
+        return {
+          state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf,
+          idmTs: pivot.ts, sweepTs, poiTapTs,
+          detail: feed.tf + " IDM " + idm + " swept at " + sweepTs + " · subsequent conservative POI tap at " + poiTapTs,
+        };
+      }
+      const candidate: Setup1Result = {
+        state: "TRACKING", idm, idmTf: feed.tf, idmTs: pivot.ts, sweepTs,
+        detail: poiInvalidated
+          ? feed.tf + " IDM @ " + idm + " swept · POI subsequently invalidated"
+          : sweepTs != null
+            ? feed.tf + " IDM @ " + idm + " swept · waiting for a later POI tap"
+            : feed.tf + " IDM @ " + idm + " · not swept",
+      };
       // Continue checking later pivots, but do not let a newer unswept pivot
       // erase a previously swept pivot that is still awaiting its POI tap.
       if (!feedBest || sweepTs != null || feedBest.sweepTs == null) feedBest = candidate;
