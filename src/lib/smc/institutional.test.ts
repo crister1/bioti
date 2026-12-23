@@ -243,6 +243,20 @@ describe("Setup 1 and protected-level Setup 2", () => {
     expect(shortResult.state).toBe("AWAITING_LTF_CONFIRMATION");
     expect(shortResult.idm).toBe(100.8);
 
+    // The same broad macro range used by Bióti's PD engine classifies IDM location.
+    expect(evaluateSetup1([{ tf: "M5", candles: longValid }], longPoi, "LONG", {
+      high: 110, low: 100,
+    }).state).toBe("AWAITING_LTF_CONFIRMATION"); // IDM 102.2 is discount.
+    expect(evaluateSetup1([{ tf: "M5", candles: longValid }], longPoi, "LONG", {
+      high: 110, low: 90,
+    }).state).toBe("TRACKING"); // IDM 102.2 is premium.
+    expect(evaluateSetup1([{ tf: "M5", candles: shortValid }], shortPoi, "SHORT", {
+      high: 110, low: 90,
+    }).state).toBe("AWAITING_LTF_CONFIRMATION"); // IDM 100.8 is premium.
+    expect(evaluateSetup1([{ tf: "M5", candles: shortValid }], shortPoi, "SHORT", {
+      high: 120, low: 100,
+    }).state).toBe("TRACKING"); // IDM 100.8 is discount.
+
     // A short IDM above its OB is invalid geometry and cannot qualify.
     const wrongSide = shortValid.map((c, i) => i === 1
       ? mk(1, 102.2, 102.8, 102.1, 102.5)
