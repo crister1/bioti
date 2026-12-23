@@ -22,11 +22,39 @@ export interface SweepResult {
  * SHORT bias => raid of buy-side liquidity (a prior swing HIGH).
  * LONG  bias => raid of sell-side liquidity (a prior swing LOW).
  */
-export interface SweepPOIBounds { obHigh: number; obLow: number; poiCreatedTs?: number; }
+export interface SweepPOIBounds { obHigh: number; obLow: number; poiCreatedTs?: number; protectedLevel?: number; }
 
 export function detectLiquiditySweep(candles: Candle[], direction: Direction, poi?: SweepPOIBounds): SweepResult {
   if (candles.length < 20) return { swept: false, message: "Insufficient candles" };
   const { highs, lows } = findSwings(candles);
+
+  // The confirmed protected external level is the primary liquidity reference.
+  // A wick touch/penetration that closes back inside is the sweep event; it need
+  // not form a second, separate fractal pivot to be recognized.
+  if (poi?.protectedLevel != null && Number.isFinite(poi.protectedLevel)) {
+    for (let i = candles.length - 1; i >= 0; i--) {
+      const c = candles[i];
+      if (poi.poiCreatedTs != null && c.ts < poi.poiCreatedTs) continue;
+      const level = poi.protectedLevel;
+      const reclaimed = direction === "LONG"
+        ? c.low <= level && c.close > level
+        : c.high >= level && c.close < level;
+      if (!reclaimed) continue;
+      const opposite = direction === "SHORT" ? lows : highs;
+      const minorIdx = opposite.filter((o) => o < i).at(-1);
+      const preRaidMinor = minorIdx == null ? undefined
+        : direction === "SHORT" ? candles[minorIdx].low : candles[minorIdx].high;
+      return {
+        swept: true,
+        price: direction === "SHORT" ? c.high : c.low,
+        level,
+        index: i,
+        preRaidMinor,
+        message: `${direction === "LONG" ? "protected low" : "protected high"} swept by wick @ ${(direction === "SHORT" ? c.high : c.low).toFixed(4)}`,
+      };
+    }
+  }
+
   const anchors = (direction === "SHORT" ? highs : lows).filter((index) => {
     const level = direction === "SHORT" ? candles[index].high : candles[index].low;
     if (!poi) return true;

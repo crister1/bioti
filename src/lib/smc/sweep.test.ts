@@ -69,4 +69,33 @@ describe("detectLiquiditySweep OB-relative qualification", () => {
 
     expect(result.swept).toBe(false);
   });
+  it("uses the protected external level itself as swept liquidity when a later wick touches and reclaims it", () => {
+    const candles = candlesWithSweep("LONG", 98);
+    candles[18] = { ...candles[18], low: 98.5, close: 100 };
+    const result = detectLiquiditySweep(candles, "LONG", {
+      obHigh: 103,
+      obLow: 99,
+      poiCreatedTs: 16 * 60_000,
+      protectedLevel: 99,
+    });
+
+    expect(result.swept).toBe(true);
+    expect(result.level).toBe(99);
+    expect(result.price).toBe(98.5);
+    expect(result.index).toBe(18);
+  });
+
+  it("does not count a protected-level wick touch that closes beyond the protected level", () => {
+    const candles = candlesWithSweep("LONG", 98);
+    candles[18] = { ...candles[18], low: 98.5, close: 98.8 };
+    const result = detectLiquiditySweep(candles, "LONG", {
+      obHigh: 103,
+      obLow: 99,
+      poiCreatedTs: 16 * 60_000,
+      protectedLevel: 99,
+    });
+
+    expect(result.swept).toBe(false);
+  });
+
 });

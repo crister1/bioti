@@ -115,7 +115,7 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
         .some(c => side === "LOW" ? c.close < tip : c.close > tip);
       if (invalidatedAfterBos) continue;
       candidates.push({
-        price: tip, index, ts: candles[index].ts, side,
+        price: tip, index, ts: candles[index].ts, bosTs: candles[bosIndex].ts, side,
         tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
         idmTarget: false,
       });
