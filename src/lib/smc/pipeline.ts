@@ -985,11 +985,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
-      passed: poi.status === "VALID_PROTECTED" && loadingZonePassed,
+      passed: poi.status === "VALID_PROTECTED" && loadingZonePassed &&
+        (setupModel !== "SETUP_1_INDUCED_OB" || setup1.state === "AWAITING_LTF_CONFIRMATION"),
       detail: poi.status !== "VALID_PROTECTED"
         ? "no protected zone"
         : !loadingZonePassed && !liveInReach && input.requirePoiReach !== false
         ? "Price departed beyond POI striking distance"
+        : setupModel === "SETUP_1_INDUCED_OB" && setup1.state !== "AWAITING_LTF_CONFIRMATION"
+        ? `Setup 1 lifecycle incomplete · ${setup1.detail}`
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
     {
@@ -1130,10 +1133,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     entryConservative: entryB,
     stopLoss,
     stopAudit,
-    inducement: {
-      price: setupModel === "SETUP_1_INDUCED_OB" && setup1.idm ? setup1.idm : (poi.inducementPrice ?? 0),
-      state: (setupModel === "SETUP_1_INDUCED_OB" ? setup1.state === "AWAITING_LTF_CONFIRMATION" : sweep.swept) ? "swept" : "pending",
-    },
+    inducement: (() => {
+      const idmPrice = setupModel === "SETUP_1_INDUCED_OB"
+        ? setup1.idm
+        : poi.inducementPrice;
+      if (idmPrice == null || !Number.isFinite(idmPrice) || idmPrice <= 0) {
+        return { price: 0, state: "no IDM" as const };
+      }
+      const idmSweptForActiveLifecycle = setupModel === "SETUP_1_INDUCED_OB"
+        ? setup1.sweepTs != null
+        : setupModel === "SETUP_2_LIQUIDITY_RAID"
+          ? sweep.swept
+          : false;
+      return {
+        price: idmPrice,
+        state: idmSweptForActiveLifecycle ? "swept" as const : "pending" as const,
+      };
+    })(),
     tp1,
     tp2,
     targetAudit,
