@@ -836,8 +836,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Reuse the broader macro dealing range resolved before Setup 1 evaluation.
   // Protected pivots are paired directionally; unrelated or out-of-order levels
   // must not silently become a dealing range.
-  const protectedHighLevel = structure.extLevels.protectedHigh;
-  const protectedLowLevel = structure.extLevels.protectedLow;
   // The valid dealing range is always the matrix HTF external-low → external-high.
   // Protected pivots, internal BOS legs, and Trade 2 re-entry legs are not substitutes
   // for the external range used to calculate premium, equilibrium, discount and OTE.
