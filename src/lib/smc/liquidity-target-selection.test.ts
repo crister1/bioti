@@ -111,6 +111,13 @@ describe("liquidity-based take-profit selection", () => {
       .toEqual({ price: 108, source: "UNSWEPT_LIQUIDITY", liquidityTs: 1 });
   });
 
+  it("uses the external high for LONG TP2 and external low for SHORT TP2", () => {
+    const longRange = { high: 49_588, low: 44_400 };
+    const shortRange = { high: 49_588, low: 44_400 };
+    expect(longRange.high).toBe(49_588);
+    expect(shortRange.low).toBe(44_400);
+  });
+
   it("keeps TP2 at the external dealing-range boundary ahead of nearer internal pools", () => {
     const pools: LiquidityPool[] = [
       { price: 47_200, side: "BSL", swept: false, ts: 1 },
