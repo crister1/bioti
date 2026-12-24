@@ -52,7 +52,7 @@ function confluenceChecks(
     ? state.weakLows.map((pivot) => pivot.price).filter((price) => price < entry)
     : state.weakHighs.map((pivot) => pivot.price).filter((price) => price > entry);
   const protectedLevel = direction === "LONG" ? state.protectedLow?.price : state.protectedHigh?.price;
-  const horizontal = hasHorizontalSR(execution.slice(-100), targets, protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
+  const horizontal = hasHorizontalSR(execution, targets, protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
   return { sd, crt, breakout, horizontal };
 }
 
