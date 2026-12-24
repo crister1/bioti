@@ -8,7 +8,7 @@ import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
-import { buildTimeframeViews } from "./matrix";
+import { buildTimeframeViews, TF_MINUTES } from "./matrix";
 import { resolveBias, structuralBias, type BiasResult } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
@@ -1059,7 +1059,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
-  const killzone = detectKillzone(last.ts);
+  // Candle timestamps represent bar opens; classify the signal at its confirmed close time.
+  const killzone = detectKillzone(last.ts + TF_MINUTES[matrix.ltf] * 60_000);
 
     // Keep distance as a diagnostic only; it does not qualify or reject a setup.
   const strikingLevel = tapped ? entryB : poi.ob.mid;
