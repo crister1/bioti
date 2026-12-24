@@ -65,6 +65,7 @@ function ChartPage() {
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState<number>(0);
   const [btRunning, setBtRunning] = useState(false);
   const exclusiveRef = useRef(false);
   const liveLoadingRef = useRef(false);
@@ -79,10 +80,12 @@ function ChartPage() {
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      // Serialize every provider request rather than hitting the provider concurrently.
-      const res = await fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } });
-      const mtfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } });
-      const htfRes = await fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } });
+      // Match Analysis exactly: same native timeframe limits and concurrent stream snapshot.
+      const [res, mtfRes, htfRes] = await Promise.all([
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } }),
+      ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
@@ -102,6 +105,7 @@ function ChartPage() {
       });
       setChartCandles(displayRes.candles);
       setChartSource(displayRes.source);
+      setLastUpdate(Date.now());
     } catch (e) {
       console.error(e);
     } finally {
@@ -581,7 +585,7 @@ function ChartPage() {
           </div>
           <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase tracking-widest">
             <span>{formatMatrix(matrix)} · strategy matrix</span>
-            <span>Chart: {CHART_TIMEFRAMES.find((tf) => tf.value === chartTimeframe)?.label ?? chartTimeframe} · {chartCandles.length} candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}</span>
+            <span>Chart: {CHART_TIMEFRAMES.find((tf) => tf.value === chartTimeframe)?.label ?? chartTimeframe} · {chartCandles.length} candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}{lastUpdate ? ` · Updated ${new Date(lastUpdate).toLocaleTimeString()}` : ""}</span>
           </div>
           <div ref={chartRef} className="w-full h-[360px] rounded-lg overflow-hidden" />
           {analysis ? (
