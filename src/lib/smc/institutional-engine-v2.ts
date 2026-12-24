@@ -287,7 +287,7 @@ export function evaluateInstitutionalSMC(
           if (highestIndex < 0 || candles[j].high > candles[highestIndex].high) highestIndex = j;
         }
         if (highestIndex >= 0) {
-          protectedHigh = { index: highestIndex, ts: candles[highestIndex].ts, confirmedTs: current.ts, price: candles[highestIndex].high, kind: "HIGH" };
+          protectedHigh = { index: highestIndex, ts: candles[highestIndex].ts, confirmedTs: current.ts + config.structureCandleDurationMs, price: candles[highestIndex].high, kind: "HIGH" };
         }
         const brokenWeakIndex = weakLows.findIndex((pivot) => pivot.index === lastSwingLow!.index);
         if (brokenWeakIndex >= 0) weakLows.splice(brokenWeakIndex, 1);
