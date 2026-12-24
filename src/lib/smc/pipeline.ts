@@ -26,6 +26,7 @@ import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
+import { passesMtfAlignment } from "./mtf-alignment";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -1027,8 +1028,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.directionalMandate &&
-        (input.requireMtfAlignment !== true || bias.mtfBias === direction) &&
+      passed: passesMtfAlignment(direction, bias.mtfBias, bias.directionalMandate, input.requireMtfAlignment) &&
         (bias.counterTrendAllowed ||
           (bias.htfBias !== "RANGING" ? bias.htfBias === direction : true)),
       detail: !bias.directionalMandate
