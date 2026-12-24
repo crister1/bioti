@@ -259,6 +259,7 @@ export interface BacktestOptions {
   minStopDistanceAtr?: number;
   minNetTargetR?: number;
   maxFrictionShareOfTarget?: number;
+  /** Legacy call-site compatibility; the specified strategy fixes this at 50%. */
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
   /** Optional strict MTF agreement filter; omitted means MTF mismatch does not block. */
