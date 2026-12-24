@@ -601,7 +601,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const fric = frictionR(entry, risk, spread);
     // The minimum 3R qualification is always measured to the TP2 runner target.
     const grossTargetR = Math.abs(tp - entry) / risk;
-    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(executionTarget - entry) / atrAtSignal : Infinity;
+    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
     diagnostic.grossTargetR = grossTargetR;
     diagnostic.targetDistanceAtr = targetDistanceAtr;
