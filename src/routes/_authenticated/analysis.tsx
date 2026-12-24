@@ -69,8 +69,6 @@ function AnalysisPage() {
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
   const [volumeMultiplier, setVolumeMultiplier] = useState(1);
-  const [requireMtfAlignment, setRequireMtfAlignment] = useState(false);
-  const [requireHtfAlignment, setRequireHtfAlignment] = useState(false);
   const [engineOpen, setEngineOpen] = useState(true);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
@@ -129,9 +127,9 @@ function AnalysisPage() {
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
-      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, requireMtfAlignment, requireHtfAlignment, assetType: asset.type,
+      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
     });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, requireMtfAlignment, requireHtfAlignment, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
 
   if (!analysis) {
     return (
@@ -381,14 +379,6 @@ function AnalysisPage() {
         {engineOpen ? (
           <div className="px-4 pb-4 space-y-4 text-[12px]">
             <SliderRow label={`Volume multiplier — ${volumeMultiplier.toFixed(2)}×`} value={volumeMultiplier} onChange={setVolumeMultiplier} min={0.5} max={3} step={0.05} />
-            <label className="flex items-center justify-between rounded-xl border border-border bg-surface/60 px-3 py-2">
-              <span><span className="block text-[12px] font-medium">Require MTF alignment</span><span className="block text-[10px] text-muted-foreground">Block setups when matrix MTF disagrees with trade direction</span></span>
-              <input type="checkbox" checked={requireMtfAlignment} onChange={(e) => setRequireMtfAlignment(e.target.checked)} className="h-4 w-4 accent-primary" />
-            </label>
-            <label className="flex items-center justify-between rounded-xl border border-border bg-surface/60 px-3 py-2">
-              <span><span className="block text-[12px] font-medium">Require HTF alignment</span><span className="block text-[10px] text-muted-foreground">Block setups when matrix HTF disagrees with trade direction</span></span>
-              <input type="checkbox" checked={requireHtfAlignment} onChange={(e) => setRequireHtfAlignment(e.target.checked)} className="h-4 w-4 accent-primary" />
-            </label>
             <SliderRow label="Discount Fib window — 0.30 to 0.50" value={0.5} onChange={() => undefined} min={0.3} max={0.8} step={0.05} />
             <div className="grid grid-cols-2 gap-3">
               <SettingField label="London killzone" value="07:00 — 11:00 UTC" />

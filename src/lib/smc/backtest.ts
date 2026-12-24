@@ -261,8 +261,6 @@ export interface BacktestOptions {
   maxFrictionShareOfTarget?: number;
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
-  requireMtfAlignment?: boolean;
-  requireHtfAlignment?: boolean;
   /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
   shadowCoreSMCOnly?: boolean;
   /** Diagnostic-only run qualifying solely on the 35-point Core SMC module. */
@@ -402,8 +400,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         symbol,
         matrix,
         mode,
-        requireMtfAlignment: opts.requireMtfAlignment,
-        requireHtfAlignment: opts.requireHtfAlignment,
         ltfCandles: slice,
         mtfCandles: closedMtfAt(cutoff),
         htfCandles: closedHtfAt(cutoff),

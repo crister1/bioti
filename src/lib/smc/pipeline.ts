@@ -26,7 +26,6 @@ import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
-import { passesTimeframeAlignment } from "./timeframe-alignment";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -213,8 +212,6 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
-  requireMtfAlignment?: boolean;
-  requireHtfAlignment?: boolean;
   /** Legacy compatibility flag. POI distance no longer rejects setups. */
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
@@ -1027,22 +1024,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const checklist: ChecklistRule[] = [
         {
       key: "htf_bias",
-      label: "Timeframe Alignment",
-      passed: passesTimeframeAlignment({
-        direction,
-        directionalMandate: bias.directionalMandate,
-        htfBias: bias.htfBias,
-        mtfBias: bias.mtfBias ?? "RANGING",
-        requireHtfAlignment: input.requireHtfAlignment,
-        requireMtfAlignment: input.requireMtfAlignment,
-      }),
+      label: "HTF Bias Alignment",
+      passed: bias.directionalMandate && bias.mtfBias === direction &&
+        (bias.counterTrendAllowed ||
+          (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction)),
       detail: !bias.directionalMandate
-        ? "No confirmed directional structure on " + matrix.htf + " or " + matrix.mtf + " — direction remains neutral; waiting for body-close BOS"
-        : input.requireMtfAlignment === true && bias.mtfBias !== direction
-        ? "MTF " + matrix.mtf + " alignment is enabled: " + bias.mtfBias + " does not agree with " + direction
-        : input.requireHtfAlignment === true && bias.htfBias !== direction
-        ? "HTF " + matrix.htf + " alignment is enabled: " + bias.htfBias + " does not agree with " + direction
-        : "Direction " + direction + " · HTF " + bias.htfBias + " (" + (input.requireHtfAlignment === true ? "required" : "optional") + ") · MTF " + (bias.mtfBias ?? "RANGING") + " (" + (input.requireMtfAlignment === true ? "required" : "optional") + ")",
+        ? `No confirmed directional structure on ${matrix.htf} or ${matrix.mtf} — direction remains neutral; waiting for body-close BOS`
+        : bias.mtfBias !== direction
+        ? `MTF ${matrix.mtf} bias ${bias.mtfBias} does not align with ${direction}`
+        : bias.counterTrendAllowed
+        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from aligned ${matrix.mtf}`
+        : bias.htfBias === "RANGING"
+        ? `${bias.htfReason} — trading aligned ${matrix.mtf} internal range ${direction}`
+        : `${bias.htfReason} → HTF ${direction} authorized with mandatory MTF alignment`,
     },
     {
       key: "liq_sweep",
@@ -1196,7 +1190,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
 
   const failureReasons: string[] = [];
-  if (!checklist[0].passed) failureReasons.push(checklist[0].detail);
+  if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
