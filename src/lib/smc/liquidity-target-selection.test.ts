@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, pullbackOriginTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
+import { processSMCStream, pullbackOriginTarget, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -98,6 +98,35 @@ describe("liquidity-based take-profit selection", () => {
     expect(pullbackOriginTarget(candles, {
       high: 105, low: 102, mid: 103.5, direction: "SHORT", ts: 1,
     }, "SHORT")).toEqual({ price: 80, ts: 6 });
+  });
+
+  it("uses the nearest opposing internal FVG boundary for TP1", () => {
+    const longCandles: Candle[] = [
+      { ...candle(0), low: 110, high: 112 },
+      { ...candle(1), low: 108, high: 111 },
+      { ...candle(2), low: 107, high: 109 }, // bearish FVG: near edge 109
+      { ...candle(3), low: 106, high: 108 },
+      { ...candle(4), low: 105, high: 106 }, // bearish FVG: nearer edge 106
+    ];
+    expect(opposingInternalFvgTarget(longCandles, 100, 120, "LONG")).toBe(106);
+
+    const shortCandles: Candle[] = [
+      { ...candle(0), low: 88, high: 90 },
+      { ...candle(1), low: 89, high: 92 },
+      { ...candle(2), low: 91, high: 93 }, // bullish FVG: near edge 90
+      { ...candle(3), low: 92, high: 94 },
+      { ...candle(4), low: 94, high: 95 }, // bullish FVG: nearer edge 94
+    ];
+    expect(opposingInternalFvgTarget(shortCandles, 100, 80, "SHORT")).toBe(94);
+  });
+
+  it("does not accept an opposing FVG outside the entry-to-TP2 interval", () => {
+    const candles: Candle[] = [
+      { ...candle(0), low: 125, high: 128 },
+      { ...candle(1), low: 120, high: 124 },
+      { ...candle(2), low: 115, high: 119 },
+    ];
+    expect(opposingInternalFvgTarget(candles, 100, 110, "LONG")).toBeNull();
   });
 
   it("selects the nearest unswept opposing pool before farther pools", () => {
