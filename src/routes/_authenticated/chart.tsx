@@ -365,8 +365,8 @@ function ChartPage() {
       const executionReady = analysis.tradeStatus === "Execution Triggered" &&
         analysis.setupQuality.status === "READY" && analysis.poi.status === "VALID_PROTECTED";
       if (executionReady) {
-        const entryTitle = analysis.ltfTrigger === "SCOB"
-          ? "Entry B (SCOB)"
+        const entryTitle = analysis.ltfTrigger === "ENGULFING"
+          ? "Entry B (LTF Engulfing)"
           : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
         addLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
         addLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
@@ -634,7 +634,7 @@ function ChartPage() {
             <p className="text-[11px]">FVG: {analysis.poi.fvg ? `${analysis.poi.fvg.low.toPrecision(7)}–${analysis.poi.fvg.high.toPrecision(7)}` : "none selected"} · IDM {analysis.inducement.price ? analysis.inducement.price.toPrecision(7) : "none"}</p>
             <p className="text-[11px]">Liquidity sweep: {analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${analysis.liquiditySweep.level?.toPrecision(7) ?? "—"} · wick ${analysis.liquiditySweep.price?.toPrecision(7) ?? "—"}` : "not confirmed"}</p>
             <p className="text-[11px]">CHoCH: {analysis.choch.valid ? `${analysis.choch.validationType} · pre-raid level ${analysis.choch.preRaidLevel?.toPrecision(7) ?? "—"} · ${analysis.choch.ts != null ? new Date(analysis.choch.ts).toLocaleString() : "time unavailable"}` : analysis.choch.message}</p>
-            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"} / SCOB {analysis.scob?.phase ?? "—"}</p>
+            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"}</p>
             {analysis.institutional ? <div className="border-t border-border pt-2 mt-2">
               <div className="text-[10px] uppercase tracking-wide">Institutional diagram checks · {analysis.institutional.applied ? "applied" : "not applied"}</div>
               {analysis.institutional.checks.map((check) => <p key={check.key} className="text-[10px] text-muted-foreground">{check.passed ? "PASS" : check.hard ? "BLOCK" : "FAIL"} · {check.label} · {check.detail}</p>)}
