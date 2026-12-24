@@ -2,6 +2,24 @@ import type { Candle } from "./types";
 import { findSwings } from "./liquidity";
 import type { ProtectedLevels, StructuralLevel } from "./institutional";
 
+/** Utility retained for direct chronology tests; not part of protected-swing qualification. */
+export function externalPoolWasAlreadySwept(
+  candles: Candle[],
+  side: "LOW" | "HIGH",
+  poolPrice: number,
+  poolIndex: number,
+  candidateIndex: number,
+  tolerance: number,
+): boolean {
+  if (poolIndex + 1 >= candidateIndex) return false;
+  for (let i = poolIndex + 1; i < candidateIndex; i++) {
+    if (side === "LOW" ? candles[i].low < poolPrice - tolerance : candles[i].high > poolPrice + tolerance) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Closed-candle protected-swing state machine.
  *
