@@ -493,8 +493,6 @@ function ChartPage() {
   useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); setBacktestSnapshot(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
-  const strictResult = btResult.strict;
-  const frequencyResult = btResult.frequency;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
   const sweptCandles = lastBacktestCandles || candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
