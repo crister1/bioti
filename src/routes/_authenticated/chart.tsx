@@ -1,6 +1,5 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
-import { buildBacktestSnapshotId, buildControlledComparisonReport, type ControlledComparisonReport } from "@/lib/smc/backtest-comparison";
 import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
@@ -15,7 +14,6 @@ import {
   formatMatrix,
   processSMCStream,
   runBacktest,
-  createPipelineStructureCache,
   closedUpTo,
   ledgerKey,
   loadLedger,
@@ -326,11 +324,9 @@ function ChartPage() {
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
-  const [backtestSnapshot, setBacktestSnapshot] = useState<{ symbol: string; matrix: string; provider: string; streams: { timeframe: string; candles: Candle[] }[] } | null>(null);
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
-  const [comparisonReport, setComparisonReport] = useState<ControlledComparisonReport | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -362,7 +358,6 @@ function ChartPage() {
     setLastBacktestCandles(0);
     setBacktestTiming(null);
     setBacktestProviders(null);
-    setComparisonReport(null);
     setBacktestPhase("Waiting for pending BTC request");
     let fetchMs = 0;
     let btcMs = 0;
@@ -443,98 +438,25 @@ function ChartPage() {
         throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
       }
       setLastBacktestCoverageDays(aligned.coverageDays);
-      // Retain the exact immutable native candles used by all backtest modes so
-      // forensic reviews can reproduce signals and stop/target touches offline.
-      setBacktestSnapshot({
-        symbol, matrix: matrix.name, provider: providerCheck.provider!,
-        streams: [
-          { timeframe: matrix.ltf, candles: slice },
-          { timeframe: matrix.mtf, candles: mtfHistory },
-          { timeframe: matrix.htf, candles: htfHistory },
-        ],
-      });
-
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
       setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
       const computeStarted = performance.now();
-      // Phase 8: run both existing modes sequentially against one immutable provider snapshot.
-      // This is deliberately one exclusive operation; no second backtest or provider poll overlaps it.
-      setBacktestPhase("Running Strict baseline on the shared snapshot");
+      // Execute only the selected mode. Strict and Frequency are independent runs.
+      setBacktestPhase(`Running ${mode === "strict" ? "Strict" : "Frequency"} mode`);
       await new Promise((resolve) => setTimeout(resolve, 25));
-      // Strict and Core-SMC diagnostic passes share immutable MTF/HTF structural work.
-      // The cache key includes matrix, mode and closed-stream timestamps, so no mode or matrix data is mixed.
-      const comparisonStructureCache = createPipelineStructureCache(4096);
-      const strict = runBacktest({
-        structureCache: comparisonStructureCache,
+      const result = runBacktest({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "strict",
-      });
-      // Core SMC-only pass: the 35-point Core SMC module is the sole
-      // confluence qualification gate. Supplemental modules remain intact and
-      // visible in diagnostics, but their points do not qualify or reject setups.
-      // Structural, chronology, entry, risk and execution safety remain enforced.
-      // This experimental pass is isolated from Strict/Frequency production ledgers.
-      setBacktestPhase("Running Core SMC-only 35-point pass");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const coreOnly = runBacktest({
-        structureCache: comparisonStructureCache,
-        symbol, matrix, candles: slice,
-        mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "strict",
-        coreSMCOnly: true,
-      });
-      const coreWins = coreOnly.trades.filter((trade) => trade.outcome === "WIN");
-      const coreLosses = coreOnly.trades.filter((trade) => trade.outcome === "LOSS");
-      strict.coreSMCShadow = {
-        candidateEvaluations: coreOnly.confluenceDiagnostics?.coreSMCPassed ?? 0,
-        qualifiedSetups: coreOnly.qualifiedSignals,
-        trades: coreOnly.totalTrades,
-        wins: coreWins.length,
-        losses: coreLosses.length,
-        noFills: coreOnly.noFillSetups,
-        winRate: coreOnly.winRate,
-        netR: coreOnly.trades.reduce((sum, trade) => sum + trade.r, 0),
-        avgR: coreOnly.avgR,
-      };
-      setBacktestPhase("Running Frequency comparison on the same snapshot");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const frequency = runBacktest({
-        structureCache: comparisonStructureCache,
-        symbol, matrix, candles: slice,
-        mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode: "frequency",
+        assetType: asset.type, btc: alignedBtc, mode,
       });
       computeMs = performance.now() - computeStarted;
-      const snapshotStreams = [
-        { timeframe: matrix.ltf, provider: providerCheck.provider!, candles: slice },
-        { timeframe: matrix.mtf, provider: providerCheck.provider!, candles: mtfHistory },
-        { timeframe: matrix.htf, provider: providerCheck.provider!, candles: htfHistory },
-        ...(alignedBtc ? [
-          { timeframe: matrix.ltf + " BTC", provider: btc!.source, candles: alignedBtc.micro },
-          { timeframe: matrix.mtf + " BTC", provider: btc!.source, candles: alignedBtc.inter },
-          { timeframe: matrix.htf + " BTC", provider: btc!.source, candles: alignedBtc.macro },
-        ] : []),
-      ];
-      const snapshotId = buildBacktestSnapshotId({ symbol, matrix: matrix.name, streams: snapshotStreams });
-      const report = buildControlledComparisonReport({
-        snapshotId, baselineSnapshotId: snapshotId, candidateSnapshotId: snapshotId,
-        symbol, matrix: matrix.name, provider: providerCheck.provider!,
-        from: aligned.from, to: aligned.to, strict, frequency,
-      });
-      setComparisonReport(report);
       setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
-      setBacktestPhase("Saving paired results");
-      setBtResult({ strict, frequency });
+      setBacktestPhase(`Saving ${mode} results`);
+      setBtResult((previous) => ({ ...previous, [mode]: result }));
       const runCoverage = { from: aligned.from, to: aligned.to };
-      const strictLedgerResult = { ...strict };
-      delete strictLedgerResult.coreSMCShadow;
-      for (const [runModeForSave, result] of [["strict", strictLedgerResult], ["frequency", frequency]] as const) {
-        const runKeyForSave = ledgerKey({ symbol, matrix: matrix.name, mode: runModeForSave });
-        mergeIntoLedger(runKeyForSave, result, runCoverage);
-      }
+      mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode }), result, runCoverage);
       const selectedKey = ledgerKey({ symbol, matrix: matrix.name, mode });
       const l = loadLedger(selectedKey);
       setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
@@ -556,11 +478,9 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setComparisonReport(null); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); setBacktestSnapshot(null); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
-  const strictResult = btResult.strict;
-  const frequencyResult = btResult.frequency;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
   const sweptCandles = lastBacktestCandles || candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
@@ -739,13 +659,6 @@ function ChartPage() {
                     </div>;
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
-                {backtest.coreSMCShadow && <div className="mt-2 rounded border border-dashed p-2">
-                  <p className="font-medium text-foreground">Core SMC qualification diagnostic · 35-point Core module</p>
-                  <p>Core SMC-passing evaluations: {backtest.coreSMCShadow.candidateEvaluations} · Qualified setups: {backtest.coreSMCShadow.qualifiedSetups} · Filled trades: {backtest.coreSMCShadow.trades}</p>
-                  <p>Wins: {backtest.coreSMCShadow.wins} · Losses: {backtest.coreSMCShadow.losses} · No fills: {backtest.coreSMCShadow.noFills} · Win rate: {backtest.coreSMCShadow.winRate.toFixed(1)}%</p>
-                  <p>Net R: {backtest.coreSMCShadow.netR.toFixed(2)} · Average R: {backtest.coreSMCShadow.avgR.toFixed(2)}</p>
-                  <p className="text-xs text-muted-foreground">Core SMC is the qualification gate for Strict/Frequency and live scanning. Supplemental module points remain diagnostic only.</p>
-                </div>}
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
                   Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
@@ -871,28 +784,11 @@ function ChartPage() {
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}
-          {comparisonReport ? (
-            <div className="mt-3 rounded-lg border border-border p-2 text-[11px] space-y-1">
-              <p className="font-medium">Phase 8 controlled comparison · same native snapshot</p>
-              <p>{comparisonReport.symbol} · Matrix {comparisonReport.matrix} · {comparisonReport.provider} · {new Date(comparisonReport.from).toLocaleDateString()}–{new Date(comparisonReport.to).toLocaleDateString()}</p>
-              <p>Strict baseline: {comparisonReport.baseline.trades} trades · {comparisonReport.baseline.winRate.toFixed(1)}% WR · {comparisonReport.baseline.profitFactor == null ? "∞" : comparisonReport.baseline.profitFactor.toFixed(2)} PF · {comparisonReport.baseline.avgR.toFixed(2)} avg R · {comparisonReport.baseline.netR.toFixed(2)} net R · {comparisonReport.baseline.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p>Frequency: {comparisonReport.candidate.trades} trades · {comparisonReport.candidate.winRate.toFixed(1)}% WR · {comparisonReport.candidate.profitFactor == null ? "∞" : comparisonReport.candidate.profitFactor.toFixed(2)} PF · {comparisonReport.candidate.avgR.toFixed(2)} avg R · {comparisonReport.candidate.netR.toFixed(2)} net R · {comparisonReport.candidate.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p>Frequency − Strict: {comparisonReport.delta.trades} trades · {comparisonReport.delta.winRate >= 0 ? "+" : ""}{comparisonReport.delta.winRate.toFixed(1)} pp WR · {comparisonReport.delta.profitFactor == null ? "—" : `${comparisonReport.delta.profitFactor >= 0 ? "+" : ""}${comparisonReport.delta.profitFactor.toFixed(2)}`} PF · {comparisonReport.delta.avgR >= 0 ? "+" : ""}{comparisonReport.delta.avgR.toFixed(2)} avg R · {comparisonReport.delta.netR >= 0 ? "+" : ""}{comparisonReport.delta.netR.toFixed(2)} net R · {comparisonReport.delta.maxDrawdownR >= 0 ? "+" : ""}{comparisonReport.delta.maxDrawdownR.toFixed(2)}R max DD.</p>
-              <p className="text-muted-foreground">Snapshot {comparisonReport.snapshotId}. {comparisonReport.caveat}</p>
-            </div>
-          ) : null}
-          {strictResult || frequencyResult ? (
-            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-              {strictResult ? <div className="border border-border rounded-lg p-2">
-                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Strict</div>
-                <div>{strictResult.totalTrades} trades · {strictResult.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {strictResult.filteredSetups}</div>
-              </div> : null}
-              {frequencyResult ? <div className="border border-border rounded-lg p-2">
-                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Frequency</div>
-                <div>{frequencyResult.totalTrades} trades · {frequencyResult.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {frequencyResult.filteredSetups}</div>
-              </div> : null}
+          {backtest ? (
+            <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
+              <div className="text-muted-foreground uppercase tracking-widest text-[9px]">{mode === "strict" ? "Strict" : "Frequency"}</div>
+              <div>{backtest.totalTrades} trades · {backtest.winRate.toFixed(1)}% WR · {isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} PF</div>
+              <div className="text-muted-foreground">Filtered {backtest.filteredSetups} · {backtest.avgR.toFixed(2)} avg R</div>
             </div>
           ) : null}
           {cumulative && cumulative.totalTrades > 0 ? (
