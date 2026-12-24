@@ -837,7 +837,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   );
   const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
   const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, choch.ts, setup2PoiTapTs);
+    setup2ConfirmationFollowsRaid(raidTs, choch.ts ?? last.ts, setup2PoiTapTs);
   const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
     setup2PoiWasInvalidated(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs);
   if (setup2PoiInvalidated) {
@@ -1268,7 +1268,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     score: confluence.total,
     threshold: confluence.threshold,
-    confluenceQualified: confluence.triggered,
+    confluenceQualified: coreSMCValid,
   });
   markProfilePhase("phase.resultAssembly");
 
