@@ -42,18 +42,25 @@ function candleRange(candle: Candle): number {
   return Math.max(0, candle.high - candle.low);
 }
 
+function median(values: number[]): number {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return 0;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 /**
  * CRT: a completed candle sweeps a preceding candle's range boundary, then
  * closes back through that candle's midpoint with directional body recovery.
- * Its range must also exceed the mean range of the preceding five candles.
+ * Its range must also exceed the median range of the preceding five candles.
  */
 export function detectCRT(candles: Candle[], direction: Direction): boolean {
   if (candles.length < 7) return false;
   const i = candles.length - 1;
   const current = candles[i];
   const reference = candles[i - 1];
-  const meanRange = candles.slice(i - 6, i - 1).reduce((sum, c) => sum + candleRange(c), 0) / 5;
-  if (!(meanRange > 0) || candleRange(current) <= meanRange) return false;
+  const baselineRange = median(candles.slice(i - 6, i - 1).map(candleRange));
+  if (!(baselineRange > 0) || candleRange(current) <= baselineRange) return false;
   const midpoint = (reference.high + reference.low) / 2;
   return direction === "LONG"
     ? current.low < reference.low && current.close > midpoint && current.close > current.open
@@ -75,8 +82,8 @@ export function hasPostTapCRTRecovery(
     const rangeStart = Math.max(0, i - 5);
     const history = candles.slice(rangeStart, i);
     if (history.length < 3) continue;
-    const meanRange = history.reduce((sum, c) => sum + candleRange(c), 0) / history.length;
-    if (!(meanRange > 0) || candleRange(current) <= meanRange) continue;
+    const baselineRange = median(history.map(candleRange));
+    if (!(baselineRange > 0) || candleRange(current) <= baselineRange) continue;
     const midpoint = (reference.high + reference.low) / 2;
     const recovered = direction === "LONG"
       ? current.low < reference.low && current.close > midpoint && current.close > current.open
@@ -89,7 +96,7 @@ export function hasPostTapCRTRecovery(
 /**
  * Volume-backed S&D qualification: a completed origin candle has a dominant
  * rejection wick, closes in the directional 30% of its range, has relative
- * volume expansion versus the preceding 20 candles, and is followed by
+ * relative volume expansion versus the median of the preceding 20 candles, and is followed by
  * directional displacement through its opposite boundary.
  */
 export function isVolumeBackedSupplyDemandWick(
@@ -109,8 +116,8 @@ export function isVolumeBackedSupplyDemandWick(
   const closeLocation = direction === "LONG"
     ? (origin.close - origin.low) / range
     : (origin.high - origin.close) / range;
-  const averageVolume = candles.slice(index - 20, index).reduce((sum, c) => sum + Math.max(0, c.volume), 0) / 20;
-  if (!(averageVolume > 0) || origin.volume < averageVolume * Math.max(1, volumeMultiplier)) return false;
+  const baselineVolume = median(candles.slice(index - 20, index).map((c) => Math.max(0, c.volume)));
+  if (!(baselineVolume > 0) || origin.volume < baselineVolume * Math.max(1, volumeMultiplier)) return false;
   if (rejectionWick < Math.max(body, range * 0.4) || closeLocation < 0.7) return false;
   const displacementEnd = Math.min(candles.length, index + 4);
   return candles.slice(index + 1, displacementEnd).some((c) =>
