@@ -1,5 +1,5 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
-import { createPipelineStructureCache, processSMCStream } from "./pipeline";
+import { createPipelineStructureCache, processSMCStream, type PipelineStructureCache } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
@@ -263,6 +263,8 @@ export interface BacktestOptions {
   requirePoiReach?: boolean;
   /** Optional strict MTF agreement filter; omitted means MTF mismatch does not block. */
   requireMtfAlignment?: boolean;
+  /** Shared structural cache for identical historical snapshots across comparison passes. */
+  structureCache?: PipelineStructureCache;
   /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
   shadowCoreSMCOnly?: boolean;
   /** Diagnostic-only run qualifying solely on the 35-point Core SMC module. */
@@ -343,7 +345,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const fillWindow = opts.fillWindow ?? 30;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
-  const structureCache = createPipelineStructureCache();
+  const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
   const smcProfile: Record<string, number> = {};
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
