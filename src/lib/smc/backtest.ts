@@ -444,7 +444,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       stat.points += module.points;
       confluenceModules[module.key] = stat;
     }
-    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD);
+    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD, res.setupQuality?.reasons ?? []);
     if (opts.coreSMCOnly) {
       if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) { rejectedConfluence++; continue; }
     } else if (opts.shadowCoreSMCOnly) {
