@@ -31,11 +31,8 @@ import { passesMtfAlignment } from "./mtf-alignment";
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (mins >= 7 * 60 && mins < 11 * 60) return { name: "LONDON", active: true };
-  if (mins >= 12 * 60 && mins < 16 * 60) {
-    if (mins >= 15 * 60) return { name: "SILVER BULLET", active: true };
-    return { name: "NEW YORK", active: true };
-  }
+  if (mins >= 7 * 60 && mins < 10 * 60) return { name: "LONDON", active: true };
+  if (mins >= 12 * 60 && mins < 15 * 60) return { name: "NEW YORK", active: true };
   return { name: "OFF", active: false };
 }
 
@@ -131,6 +128,24 @@ export function externalDealingRangeTp2(
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(entry) ||
       (direction === "LONG" ? target <= entry : target >= entry)) return null;
   return target;
+}
+
+/**
+ * Select the nearest opposing internal FVG midpoint between entry and TP2.
+ * Only completed three-candle imbalances are considered.
+ */
+function opposingInternalFvgTarget(candles: Candle[], entry: number, tp2: number, direction: Direction): number | null {
+  const candidates: number[] = [];
+  for (let i = 2; i < candles.length; i++) {
+    const older = candles[i - 2], newer = candles[i];
+    const midpoint = direction === "LONG"
+      ? (newer.high < older.low ? (newer.high + older.low) / 2 : NaN)
+      : (newer.low > older.high ? (older.high + newer.low) / 2 : NaN);
+    if (Number.isFinite(midpoint) &&
+        (direction === "LONG" ? midpoint > entry && midpoint < tp2 : midpoint < entry && midpoint > tp2)) candidates.push(midpoint);
+  }
+  if (!candidates.length) return null;
+  return direction === "LONG" ? Math.min(...candidates) : Math.max(...candidates);
 }
 
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
@@ -887,9 +902,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // A raid of the matrix's protected external level is authoritative even when
   // its wick lands inside the OB zone. The SL must clear that exact wick price.
   // Keep the existing matrix ATR + spread buffer beyond the swept wick.
-  const safeAnchor = useSweepWickAsStopAnchor
-    ? sweep.price!
-    : ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
+  // Anchor the stop to the active protected swing; use the OB boundary only
+  // when no confirmed protected swing is available.
+  const safeAnchor = protectedStopLevel != null && Number.isFinite(protectedStopLevel)
+    ? protectedStopLevel
+    : direction === "LONG" ? poi.ob.low : poi.ob.high;
 
   // Apply the existing matrix-routed ATR + spread buffer beyond the selected
   // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
@@ -987,17 +1004,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
   const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
-  const fallbackTp2 = direction === "LONG"
-    ? entryB + Math.max(riskAmount * 2, atr14 * 3)
-    : entryB - Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = externalTp2 ?? fallbackTp2;
-  const tp2Source = externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
-  const selectedTarget = externalTp2 != null
-    ? { price: externalTp2, source: "DEALING_RANGE" as const }
-    : null;
+  // Prefer the confirmed HH/LL that initiated the pullback into this OB.
+  // This avoids targeting a distant external range extreme for the runner.
+  const pullbackOrigin = pullbackOriginTarget(targetStructure, poi.ob, direction);
+  const tp2 = pullbackOrigin?.price ?? externalTp2 ?? NaN;
+  const tp2Source = pullbackOrigin ? "PULLBACK_ORIGIN_SWING" as const
+    : externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+  const selectedTarget = pullbackOrigin
+    ? { price: pullbackOrigin.price, source: "PULLBACK_ORIGIN_SWING" as const }
+    : externalTp2 != null ? { price: externalTp2, source: "DEALING_RANGE" as const } : null;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
-  // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
+  const twoRTarget = direction === "LONG" ? entryB + riskAmount * 2 : entryB - riskAmount * 2;
+  const opposingFvgTarget = Number.isFinite(tp2) ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction) : null;
+  const tp1 = opposingFvgTarget ?? twoRTarget;
   const targetAudit = {
     tp1Source: "INTERNAL_SCALE" as const,
     tp2Source,
@@ -1186,20 +1205,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   });
   // The executed plan always uses the ATR-buffered SL and the swing-based TP2.
   const risk = Math.abs(entryB - stopLoss);
-  const rr = {
-    ...rrProfile,
-    entry: entryB,
-    stopLoss,
-    tp1,
-    tp2,
-    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
-  };
+  const tp2RiskReward = risk > 0 && Number.isFinite(tp2) ? Math.abs(tp2 - entryB) / risk : 0;
+  const tp1GeometryValid = Number.isFinite(tp1) &&
+    (direction === "LONG" ? tp1 > entryB && tp1 < tp2 : tp1 < entryB && tp1 > tp2);
+  const rr = { ...rrProfile, entry: entryB, stopLoss, tp1, tp2, rr: tp2RiskReward };
 
   const failureReasons: string[] = [];
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (!killzone.active) failureReasons.push("New entries are restricted to London 07:00–10:00 UTC and New York 12:00–15:00 UTC");
+  if (pullbackOrigin == null) failureReasons.push("No confirmed pullback-origin HH/LL is available as TP2");
+  if (tp2RiskReward < 3) failureReasons.push(`TP2 reward is ${tp2RiskReward.toFixed(2)}R; minimum is 3.00R`);
+  if (!tp1GeometryValid) failureReasons.push("TP1 must be a valid opposing internal FVG target or 2R level before TP2");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -1270,7 +1289,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: 0,
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: confluence.triggered &&
+      checklist.slice(0, 5).every((rule) => rule.passed) &&
+      killzone.active && tp2RiskReward >= 3 && tp1GeometryValid && pullbackOrigin != null &&
+      !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY")
+      ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     poiTrack,
