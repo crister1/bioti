@@ -162,6 +162,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     mode: input.mode,
     direction,
     currentPrice,
+    dealingRange: rangeValid ? { high: protectedHigh!, low: protectedLow!, equilibrium } : undefined,
     atr14: 0,
     entryAggressive: entry,
     entryConservative: entry,
@@ -172,7 +173,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     tp1,
     tp2,
     targetAudit: {
-      tp1Source: "OPPOSING_INTERNAL_FVG",
+      tp1Source: "TWO_R_FALLBACK",
       tp2Source: state.plan ? "STRUCTURAL_SWING" : "NO_VALID_TARGET",
       targetTimeframe: input.matrix.htf,
       targetLiquidityTs: state.plan?.entryTs,
