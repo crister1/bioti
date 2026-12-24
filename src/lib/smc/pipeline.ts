@@ -927,35 +927,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
-  // Stop anchor: nearest confirmed LTF support/resistance swing that price has
-  // tested and rejected at least twice. Touches are distinct episodes, not
-  // consecutive candles, and the level must sit on the protective side of entry.
-  const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
+  // SL is anchored only to the active protected swing; if unavailable, use the
+  // corresponding OB boundary. The existing matrix-routed buffer is applied outside it.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  const protectedSweepMatchesLevel = sweep.swept &&
-    sweep.price != null && Number.isFinite(sweep.price) &&
-    sweep.level != null && Number.isFinite(sweep.level) &&
-    protectedStopRecord != null &&
-    Math.abs(sweep.level - protectedStopRecord.price) <= Math.max(1e-8, Math.abs(protectedStopRecord.price) * 1e-8);
-  const sweepWickIsBeyondOb = sweep.swept && sweep.price != null && Number.isFinite(sweep.price) &&
-    (direction === "LONG" ? sweep.price < poi.ob.low : sweep.price > poi.ob.high);
-  const useSweepWickAsStopAnchor = protectedSweepMatchesLevel || sweepWickIsBeyondOb;
-  const safeAnchorSource = useSweepWickAsStopAnchor
-    ? "OB_RELATIVE_LIQUIDITY_SWEEP" as const
-    : ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
-  // A raid of the matrix's protected external level is authoritative even when
-  // its wick lands inside the OB zone. The SL must clear that exact wick price.
-  // Keep the existing matrix ATR + spread buffer beyond the swept wick.
-  const safeAnchor = useSweepWickAsStopAnchor
-    ? sweep.price!
-    : ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
-
-  // Apply the existing matrix-routed ATR + spread buffer beyond the selected
-  // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
-  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
-  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
-  else stopLoss = Math.max(stopLoss, entryB + rb.total);
+  const hasProtectedStop = protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0;
+  const safeAnchor = hasProtectedStop
+    ? protectedStopLevel!
+    : direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const safeAnchorSource = hasProtectedStop ? "PROTECTED_SWING" as const : "POI_BOUNDARY" as const;
+  const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
 
   const stopAudit = {
     anchorPrice: safeAnchor,
@@ -1039,28 +1020,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // skip the live-market half of the PD rule.
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-    // ---- TP2: protected pullback-origin swing (matrix HTF) -------------------
-  // LONG TP2 is the confirmed HH that started the pullback into the selected OB;
-  // SHORT TP2 is the confirmed LL. The external range extreme is never substituted.
+  // ---- TP2: external dealing-range liquidity -------------------------------
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const pullbackTarget = pullbackOriginTarget(targetStructure, poi.ob, direction);
-  const pullbackTargetIsDirectional = pullbackTarget != null &&
-    (direction === "LONG" ? pullbackTarget.price > entryB : pullbackTarget.price < entryB);
+  const externalTarget = externalDealingRangeTp2(activeRange, entryB, direction);
+  const hasExternalTarget = externalTarget != null;
   const fallbackTp2 = direction === "LONG"
     ? entryB + Math.max(riskAmount * 3, atr14 * 3)
     : entryB - Math.max(riskAmount * 3, atr14 * 3);
-  // A fallback is diagnostic only. The hard checklist gate below prevents it
-  // from becoming an executable trade when no confirmed pullback-origin swing exists.
-  const tp2 = pullbackTargetIsDirectional ? pullbackTarget!.price : fallbackTp2;
-  const tp2Source = pullbackTargetIsDirectional
-    ? "PULLBACK_ORIGIN_SWING" as const
-    : "ATR_FALLBACK" as const;
-  const tp2RR = riskAmount > 0 && pullbackTargetIsDirectional
+  // Diagnostic fallback only. It cannot qualify an execution without a real
+  // external range-liquidity boundary and a verified 3R reward.
+  const tp2 = externalTarget ?? fallbackTp2;
+  const tp2Source = hasExternalTarget ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+  const tp2RR = riskAmount > 0 && hasExternalTarget
     ? Math.abs(tp2 - entryB) / riskAmount
     : 0;
-  const internalFvgTp1 = pullbackTargetIsDirectional
+  const internalFvgTp1 = hasExternalTarget
     ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction)
     : null;
   const twoRTarget = direction === "LONG"
@@ -1075,8 +1051,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     tp1Source,
     tp2Source,
     targetTimeframe,
-    targetLiquidityTs: pullbackTargetIsDirectional ? pullbackTarget!.ts : undefined,
-    targetLiquidityPrice: pullbackTargetIsDirectional ? pullbackTarget!.price : undefined,
+    targetLiquidityTs: undefined,
+    targetLiquidityPrice: hasExternalTarget ? tp2 : undefined,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
       (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
@@ -1169,12 +1145,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     {
-      key: "tp2_pullback_origin",
-      label: "TP2 protected pullback-origin swing (minimum 1:3 RR)",
-      passed: pullbackTargetIsDirectional && tp2RR >= 3,
-      detail: pullbackTargetIsDirectional
-        ? `Confirmed ${direction === "LONG" ? "HH" : "LL"} at ${tp2.toPrecision(7)} · ${tp2RR.toFixed(2)}R${tp2RR >= 3 ? "" : " · below 3.00R minimum"}`
-        : "No confirmed protected pullback-origin swing before the selected OB retest; trade blocked",
+      key: "tp2_external_liquidity",
+      label: "TP2 external range liquidity (minimum 1:3 RR)",
+      passed: hasExternalTarget && tp2RR >= 3,
+      detail: hasExternalTarget
+        ? `External ${direction === "LONG" ? "high / weak-high liquidity" : "low / weak-low liquidity"} at ${tp2.toPrecision(7)} · ${tp2RR.toFixed(2)}R${tp2RR >= 3 ? "" : " · below 3.00R minimum"}`
+        : "No valid external dealing-range liquidity boundary beyond entry; trade blocked",
     },
     {
       key: "killzone",
@@ -1291,7 +1267,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
-  if (!pullbackTargetIsDirectional || tp2RR < 3) failureReasons.push("No confirmed protected pullback-origin TP2 with at least 1:3 reward-to-risk");
+  if (!hasExternalTarget || tp2RR < 3) failureReasons.push("No valid external range-liquidity TP2 with at least 1:3 reward-to-risk");
   if (!killzone.active) failureReasons.push("Outside institutional UTC killzones");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
@@ -1363,7 +1339,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: 0,
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     poiTrack,
