@@ -26,6 +26,7 @@ import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
+import { passesTimeframeAlignment } from "./timeframe-alignment";
 
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
@@ -1027,9 +1028,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "Timeframe Alignment",
-      passed: bias.directionalMandate &&
-        (input.requireMtfAlignment !== true || bias.mtfBias === direction) &&
-        (input.requireHtfAlignment !== true || bias.htfBias === direction),
+      passed: passesTimeframeAlignment({
+        direction,
+        directionalMandate: bias.directionalMandate,
+        htfBias: bias.htfBias,
+        mtfBias: bias.mtfBias ?? "RANGING",
+        requireHtfAlignment: input.requireHtfAlignment,
+        requireMtfAlignment: input.requireMtfAlignment,
+      }),
       detail: !bias.directionalMandate
         ? "No confirmed directional structure on " + matrix.htf + " or " + matrix.mtf + " — direction remains neutral; waiting for body-close BOS"
         : input.requireMtfAlignment === true && bias.mtfBias !== direction
