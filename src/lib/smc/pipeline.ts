@@ -66,16 +66,36 @@ export function pullbackOriginTarget(
   if (candles.length < 5 || !(ob.high > ob.low) || !Number.isFinite(ob.ts)) return null;
   const obIndex = candles.findIndex((c) => c.ts === ob.ts);
   if (obIndex < 0) return null;
-  const obModels = detectInstitutionalOBs(candles, direction);
-  const model = obModels.find((candidate) => candidate.candle.ts === ob.ts);
-  const displacementIndex = model?.bosCandleIndex ?? obIndex;
+
+  const { highs, lows } = findSwings(candles);
+  const opposingPivots = direction === "LONG" ? highs : lows;
+  // The BOS reference must already have been a confirmed swing when the OB formed.
+  const priorPivots = opposingPivots.filter((index) => index + 3 <= obIndex);
+  const priorPivot = priorPivots.at(-1);
+  let displacementIndex = obIndex;
+  if (priorPivot != null) {
+    const bosLevel = direction === "LONG" ? candles[priorPivot].high : candles[priorPivot].low;
+    // Match the institutional OB confirmation: directional body close beyond the
+    // prior swing, followed by a second close that holds beyond that same level.
+    for (let i = obIndex + 1; i + 1 < candles.length; i++) {
+      const first = candles[i];
+      const followThrough = candles[i + 1].close;
+      const confirmedBos = direction === "LONG"
+        ? first.close > first.open && first.close > bosLevel && followThrough > bosLevel
+        : first.close < first.open && first.close < bosLevel && followThrough < bosLevel;
+      if (confirmedBos) {
+        displacementIndex = i;
+        break;
+      }
+    }
+  }
+
+  // The first post-displacement OB interaction fixes the pullback window.
   const tapIndex = candles.findIndex((c, i) =>
     i > displacementIndex && c.low <= ob.high && c.high >= ob.low);
   if (tapIndex < 0) return null;
 
-  const { highs, lows } = findSwings(candles);
-  const pivots = direction === "LONG" ? highs : lows;
-  const eligible = pivots.filter((index) =>
+  const eligible = opposingPivots.filter((index) =>
     index > displacementIndex && index + 2 < tapIndex);
   if (!eligible.length) return null;
   const pivotIndex = eligible[eligible.length - 1];
