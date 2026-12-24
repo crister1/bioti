@@ -6,7 +6,7 @@ import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD } from "./pdMatrixResolver";
-import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
+import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias, structuralBias, type BiasResult } from "./bias";
@@ -596,7 +596,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
-  const ckAtr = profileStage(input, "checklistATR", () => atr(ck, 14));
 
   const pools = profileStage(input, "liquidityPools", () => buildLiquidityPools(ck));
   markProfilePhase("phase.structureAndMarketPrep");
@@ -1098,28 +1097,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
     profileStage(input, "crtRecovery", () => hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5));
-  // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
-  // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
-  const brActive = (() => {
-    const lvl = choch.preRaidLevel;
-    if (!choch.valid || choch.index == null || lvl == null || !(atr14 > 0)) return false;
-    const tol = atr14 * 0.25;
-    for (let i = choch.index + 1; i < ltfCandles.length; i++) {
-      const c = ltfCandles[i];
-      if (direction === "LONG" ? c.low <= lvl + tol && c.close > lvl : c.high >= lvl - tol && c.close < lvl) return true;
-    }
-    return false;
-  })();
-  // Volume-backed S&D: the POI's own displacement candle (nearest the OB origin timestamp on
-  // the checklist feed) must carry ≥1.2× the preceding 20-bar volume — the zone was built by
-  // institutional flow, not by drift. Falls back to the last closed candle when the origin
-  // candle isn't on the checklist feed.
-    const sdVolumeBacked = (() => {
-    if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
-    let origin: Candle | undefined;
-    let originIdx = -1;
+  // Independent OHLC confluence: body-close breakout followed by a later
+  // absolute-price-tolerance retest that closes on the breakout side.
+  const brActive = choch.valid && choch.index != null && choch.preRaidLevel != null
+    ? hasStructuralBreakoutRetest(
+        ltfCandles, direction, choch.preRaidLevel, choch.index + 1,
+        Math.max(Math.abs(choch.preRaidLevel) * 0.0001, 1e-8),
+      )
+    : false;
+  // Independent volume-backed S&D wick check, tied to the selected OB origin.
+  const sdVolumeBacked = (() => {
+    if (poi.status !== "VALID_PROTECTED" || ck.length < 22) return false;
+    let originIndex = ck.length - 1;
     if (Number.isFinite(poi.ob.ts)) {
-      // ck is time-sorted: binary-search the OB origin timestamp.
       let lo = 0;
       let hi = ck.length;
       while (lo < hi) {
@@ -1127,41 +1117,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
         else hi = mid;
       }
-      const aIdx = Math.max(0, lo - 1);
-      const bIdx = Math.min(ck.length - 1, lo);
-      const a = ck[aIdx];
-      const b = ck[bIdx];
-      const pickB = !a || (b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts));
-      origin = pickB ? b : a;
-      originIdx = pickB ? bIdx : aIdx;
-      const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
-      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) {
-        origin = undefined;
-        originIdx = -1;
-      }
+      const before = Math.max(0, lo - 1);
+      const after = Math.min(ck.length - 1, lo);
+      originIndex = Math.abs(ck[after].ts - poi.ob.ts) < Math.abs(ck[before].ts - poi.ob.ts) ? after : before;
     }
-    const candle = origin ?? ck[ck.length - 1];
-    // Measure against contemporaneous 20MA at formation time rather than current chart tail
-    const win = originIdx > 0
-      ? ck.slice(Math.max(0, originIdx - 20), originIdx)
-      : ck.slice(-21, -1);
-    const volMA = win.length > 0 ? win.reduce((a, c) => a + c.volume, 0) / win.length : 0;
-    if (!(volMA > 0)) return false;
-    const mult = input.volumeMultiplier ?? 1;
-    return candle.volume >= volMA * 1.2 * mult;
+    return isVolumeBackedSupplyDemandWick(ck, originIndex, direction, Math.max(1.5, input.volumeMultiplier ?? 1));
   })();
-  // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
-  // resistance ABOVE a short entry — the POI leg extreme or the nearest un-swept pool) that
-  // price has actually respected ≥2 times within ±0.25·ATR.
-  const horizontalSR = profileStage(input, "horizontalSR", () => (() => {
-    if (!(ckAtr > 0)) return false;
-    const tol = ckAtr * 0.25;
+  // Macro Horizontal S&R uses distinct OHLC rejection episodes and an
+  // absolute price tolerance; no ATR-derived band is used.
+  const horizontalSR = profileStage(input, "horizontalSR", () => {
     const candidates = direction === "LONG"
       ? [swingLow, ssl].filter((p) => Number.isFinite(p) && p < entryB)
       : [swingHigh, bsl].filter((p) => Number.isFinite(p) && p > entryB);
     const protectedLevel = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
-    return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tol);
-  })());
+    const tolerance = Math.max(Math.abs(entryB) * 0.0001, 1e-8);
+    return hasHorizontalSR(ck.slice(-100), candidates, protectedLevel, tolerance);
+  });
   const confluence = profileStage(input, "confluenceScoring", () => scoreConfluence({
     coreSMCValid,
     sdVolumeBacked,
