@@ -85,6 +85,41 @@ export function pullbackOriginTarget(
     : null;
 }
 
+/**
+ * Select the nearest opposing internal FVG boundary for TP1.
+ *
+ * Candles must be chronological and closed. LONG positions target the near
+ * edge of a bearish FVG; SHORT positions target the near edge of a bullish
+ * FVG. A candidate must sit strictly between entry and the structural TP2.
+ */
+export function opposingInternalFvgTarget(
+  candles: Candle[],
+  entry: number,
+  tp2: number,
+  direction: Direction,
+): number | null {
+  if (!Number.isFinite(entry) || !Number.isFinite(tp2) ||
+      (direction === "LONG" ? tp2 <= entry : tp2 >= entry)) return null;
+
+  let nearest: number | null = null;
+  for (let i = 2; i < candles.length; i++) {
+    const first = candles[i - 2];
+    const third = candles[i];
+    const candidate = direction === "LONG"
+      ? (third.high < first.low ? third.high : NaN)
+      : (third.low > first.high ? first.high : NaN);
+    const valid = Number.isFinite(candidate) &&
+      (direction === "LONG"
+        ? candidate > entry && candidate < tp2
+        : candidate < entry && candidate > tp2);
+    if (!valid) continue;
+    if (nearest == null || (direction === "LONG" ? candidate < nearest : candidate > nearest)) {
+      nearest = candidate;
+    }
+  }
+  return nearest;
+}
+
 /** Prefer the nearest unswept opposing liquidity pool; only use structural levels when no pool exists. */
 export function selectDirectionalTp2(
   pools: LiquidityPool[],
