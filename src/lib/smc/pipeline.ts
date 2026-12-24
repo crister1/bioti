@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -49,68 +49,6 @@ export function nearestDirectionalTarget(
   );
   if (!valid.length) return null;
   return direction === "LONG" ? Math.min(...valid) : Math.max(...valid);
-}
-
-/**
- * TP2 is the confirmed swing that started the pullback into the selected OB:
- * LONG -> last confirmed HH after bullish displacement and before first OB tap;
- * SHORT -> last confirmed LL after bearish displacement and before first OB tap.
- * The OB's own native HTF history is used; external dealing-range extremes are
- * deliberately excluded from this target calculation.
- */
-export function pullbackOriginTarget(
-  candles: Candle[],
-  ob: OrderBlock,
-  direction: Direction,
-): { price: number; ts: number } | null {
-  if (candles.length < 5 || !(ob.high > ob.low) || !Number.isFinite(ob.ts)) return null;
-  const obIndex = candles.findIndex((c) => c.ts === ob.ts);
-  if (obIndex < 0) return null;
-
-  const { highs, lows } = findSwings(candles);
-  const opposingPivots = direction === "LONG" ? highs : lows;
-  // The BOS reference must already have been a confirmed swing when the OB formed.
-  const priorPivots = opposingPivots.filter((index) => index + 3 <= obIndex);
-  const priorPivot = priorPivots.at(-1);
-  let displacementIndex = obIndex;
-  if (priorPivot != null) {
-    const bosLevel = direction === "LONG" ? candles[priorPivot].high : candles[priorPivot].low;
-    // Match the institutional OB confirmation: directional body close beyond the
-    // prior swing, followed by a second close that holds beyond that same level.
-    for (let i = obIndex + 1; i + 1 < candles.length; i++) {
-      const first = candles[i];
-      const followThrough = candles[i + 1].close;
-      const confirmedBos = direction === "LONG"
-        ? first.close > first.open && first.close > bosLevel && followThrough > bosLevel
-        : first.close < first.open && first.close < bosLevel && followThrough < bosLevel;
-      if (confirmedBos) {
-        displacementIndex = i;
-        break;
-      }
-    }
-  }
-
-  // The first post-displacement OB interaction fixes the pullback window.
-  const tapIndex = candles.findIndex((c, i) =>
-    i > displacementIndex && c.low <= ob.high && c.high >= ob.low);
-  if (tapIndex < 0) return null;
-
-  const eligible: number[] = [];
-  for (let i = 1; i < opposingPivots.length; i++) {
-    const index = opposingPivots[i];
-    if (index <= displacementIndex || index + 2 >= tapIndex) continue;
-    const previousIndex = opposingPivots[i - 1];
-    const isProtectedPullbackOrigin = direction === "LONG"
-      ? candles[index].high > candles[previousIndex].high
-      : candles[index].low < candles[previousIndex].low;
-    if (isProtectedPullbackOrigin) eligible.push(index);
-  }
-  if (!eligible.length) return null;
-  const pivotIndex = eligible[eligible.length - 1];
-  const price = direction === "LONG" ? candles[pivotIndex].high : candles[pivotIndex].low;
-  return Number.isFinite(price) && price > 0
-    ? { price, ts: candles[pivotIndex].ts }
-    : null;
 }
 
 /**
@@ -191,51 +129,6 @@ export function externalDealingRangeTp2(
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(entry) ||
       (direction === "LONG" ? target <= entry : target >= entry)) return null;
   return target;
-}
-
-/** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
-function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
-  const window = candles.slice(-Math.min(candles.length, 200));
-  const { highs, lows } = findSwings(window);
-  const lastClose = candles[candles.length - 1]?.close ?? entry;
-  const boundary = direction === "LONG" ? Math.max(entry, lastClose) : Math.min(entry, lastClose);
-  const candidates = direction === "LONG"
-    ? highs.map((i) => window[i].high).filter((price) => price > boundary)
-    : lows.map((i) => window[i].low).filter((price) => price < boundary);
-  return direction === "LONG" ? (candidates.length ? Math.min(...candidates) : null)
-    : (candidates.length ? Math.max(...candidates) : null);
-}
-
-/** Nearest LTF swing level with at least two separate wick-test/rejection events. */
-function nearestRespectedLtfSr(candles: Candle[], entry: number, direction: Direction, tolerance: number): { price: number; touches: number } | null {
-  if (candles.length < 8 || !(tolerance > 0) || !Number.isFinite(tolerance)) return null;
-  const windowStart = Math.max(0, candles.length - 100);
-  const window = candles.slice(windowStart);
-  const swings = findSwings(window);
-  const indices = direction === "LONG" ? swings.lows : swings.highs;
-  const candidates = indices
-    .map((index) => ({ index, price: direction === "LONG" ? window[index].low : window[index].high }))
-    .filter(({ price }) => Number.isFinite(price) && price > 0 &&
-      (direction === "LONG" ? price < entry : price > entry));
-  const qualified: Array<{ price: number; touches: number; distance: number }> = [];
-  for (const candidate of candidates) {
-    let touches = 0;
-    let inTouchEpisode = false;
-    for (let i = candidate.index + 1; i < window.length; i++) {
-      const candle = window[i];
-      const intersects = candle.low <= candidate.price + tolerance && candle.high >= candidate.price - tolerance;
-      const rejected = direction === "LONG" ? candle.close > candidate.price : candle.close < candidate.price;
-      if (!intersects) {
-        inTouchEpisode = false;
-        continue;
-      }
-      if (!inTouchEpisode && rejected) touches++;
-      inTouchEpisode = true;
-    }
-    if (touches >= 2) qualified.push({ ...candidate, touches, distance: Math.abs(entry - candidate.price) });
-  }
-  qualified.sort((a, b) => a.distance - b.distance);
-  return qualified.length ? { price: qualified[0].price, touches: qualified[0].touches } : null;
 }
 
 /**
