@@ -409,7 +409,10 @@ function ChartPage() {
       // OB boundaries remain visible as quiet zone guides without creating
       // another stack of right-axis labels. The OB tag is anchored to its origin.
       for (const ob of engine.orderBlocks.filter((zone) =>
-        !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd
+        !zone.invalidated &&
+        zone.ts >= visibleStart &&
+        zone.ts <= visibleEnd &&
+        zone.ts !== engine.plan?.ob.ts
       ).slice(-8)) {
         const color = ob.direction === "LONG" ? "#a78bfa" : "#fb7185";
         addLine({
@@ -449,6 +452,23 @@ function ChartPage() {
       }
 
       if (engine.plan) {
+        // Highlight the exact POI backing the active trade plan. Other historical
+        // order blocks remain quiet guides; the selected POI gets explicit bounds
+        // and an origin marker so it is distinguishable from unrelated OBs.
+        const poi = engine.plan.ob;
+        addLine({
+          price: poi.high, color: "#a78bfa", lineWidth: 2,
+          lineStyle: 0, title: "POI High",
+        });
+        addLine({
+          price: poi.low, color: "#a78bfa", lineWidth: 2,
+          lineStyle: 0, title: "POI Low",
+        });
+        addMarker(poi.ts, {
+          position: engine.plan.direction === "LONG" ? "belowBar" : "aboveBar",
+          color: "#a78bfa", shape: "square", text: "POI", size: 2,
+        });
+
         addLine({ price: engine.plan.entry, color: "#3b82f6", lineWidth: 1, title: "Entry" });
         addLine({ price: engine.plan.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
         addLine({ price: engine.plan.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
