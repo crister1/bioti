@@ -123,6 +123,16 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(result[0].isValid).toBe(true);
   });
 
+  it("accepts a bullish OB when one closed candle breaks structure without a second holding close", () => {
+    const candles = bullishSequence();
+    candles[7] = ohlc(8, 100, 113, 99, 109);
+    candles[8] = ohlc(9, 112, 114, 106, 109);
+    candles[9] = ohlc(10, 112, 115, 108, 113);
+    const result = detectInstitutionalOBs(candles, "LONG");
+    expect(result).toHaveLength(1);
+    expect(result[0].bosCandleIndex).toBe(9);
+  });
+
   it("rejects a bullish OB when C2 is another bearish candle", () => {
     const candles = bullishSequence();
     // C2 is bearish but remains inside the full OB range, isolating origin selection
