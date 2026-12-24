@@ -966,9 +966,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Prefer the confirmed HH/LL that initiated the pullback into this OB.
   // This avoids targeting a distant external range extreme for the runner.
   const pullbackOrigin = pullbackOriginTarget(targetStructure, poi.ob, direction);
-  const tp2 = pullbackOrigin?.price ?? externalTp2 ?? NaN;
+  const tp2 = pullbackOrigin?.price ?? externalTp2 ?? entryB;
   const tp2Source = pullbackOrigin ? "PULLBACK_ORIGIN_SWING" as const
-    : externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+    : externalTp2 != null ? "DEALING_RANGE" as const : "NO_VALID_TARGET" as const;
   const selectedTarget = pullbackOrigin
     ? { price: pullbackOrigin.price, source: "PULLBACK_ORIGIN_SWING" as const }
     : externalTp2 != null ? { price: externalTp2, source: "DEALING_RANGE" as const } : null;
@@ -977,7 +977,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const opposingFvgTarget = Number.isFinite(tp2) ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction) : null;
   const tp1 = opposingFvgTarget ?? twoRTarget;
   const targetAudit = {
-    tp1Source: opposingFvgTarget != null ? "OPPOSING_INTERNAL_FVG" as const : "TWO_R" as const,
+    tp1Source: opposingFvgTarget != null ? "OPPOSING_INTERNAL_FVG" as const : "TWO_R_FALLBACK" as const,
     tp2Source,
     targetTimeframe,
     targetLiquidityPrice: selectedTarget?.price,
