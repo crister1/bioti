@@ -457,7 +457,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     // Standard backtests must honor the same complete live execution authorization.
     // Diagnostic Core-SMC/shadow passes remain explicitly counterfactual.
-    if (!opts.coreSMCOnly && !opts.shadowCoreSMCOnly && res.tradeStatus !== "Execution Triggered") {
+    if (!opts.coreSMCOnly && !opts.shadowCoreSMCOnly &&
+        res.tradeStatus != null && res.tradeStatus !== "Execution Triggered") {
       rejectedConfluence++;
       continue;
     }
