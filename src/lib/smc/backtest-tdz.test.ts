@@ -29,7 +29,7 @@ describe("runBacktest setup diagnostics", () => {
       entryConservative: 100,
       stopLoss: 98,
       tp1: 102,
-      tp2: 104,
+      tp2: 106,
       atr14: 1,
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
@@ -115,14 +115,14 @@ describe("runBacktest setup diagnostics", () => {
     }));
     // The trade fills on candle 200. TP2 is printed at 202 and must resolve it,
     // even though the deprecated holdWindow option is set to two candles.
-    candles[202] = { ...candles[202], high: 105, close: 104 };
+    candles[202] = { ...candles[202], high: 107, close: 106 };
 
     processSMCStreamMock.mockReturnValue({
       direction: "LONG",
       entryConservative: 100,
       stopLoss: 98,
       tp1: 102,
-      tp2: 104,
+      tp2: 106,
       atr14: 1,
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
@@ -164,7 +164,7 @@ describe("runBacktest setup diagnostics", () => {
 
     expect(result.totalTrades).toBe(1);
     expect(result.trades[0].exitReason).toBe("TP2");
-    expect(result.trades[0].exit).toBe(104);
+    expect(result.trades[0].exit).toBe(106);
     expect(result.trades[0].barsHeld).toBe(2);
     expect(result.tp2Hits).toBe(1);
     expect(result.timedOutTrades).toBe(0);
@@ -191,7 +191,7 @@ describe("runBacktest setup diagnostics", () => {
       entryConservative: 100,
       stopLoss: 98,
       tp1: 102,
-      tp2: 104,
+      tp2: 106,
       atr14: 1,
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
@@ -265,7 +265,7 @@ describe("runBacktest setup diagnostics", () => {
       entryConservative: 100,
       stopLoss: 98,
       tp1: 100.001,
-      tp2: 104,
+      tp2: 106,
       atr14: 1,
       stopAtr14: 1,
       stopAtrTimeframe: "M15",

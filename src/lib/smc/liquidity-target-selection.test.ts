@@ -169,10 +169,10 @@ describe("liquidity-based take-profit selection", () => {
     expect(selectDirectionalTp2([], [{ price: 110, source: "DEALING_RANGE" }], 0, "LONG")).toBeNull();
   });
 
-  it("validates M5 fast-tier reward against TP1, not an unreachable TP2 runner", () => {
+  it("rejects a TP2 runner target below the institutional 3R minimum", () => {
     vi.mocked(processSMCStream).mockReturnValue(analysis({
-      tp1: 102, // 0.2R; not sufficient after friction
-      tp2: 130, // 3R; would pass if the backtester incorrectly checked TP2
+      tp1: 101, // TP1 partial target does not determine runner qualification
+      tp2: 102, // 0.2R; below the mandatory 3R TP2 threshold
     }));
     const candles = Array.from({ length: 40 }, (_, i) => candle(i));
     const result = runBacktest({
