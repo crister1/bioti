@@ -119,6 +119,32 @@ export function selectDirectionalTp2(
   return structural.length ? { price: structural[0].price, source: structural[0].source } : null;
 }
 
+/**
+ * Resolve TP2 from weak external swing liquidity when present. The farthest
+ * weak high/low inside the active dealing range is the external objective;
+ * otherwise use the dealing-range boundary itself.
+ */
+export function weakExternalRangeTarget(
+  levels: StructuralLevel[],
+  range: { high: number; low: number },
+  entry: number,
+  direction: Direction,
+): { price: number; ts: number } | null {
+  const side = direction === "LONG" ? "HIGH" : "LOW";
+  const candidates = levels.filter((level) =>
+    level.side === side &&
+    level.tag === "ENGINEERED_LIQUIDITY" &&
+    Number.isFinite(level.price) &&
+    level.price >= range.low && level.price <= range.high &&
+    (direction === "LONG" ? level.price > entry : level.price < entry),
+  );
+  if (!candidates.length) return null;
+  const selected = direction === "LONG"
+    ? candidates.reduce((best, level) => level.price > best.price ? level : best)
+    : candidates.reduce((best, level) => level.price < best.price ? level : best);
+  return { price: selected.price, ts: selected.ts };
+}
+
 /** TP2 is the far external boundary: HIGH for LONG, LOW for SHORT. */
 export function externalDealingRangeTp2(
   range: { high: number; low: number },
@@ -823,7 +849,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const externalTarget = externalDealingRangeTp2(activeRange, entryB, direction);
+  const weakExternalTarget = weakExternalRangeTarget(levels.engineered, activeRange, entryB, direction);
+  const rangeBoundaryTarget = externalDealingRangeTp2(activeRange, entryB, direction);
+  const externalTarget = weakExternalTarget?.price ?? rangeBoundaryTarget;
   const hasExternalTarget = externalTarget != null;
   const fallbackTp2 = direction === "LONG"
     ? entryB + Math.max(riskAmount * 3, atr14 * 3)
@@ -831,7 +859,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Diagnostic fallback only. It cannot qualify an execution without a real
   // external range-liquidity boundary and a verified 3R reward.
   const tp2 = externalTarget ?? fallbackTp2;
-  const tp2Source = hasExternalTarget ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+  const tp2Source = !hasExternalTarget ? "ATR_FALLBACK" as const
+    : weakExternalTarget ? "STRUCTURAL_SWING" as const : "DEALING_RANGE" as const;
   const tp2RR = riskAmount > 0 && hasExternalTarget
     ? Math.abs(tp2 - entryB) / riskAmount
     : 0;
@@ -850,7 +879,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     tp1Source,
     tp2Source,
     targetTimeframe,
-    targetLiquidityTs: undefined,
+    targetLiquidityTs: weakExternalTarget?.ts,
     targetLiquidityPrice: hasExternalTarget ? tp2 : undefined,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
