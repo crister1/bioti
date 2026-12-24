@@ -28,7 +28,7 @@ import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
 
-function detectKillzone(ts: number): AnalysisResult["killzone"] {
+export function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
   if (mins >= 7 * 60 && mins < 10 * 60) return { name: "LONDON", active: true };
