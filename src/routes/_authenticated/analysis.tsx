@@ -142,6 +142,7 @@ function AnalysisPage() {
     );
   }
 
+  const planReady = analysis.institutionalEngine?.plan != null;
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
     ? `Core SMC Authorized · Confluence ${analysis.confluence.total}/100`
@@ -262,13 +263,13 @@ function AnalysisPage() {
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
-          <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
-          <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
-          <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
+          <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{planReady ? fmt(analysis.entryAggressive) : "not authorized"}</span></Row>
+          <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{planReady ? fmt(analysis.entryConservative) : "not authorized"}</span></Row>
+          <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{planReady ? fmt(analysis.stopLoss) : "not authorized"}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
-          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
-          <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
+          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{planReady ? fmt(analysis.tp1) : "not authorized"}</span></Row>
+          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{planReady ? fmt(analysis.tp2) : "not authorized"}</span></Row>
+          <Row label="Realised R:R"><span className="tabular-nums">{planReady ? `1:${analysis.rr.rr.toFixed(2)}` : "—"}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
           <Row label="Un-swept pools beyond SL"><span className="tabular-nums text-warn">{analysis.unsweptPools}</span></Row>
           <Row label="Trade Status"><span className={analysis.confluence.triggered ? "text-bull" : "text-warn"}>{analysis.tradeStatus}</span></Row>
