@@ -46,6 +46,24 @@ export function assessObLifecycle(
 }
 
 /**
+ * Standalone FVG mitigation diagnostic. OB eligibility does not expire merely
+ * because its displacement FVG is later traded into; OB invalidation is governed
+ * by a source-timeframe close completely through the OB boundary.
+ */
+export function isFvgMitigated(
+  candles: Candle[],
+  fromIndex: number,
+  top: number,
+  bottom: number,
+): boolean {
+  if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
+  for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
+    if (candles[i].low <= top && candles[i].high >= bottom) return true;
+  }
+  return false;
+}
+
+/**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
  * 2. 3-Candle FVG (Displacement Imbalance)
