@@ -62,7 +62,9 @@ function confluenceChecks(
  * direction, structure, POI, IDM chronology, execution and risk authorization.
  */
 export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisResult {
-  const structure = (input.htfCandles?.length ?? 0) >= 5 ? input.htfCandles! : input.ltfCandles;
+  // Protected/external structure is matrix-specific and must come exclusively
+  // from that matrix's HTF stream. Never silently replace it with LTF internals.
+  const structure = input.htfCandles ?? [];
   const execution = input.ltfCandles;
   const last = execution.at(-1) ?? structure.at(-1);
   if (!last) throw new Error("Institutional SMC requires at least one closed candle.");
