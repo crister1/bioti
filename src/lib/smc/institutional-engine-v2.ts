@@ -159,7 +159,7 @@ export function evaluateInstitutionalSMC(
   precomputedStructure?: InstitutionalSMCResult,
 ): InstitutionalSMCResult {
   const config = { ...DEFAULT_CONFIG, ...overrides };
-  const candles = structureCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
+  const candles = precomputedStructure ? [] : structureCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
   const execution = executionCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
   const radius = Math.max(1, Math.floor(config.pivotLookback));
   const pivots: ConfirmedPivot[] = precomputedStructure ? [...precomputedStructure.pivots] : [];
