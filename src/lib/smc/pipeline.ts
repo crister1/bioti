@@ -558,41 +558,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // discarding all but the newest repeated the expensive IDM scan unnecessarily.
   // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const protectedAnchor = direction === "LONG" ? extLevels.protectedLow : extLevels.protectedHigh;
-  const anchorTolerance = protectedAnchor
-    ? Math.pow(10, Math.floor(Math.log10(protectedAnchor.price)) - 4) * 2
-    : 0;
-  const setup1Candidates = protectedAnchor
-    ? structure.structuralCandidates[direction].filter((candidate) =>
-        candidate.kind === "ORDER_BLOCK" &&
-        candidate.low <= protectedAnchor.price + anchorTolerance &&
-        candidate.high >= protectedAnchor.price - anchorTolerance,
-      )
-    : structure.structuralCandidates[direction];
-  const selectedSetup1Candidate = [...setup1Candidates]
-    .sort((a, b) => {
-      const aTs = a.kind === "MITIGATION_BLOCK" ? a.block.retestedAtTs : a.ts;
-      const bTs = b.kind === "MITIGATION_BLOCK" ? b.block.retestedAtTs : b.ts;
-      return bTs - aTs;
-    })[0];
-  const selectedSetup1ActivationTs = selectedSetup1Candidate
-    ? selectedSetup1Candidate.kind === "MITIGATION_BLOCK"
-      ? selectedSetup1Candidate.block.retestedAtTs
-      : selectedSetup1Candidate.ts
-    : undefined;
-  const setup1Poi: POI = selectedSetup1Candidate && selectedSetup1ActivationTs != null
-    ? {
-        ob: {
-          high: selectedSetup1Candidate.high,
-          low: selectedSetup1Candidate.low,
-          mid: (selectedSetup1Candidate.high + selectedSetup1Candidate.low) / 2,
-          direction,
-          ts: selectedSetup1ActivationTs,
-        },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-      }
-    : extremePoi;
+  // Only the institutionally qualified OB can authorize Setup 1 execution.
+  const setup1Poi: POI = extremePoi;
   const extS1 = profileStage(input, "setup1Evaluation", () =>
     evaluateSetup1(feedsFor("EXTREME"), setup1Poi, direction, setup1MacroRange),
   );
