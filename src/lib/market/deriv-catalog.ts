@@ -58,4 +58,5 @@ export const DERIV_GRANULARITY: Record<string, number> = {
   "1D": 86400,
 };
 
-export const DERIV_WS_URL = "wss://ws.derivws.com/websockets/v3?app_id=1089";
+// New Deriv API public WebSocket: market-data access requires no App ID query parameter or authentication.
+export const DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
