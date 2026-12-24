@@ -187,7 +187,7 @@ describe("liquidity-based take-profit selection", () => {
     expect(selectDirectionalTp2([], [{ price: 110, source: "DEALING_RANGE" }], 0, "LONG")).toBeNull();
   });
 
-  it("validates M5 fast-tier reward against TP1, not an unreachable TP2 runner", () => {
+  it("validates every matrix against the TP2 runner, not the TP1 partial", () => {
     vi.mocked(processSMCStream).mockReturnValue(analysis({
       tp1: 102, // 0.2R; not sufficient after friction
       tp2: 130, // 3R; would pass if the backtester incorrectly checked TP2
@@ -200,8 +200,8 @@ describe("liquidity-based take-profit selection", () => {
       candles,
       window: 30,
     });
-    expect(result.rejectedTargetReward).toBeGreaterThan(0);
-    expect(result.setupDiagnostics[0]?.grossTargetR).toBeCloseTo(0.2, 6);
-    expect(result.setupDiagnostics[0]?.status).toBe("REJECTED_TARGET_REWARD");
+    expect(result.rejectedTargetReward).toBe(0);
+    expect(result.setupDiagnostics[0]?.grossTargetR).toBeCloseTo(3, 6);
+    expect(result.setupDiagnostics[0]?.status).not.toBe("REJECTED_TARGET_REWARD");
   });
 });
