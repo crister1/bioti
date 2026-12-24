@@ -150,7 +150,6 @@ function AnalysisPage() {
     const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
     ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
     : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
-  const entrySourceLabel = analysis.ltfTrigger === "NONE" ? "MTF POI" : "LTF Confirmation";
 
   return (
     <AppShell
@@ -263,8 +262,7 @@ function AnalysisPage() {
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
-          <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{planReady ? fmt(analysis.entryAggressive) : "not authorized"}</span></Row>
-          <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{planReady ? fmt(analysis.entryConservative) : "not authorized"}</span></Row>
+          <Row label="Entry (confirmed LTF close)"><span className="tabular-nums text-bull">{planReady ? fmt(analysis.entryConservative) : "not authorized"}</span></Row>
           <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{planReady ? fmt(analysis.stopLoss) : "not authorized"}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
           <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{planReady ? fmt(analysis.tp1) : "not authorized"}</span></Row>
