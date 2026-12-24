@@ -20,7 +20,7 @@ import {
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -439,37 +439,6 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction, protecte
   return buildPOI(candles, direction);
 }
 
-/** Select a fresh, unspent institutional POI whose origin belongs to Trade 2's re-entry leg. */
-function buildContinuationInstitutionalPOI(
-  candles: Candle[],
-  direction: Direction,
-  rangeStartTs: number,
-): POI | null {
-  const validOB = detectInstitutionalOBs(candles, direction)
-    .filter((ob) => ob.isValid && !ob.isSpent && ob.candle.ts >= rangeStartTs)
-    .at(-1);
-  if (!validOB) return null;
-  return {
-    ob: {
-      high: validOB.high,
-      low: validOB.low,
-      mid: validOB.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-      confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
-    },
-    fvg: {
-      high: validOB.fvg.top,
-      low: validOB.fvg.bottom,
-      mid: validOB.fvg.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    },
-    status: "VALID_PROTECTED",
-    label: "Trade 2 Re-entry OB",
-  };
-}
-
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
   // Disjoint phase buckets expose work not covered by individual function timers.
@@ -533,12 +502,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
-  const nativeHtf = hasNativeHtf ? input.htfCandles! : [];
-  const continuationRangeCandidate = resolveContinuationReentryDealingRangeBounds(nativeHtf, direction);
-  const continuationPoi = continuationRangeCandidate
-    ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
-    : null;
-  const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
   const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
@@ -647,9 +610,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? "SETUP_1_INDUCED_OB"
     : "NONE";
   const setupState: SetupState = setup1.state;
-  const setupDetail = useContinuationTrade2
-    ? `Trade 2 · fresh re-entry POI · ${setup1.detail}`
-    : setup1.detail;
+  const setupDetail = setup1.detail;
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION";
   markProfilePhase("phase.poiAndSetupRouting");
 
