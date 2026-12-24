@@ -15,6 +15,7 @@ import {
   formatMatrix,
   processSMCStream,
   runBacktest,
+  createPipelineStructureCache,
   closedUpTo,
   ledgerKey,
   loadLedger,
@@ -381,9 +382,11 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
-      const ltfRes = await timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) });
-      const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
-      const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
+      const [ltfRes, mtfRes, htfRes] = await Promise.all([
+        timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) }),
+        timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) }),
+        timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) }),
+      ]);
       // Timestamp overlap cannot make candles from different exchanges equivalent.
       const providerCheck = validateBacktestProviderStreams([
         { timeframe: matrix.ltf, source: ltfRes.source, candleCount: ltfRes.candles.length, requestedCount: historyLimit(matrix.ltf) },
@@ -460,7 +463,11 @@ function ChartPage() {
       // This is deliberately one exclusive operation; no second backtest or provider poll overlaps it.
       setBacktestPhase("Running Strict baseline on the shared snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
+      // Strict and Core-SMC diagnostic passes share immutable MTF/HTF structural work.
+      // The cache key includes matrix, mode and closed-stream timestamps, so no mode or matrix data is mixed.
+      const comparisonStructureCache = createPipelineStructureCache(4096);
       const strict = runBacktest({
+        structureCache: comparisonStructureCache,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
@@ -473,6 +480,7 @@ function ChartPage() {
       setBacktestPhase("Running Core SMC-only 35-point pass");
       await new Promise((resolve) => setTimeout(resolve, 25));
       const coreOnly = runBacktest({
+        structureCache: comparisonStructureCache,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
@@ -494,6 +502,7 @@ function ChartPage() {
       setBacktestPhase("Running Frequency comparison on the same snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
       const frequency = runBacktest({
+        structureCache: comparisonStructureCache,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "frequency",
