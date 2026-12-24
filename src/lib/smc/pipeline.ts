@@ -28,6 +28,7 @@ import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
 import { processInstitutionalSMCAnalysis } from "./institutional-analysis-v2";
+import type { InstitutionalSMCResult } from "./institutional-engine-v2";
 
 function timeframeDurationMs(timeframe: TimeframeMatrix["ltf"]): number {
   switch (timeframe) {
@@ -238,12 +239,14 @@ const MAX_PIPELINE_CACHE_ENTRIES = 256;
 export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
+  /** Reusable confirmed HTF institutional structure, keyed by matrix and closed HTF tail. */
+  institutionalStructures: Map<string, InstitutionalSMCResult>;
   /** Cache capacity can be raised for one bounded multi-pass backtest snapshot. */
   maxEntries?: number;
 }
 
 export function createPipelineStructureCache(maxEntries = MAX_PIPELINE_CACHE_ENTRIES): PipelineStructureCache {
-  return { structures: new Map(), pdArrays: new Map(), maxEntries: Math.max(MAX_PIPELINE_CACHE_ENTRIES, Math.floor(maxEntries)) };
+  return { structures: new Map(), pdArrays: new Map(), institutionalStructures: new Map(), maxEntries: Math.max(MAX_PIPELINE_CACHE_ENTRIES, Math.floor(maxEntries)) };
 }
 
 function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries = MAX_PIPELINE_CACHE_ENTRIES): void {
