@@ -378,9 +378,9 @@ function ChartPage() {
       }
       if (analysis.inducement.price > 0) addLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM · " + analysis.inducement.state.toUpperCase() });
       if (analysis.dealingRange) {
-        addLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "External Range High" });
+        addLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "Active Dealing Range High" });
         addLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 1, lineStyle: 2, title: "EQ 50%" });
-        addLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "External Range Low" });
+        addLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "Active Dealing Range Low" });
       }
       if (analysis.protectedHigh != null) addLine({ price: analysis.protectedHigh, color: "#fb923c", lineWidth: 1, lineStyle: 3, title: "Protected HTF High" });
       if (analysis.protectedLow != null) addLine({ price: analysis.protectedLow, color: "#22d3ee", lineWidth: 1, lineStyle: 3, title: "Protected HTF Low" });
@@ -627,7 +627,8 @@ function ChartPage() {
         {analysis ? (
           <div className="rounded-2xl border border-border bg-card p-3 space-y-1">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Chart structure trace · live engine evidence</div>
-            <p className="text-[11px]">External range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
+            <p className="text-[11px]">Active dealing range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
+            <p className="text-[11px]">Targets: TP1 {analysis.targetAudit?.tp1Source ?? "pending"} @ {analysis.tp1.toPrecision(7)} · TP2 {analysis.targetAudit?.tp2Source ?? "pending"} @ {analysis.tp2.toPrecision(7)} · validated RR {analysis.rr.rr.toFixed(2)}R</p>
             <p className="text-[11px]">Protected HTF low/high: {analysis.protectedLow?.toPrecision(7) ?? "unconfirmed"} / {analysis.protectedHigh?.toPrecision(7) ?? "unconfirmed"}</p>
             <p className="text-[11px]">Selected {analysis.poiOrigin ?? "—"} POI ({analysis.poi.status}): OB {analysis.poi.ob.low.toPrecision(7)}–{analysis.poi.ob.high.toPrecision(7)} · midpoint {analysis.poi.ob.mid.toPrecision(7)}</p>
             <p className="text-[11px]">FVG: {analysis.poi.fvg ? `${analysis.poi.fvg.low.toPrecision(7)}–${analysis.poi.fvg.high.toPrecision(7)}` : "none selected"} · IDM {analysis.inducement.price ? analysis.inducement.price.toPrecision(7) : "none"}</p>
