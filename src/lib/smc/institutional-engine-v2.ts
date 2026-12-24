@@ -226,6 +226,17 @@ export function evaluateInstitutionalSMC(
         }
       }
 
+      if (pendingHigh && current.close > pendingHigh.pivot.price) {
+        const weakIndex = weakHighs.findIndex((pivot) => pivot.index === pendingHigh!.pivot.index);
+        if (weakIndex >= 0) weakHighs.splice(weakIndex, 1);
+        pendingHigh = null;
+      }
+      if (pendingLow && current.close < pendingLow.pivot.price) {
+        const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
+        if (weakIndex >= 0) weakLows.splice(weakIndex, 1);
+        pendingLow = null;
+      }
+
       if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
         protectedLow = pendingLow.pivot;
         const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
@@ -257,6 +268,8 @@ export function evaluateInstitutionalSMC(
         if (lowestIndex >= 0) {
           protectedLow = { index: lowestIndex, ts: candles[lowestIndex].ts, price: candles[lowestIndex].low, kind: "LOW" };
         }
+        const brokenWeakIndex = weakHighs.findIndex((pivot) => pivot.index === lastSwingHigh!.index);
+        if (brokenWeakIndex >= 0) weakHighs.splice(brokenWeakIndex, 1);
         lastBreakIndex = i;
         lastBrokenHighIndex = lastSwingHigh.index;
       } else if (trend <= 0 && lastSwingLow && lastSwingLow.index > lastBrokenLowIndex && current.close < lastSwingLow.price && i > lastSwingLow.index) {
@@ -269,6 +282,8 @@ export function evaluateInstitutionalSMC(
         if (highestIndex >= 0) {
           protectedHigh = { index: highestIndex, ts: candles[highestIndex].ts, price: candles[highestIndex].high, kind: "HIGH" };
         }
+        const brokenWeakIndex = weakLows.findIndex((pivot) => pivot.index === lastSwingLow!.index);
+        if (brokenWeakIndex >= 0) weakLows.splice(brokenWeakIndex, 1);
         lastBreakIndex = i;
         lastBrokenLowIndex = lastSwingLow.index;
       }
