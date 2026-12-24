@@ -837,9 +837,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "liq_sweep",
-      label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: sweep.swept,
-      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+      label: "IDM sweep before OB tap",
+      passed: setup1.sweepTs != null,
+      detail: setup1.sweepTs == null
+        ? setup1.detail
+        : setup1.poiTapTs == null
+          ? `IDM ${direction} wick sweep confirmed @ ${setup1.idmPrice?.toPrecision(7) ?? "—"}; awaiting the first OB tap`
+          : `IDM swept @ ${setup1.idmPrice?.toPrecision(7) ?? "—"} before OB tap @ ${setup1.poiTapPrice?.toPrecision(7) ?? "—"}`,
     },
     {
       key: "choch",
