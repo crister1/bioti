@@ -150,10 +150,13 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      // Lifecycle starts immediately after the origin candle, not after BOS:
-      // a pre-confirmation close beyond the full boundary invalidates the candidate,
-      // and an early tap must not be erased by waiting for structural confirmation.
-      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow);
+      // The OB must survive through its confirming BOS. Any body close through
+      // the full boundary before confirmation permanently rejects the candidate.
+      const invalidatedBeforeBos = candles.slice(i + 1, bosIdx + 1)
+        .some((c) => c.close < obLow);
+      if (invalidatedBeforeBos) continue;
+      // Mitigation starts only after BOS; the displacement leg itself is not a retap.
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -210,8 +213,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      // Mirror the bullish lifecycle: pre-BOS invalidation/mitigation still counts.
-      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow);
+      // Mirror the bullish rule: a body close through the full boundary before
+      // BOS rejects the candidate; mitigation is counted only after confirmation.
+      const invalidatedBeforeBos = candles.slice(i + 1, bosIdx + 1)
+        .some((c) => c.close > obHigh);
+      if (invalidatedBeforeBos) continue;
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",
