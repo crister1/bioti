@@ -161,6 +161,11 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
       idmTarget: true,
     });
   }
+  if (trend.dir === "LONG" && trend.protectedLowIndex != null) {
+    out.engineered = out.engineered.filter((level) => level.index !== trend.protectedLowIndex);
+  } else if (trend.dir === "SHORT" && trend.protectedHighIndex != null) {
+    out.engineered = out.engineered.filter((level) => level.index !== trend.protectedHighIndex);
+  }
   out.engineered.sort((a, b) => a.index - b.index);
   return out;
 }
