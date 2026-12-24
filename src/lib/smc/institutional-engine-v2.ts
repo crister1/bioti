@@ -5,6 +5,8 @@ export interface InstitutionalSMCConfig {
   minRiskReward: number;
   slBufferPercent: number;
   enforceKillzones: boolean;
+  /** Duration of the execution candle; UTC session checks use its close timestamp. */
+  candleDurationMs: number;
 }
 
 export interface ConfirmedPivot {
@@ -77,6 +79,7 @@ const DEFAULT_CONFIG: InstitutionalSMCConfig = {
   minRiskReward: 3,
   slBufferPercent: 0.0003,
   enforceKillzones: true,
+  candleDurationMs: 0,
 };
 
 function isFiniteCandle(c: Candle): boolean {
@@ -101,8 +104,8 @@ function pivotAt(candles: Candle[], index: number, radius: number): "HIGH" | "LO
   return null;
 }
 
-function inKillzone(ts: number): boolean {
-  const date = new Date(ts);
+function inKillzone(ts: number, candleDurationMs = 0): boolean {
+  const date = new Date(ts + candleDurationMs);
   const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
   return (minute >= 7 * 60 && minute < 10 * 60) ||
     (minute >= 12 * 60 && minute < 15 * 60);
@@ -322,7 +325,7 @@ export function evaluateInstitutionalSMC(
         poiTapTs = tap.ts;
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
         if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
-        else if (config.enforceKillzones && !inKillzone(confirmation.ts)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
+        else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
         else {
           ltfConfirmationTs = confirmation.ts;
           const entry = confirmation.close;
@@ -352,7 +355,7 @@ export function evaluateInstitutionalSMC(
           } else {
             const tp2 = tp2Pivot.price;
             const rr = Math.abs(tp2 - entry) / risk;
-            const opposingFvg = findOpposingFvg(execution, entry, tp2, direction);
+            const opposingFvg = findOpposingFvg(execution, entry, tp2, direction, confirmation.ts);
             const twoR = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
             const tp1 = opposingFvg ?? (direction === "LONG" ? Math.min(twoR, tp2) : Math.max(twoR, tp2));
             if (rr < config.minRiskReward) blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
@@ -379,8 +382,9 @@ export function evaluateInstitutionalSMC(
   };
 }
 
-function findOpposingFvg(candles: Candle[], entry: number, tp2: number, direction: Direction): number | null {
+function findOpposingFvg(candles: Candle[], entry: number, tp2: number, direction: Direction, beforeTs: number): number | null {
   for (let i = candles.length - 1; i >= 2; i--) {
+    if (candles[i].ts > beforeTs) continue;
     const a = candles[i - 2];
     const c = candles[i];
     const midpoint = direction === "LONG"
