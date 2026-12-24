@@ -860,17 +860,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const safeAnchorSource = protectedStopLevel != null && Number.isFinite(protectedStopLevel)
     ? "PROTECTED_SWING" as const
     : "POI_BOUNDARY" as const;
-  // A raid of the matrix's protected external level is authoritative even when
-  // its wick lands inside the OB zone. The SL must clear that exact wick price.
-  // Keep the existing matrix ATR + spread buffer beyond the swept wick.
   // Anchor the stop to the active protected swing; use the OB boundary only
-  // when no confirmed protected swing is available.
+  // when no confirmed protected swing is available. The existing structural
+  // buffer is applied beyond this anchor below.
   const safeAnchor = protectedStopLevel != null && Number.isFinite(protectedStopLevel)
     ? protectedStopLevel
     : direction === "LONG" ? poi.ob.low : poi.ob.high;
 
-  // Apply the existing matrix-routed ATR + spread buffer beyond the selected
-  // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
+  // Apply the existing matrix-routed structural buffer beyond the selected
+  // protected swing / OB boundary, while keeping the stop beyond entry.
   let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
   if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
   else stopLoss = Math.max(stopLoss, entryB + rb.total);
@@ -979,7 +977,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const opposingFvgTarget = Number.isFinite(tp2) ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction) : null;
   const tp1 = opposingFvgTarget ?? twoRTarget;
   const targetAudit = {
-    tp1Source: "INTERNAL_SCALE" as const,
+    tp1Source: opposingFvgTarget != null ? "OPPOSING_INTERNAL_FVG" as const : "TWO_R" as const,
     tp2Source,
     targetTimeframe,
     targetLiquidityPrice: selectedTarget?.price,
