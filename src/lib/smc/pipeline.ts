@@ -161,38 +161,6 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
     : (candidates.length ? Math.max(...candidates) : null);
 }
 
-/** Nearest LTF swing level with at least two separate wick-test/rejection events. */
-function nearestRespectedLtfSr(candles: Candle[], entry: number, direction: Direction, tolerance: number): { price: number; touches: number } | null {
-  if (candles.length < 8 || !(tolerance > 0) || !Number.isFinite(tolerance)) return null;
-  const windowStart = Math.max(0, candles.length - 100);
-  const window = candles.slice(windowStart);
-  const swings = findSwings(window);
-  const indices = direction === "LONG" ? swings.lows : swings.highs;
-  const candidates = indices
-    .map((index) => ({ index, price: direction === "LONG" ? window[index].low : window[index].high }))
-    .filter(({ price }) => Number.isFinite(price) && price > 0 &&
-      (direction === "LONG" ? price < entry : price > entry));
-  const qualified: Array<{ price: number; touches: number; distance: number }> = [];
-  for (const candidate of candidates) {
-    let touches = 0;
-    let inTouchEpisode = false;
-    for (let i = candidate.index + 1; i < window.length; i++) {
-      const candle = window[i];
-      const intersects = candle.low <= candidate.price + tolerance && candle.high >= candidate.price - tolerance;
-      const rejected = direction === "LONG" ? candle.close > candidate.price : candle.close < candidate.price;
-      if (!intersects) {
-        inTouchEpisode = false;
-        continue;
-      }
-      if (!inTouchEpisode && rejected) touches++;
-      inTouchEpisode = true;
-    }
-    if (touches >= 2) qualified.push({ ...candidate, touches, distance: Math.abs(entry - candidate.price) });
-  }
-  qualified.sort((a, b) => a.distance - b.distance);
-  return qualified.length ? { price: qualified[0].price, touches: qualified[0].touches } : null;
-}
-
 /**
  * Did price actually WORK the POI?
  *
