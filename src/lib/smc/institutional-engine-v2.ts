@@ -1,0 +1,394 @@
+import type { Candle, Direction } from "./types";
+
+export interface InstitutionalSMCConfig {
+  pivotLookback: number;
+  minRiskReward: number;
+  slBufferPercent: number;
+  enforceKillzones: boolean;
+}
+
+export interface ConfirmedPivot {
+  index: number;
+  ts: number;
+  price: number;
+  kind: "HIGH" | "LOW";
+}
+
+export interface InstitutionalOrderBlock {
+  direction: Direction;
+  high: number;
+  low: number;
+  ts: number;
+  index: number;
+  mitigated: boolean;
+  invalidated: boolean;
+  displacementTs: number;
+}
+
+export interface InstitutionalStructureEvent {
+  kind: "BOS" | "CHoCH";
+  direction: Direction;
+  index: number;
+  ts: number;
+  level: number;
+  close: number;
+}
+
+export interface InstitutionalSweep {
+  side: "BSL" | "SSL";
+  level: number;
+  wick: number;
+  index: number;
+  ts: number;
+}
+
+export interface InstitutionalTradePlan {
+  direction: Direction;
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  riskReward: number;
+  entryTs: number;
+  ob: InstitutionalOrderBlock;
+  inducement: { level: number; sweptTs: number; pivotTs: number };
+}
+
+export interface InstitutionalSMCResult {
+  trend: -1 | 0 | 1;
+  protectedHigh: ConfirmedPivot | null;
+  protectedLow: ConfirmedPivot | null;
+  pivots: ConfirmedPivot[];
+  weakHighs: ConfirmedPivot[];
+  weakLows: ConfirmedPivot[];
+  events: InstitutionalStructureEvent[];
+  sweeps: InstitutionalSweep[];
+  orderBlocks: InstitutionalOrderBlock[];
+  inducement: { level: number; pivotTs: number; sweptTs: number } | null;
+  plan: InstitutionalTradePlan | null;
+  authorized: boolean;
+  blockedReasons: string[];
+}
+
+const DEFAULT_CONFIG: InstitutionalSMCConfig = {
+  pivotLookback: 3,
+  minRiskReward: 3,
+  slBufferPercent: 0.0003,
+  enforceKillzones: true,
+};
+
+function isFiniteCandle(c: Candle): boolean {
+  return [c.ts, c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) &&
+    c.high >= Math.max(c.open, c.close, c.low) &&
+    c.low <= Math.min(c.open, c.close, c.high);
+}
+
+function pivotAt(candles: Candle[], index: number, radius: number): "HIGH" | "LOW" | null {
+  if (index - radius < 0 || index + radius >= candles.length) return null;
+  const candidate = candles[index];
+  let isHigh = true;
+  let isLow = true;
+  for (let offset = 1; offset <= radius; offset++) {
+    const left = candles[index - offset];
+    const right = candles[index + offset];
+    if (candidate.high <= left.high || candidate.high < right.high) isHigh = false;
+    if (candidate.low >= left.low || candidate.low > right.low) isLow = false;
+  }
+  if (isHigh && !isLow) return "HIGH";
+  if (isLow && !isHigh) return "LOW";
+  return null;
+}
+
+function inKillzone(ts: number): boolean {
+  const date = new Date(ts);
+  const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
+  return (minute >= 7 * 60 && minute < 10 * 60) ||
+    (minute >= 12 * 60 && minute < 15 * 60);
+}
+
+function bullishFvg(candles: Candle[], index: number): boolean {
+  return index >= 2 && candles[index].low > candles[index - 2].high;
+}
+
+function bearishFvg(candles: Candle[], index: number): boolean {
+  return index >= 2 && candles[index].high < candles[index - 2].low;
+}
+
+function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Direction): number {
+  for (let i = endIndex - 1; i >= Math.max(0, endIndex - 8); i--) {
+    const c = candles[i];
+    if (direction === "LONG" ? c.close < c.open : c.close > c.open) return i;
+  }
+  return -1;
+}
+
+function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Direction, radius: number): Candle | null {
+  const start = candles.findIndex((c) => c.ts >= fromTs);
+  if (start < 0) return null;
+  for (let i = Math.max(start + radius * 2 + 1, 2); i < candles.length; i++) {
+    const c = candles[i];
+    const previous = candles[i - 1];
+    const engulfing = direction === "LONG"
+      ? c.close > c.open && previous.close < previous.open && c.close > previous.open && c.open <= previous.close
+      : c.close < c.open && previous.close > previous.open && c.close < previous.open && c.open >= previous.close;
+    let structureBreak = false;
+    for (let p = Math.max(start + radius, i - 2 * radius - 2); p < i - radius; p++) {
+      const kind = pivotAt(candles.slice(0, i), p, radius);
+      if (direction === "LONG" && kind === "HIGH" && c.close > candles[p].high) structureBreak = true;
+      if (direction === "SHORT" && kind === "LOW" && c.close < candles[p].low) structureBreak = true;
+    }
+    if (engulfing || structureBreak) return c;
+  }
+  return null;
+}
+
+/**
+ * Deterministic, closed-candle SMC state machine.
+ * The caller must supply completed candles only; pivots are not visible until their
+ * right-hand confirmation candles have closed.
+ */
+export function evaluateInstitutionalSMC(
+  structureCandles: Candle[],
+  executionCandles: Candle[] = structureCandles,
+  overrides: Partial<InstitutionalSMCConfig> = {},
+): InstitutionalSMCResult {
+  const config = { ...DEFAULT_CONFIG, ...overrides };
+  const candles = structureCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
+  const execution = executionCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
+  const radius = Math.max(1, Math.floor(config.pivotLookback));
+  const pivots: ConfirmedPivot[] = [];
+  const weakHighs: ConfirmedPivot[] = [];
+  const weakLows: ConfirmedPivot[] = [];
+  const events: InstitutionalStructureEvent[] = [];
+  const sweeps: InstitutionalSweep[] = [];
+  const orderBlocks: InstitutionalOrderBlock[] = [];
+  let protectedHigh: ConfirmedPivot | null = null;
+  let protectedLow: ConfirmedPivot | null = null;
+  let trend: -1 | 0 | 1 = 0;
+  let pendingLow: { pivot: ConfirmedPivot; interveningHigh: ConfirmedPivot } | null = null;
+  let pendingHigh: { pivot: ConfirmedPivot; interveningLow: ConfirmedPivot } | null = null;
+  let lastSwingHigh: ConfirmedPivot | null = null;
+  let lastSwingLow: ConfirmedPivot | null = null;
+  let latestSweep: InstitutionalSweep | null = null;
+  let lastBreakIndex = 0;
+
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const confirmedIndex = i - radius;
+    if (confirmedIndex >= radius) {
+      const kind = pivotAt(candles.slice(0, i + 1), confirmedIndex, radius);
+      if (kind) {
+        const pivot: ConfirmedPivot = {
+          index: confirmedIndex,
+          ts: candles[confirmedIndex].ts,
+          price: kind === "HIGH" ? candles[confirmedIndex].high : candles[confirmedIndex].low,
+          kind,
+        };
+        pivots.push(pivot);
+        if (kind === "HIGH") {
+          if (lastSwingHigh) {
+            if (pivot.price > lastSwingHigh.price) {
+              const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
+              if (intervening) {
+                latestSweep = { side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts };
+                sweeps.push(latestSweep);
+                pendingHigh = { pivot, interveningLow: intervening };
+              }
+            } else weakHighs.push(pivot);
+          }
+          lastSwingHigh = pivot;
+        } else {
+          if (lastSwingLow) {
+            if (pivot.price < lastSwingLow.price) {
+              const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
+              if (intervening) {
+                latestSweep = { side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts };
+                sweeps.push(latestSweep);
+                pendingLow = { pivot, interveningHigh: intervening };
+              }
+            } else weakLows.push(pivot);
+          }
+          lastSwingLow = pivot;
+        }
+      }
+    }
+
+    // A swept low is protected only after a later candle BODY closes above its intervening high.
+    if (pendingLow && i > pendingLow.pivot.index && c.close > pendingLow.interveningHigh.price) {
+      protectedLow = pendingLow.pivot;
+      pendingLow = null;
+    }
+    // A swept high is protected only after a later candle BODY closes below its intervening low.
+    if (pendingHigh && i > pendingHigh.pivot.index && c.close < pendingHigh.interveningLow.price) {
+      protectedHigh = pendingHigh.pivot;
+      pendingHigh = null;
+    }
+
+    let event: InstitutionalStructureEvent | null = null;
+    if (trend === 1 && protectedLow && c.close < protectedLow.price) {
+      event = { kind: "CHoCH", direction: "SHORT", index: i, ts: c.ts, level: protectedLow.price, close: c.close };
+      trend = -1;
+    } else if (trend === -1 && protectedHigh && c.close > protectedHigh.price) {
+      event = { kind: "CHoCH", direction: "LONG", index: i, ts: c.ts, level: protectedHigh.price, close: c.close };
+      trend = 1;
+    } else if ((trend >= 0) && lastSwingHigh && c.close > lastSwingHigh.price && i > lastSwingHigh.index) {
+      event = { kind: "BOS", direction: "LONG", index: i, ts: c.ts, level: lastSwingHigh.price, close: c.close };
+      trend = 1;
+      const interveningLow = pivots.filter((p) => p.kind === "LOW" && p.index > lastBreakIndex && p.index < i).sort((a, b) => a.price - b.price)[0];
+      if (interveningLow) protectedLow = interveningLow;
+      lastBreakIndex = i;
+    } else if ((trend <= 0) && lastSwingLow && c.close < lastSwingLow.price && i > lastSwingLow.index) {
+      event = { kind: "BOS", direction: "SHORT", index: i, ts: c.ts, level: lastSwingLow.price, close: c.close };
+      trend = -1;
+      const interveningHigh = pivots.filter((p) => p.kind === "HIGH" && p.index > lastBreakIndex && p.index < i).sort((a, b) => b.price - a.price)[0];
+      if (interveningHigh) protectedHigh = interveningHigh;
+      lastBreakIndex = i;
+    }
+
+    if (event) {
+      events.push(event);
+      const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
+      const sweepForDirection = sweeps.some((s) => s.index < i && s.index >= lastBreakIndex - 20 &&
+        (event!.direction === "LONG" ? s.side === "SSL" : s.side === "BSL"));
+      if (hasDirectionalFvg && sweepForDirection) {
+        const obIndex = lastOpposingCandle(candles, i, event.direction);
+        if (obIndex >= 0) {
+          const origin = candles[obIndex];
+          orderBlocks.push({
+            direction: event.direction,
+            high: origin.high,
+            low: origin.low,
+            ts: origin.ts,
+            index: obIndex,
+            mitigated: false,
+            invalidated: false,
+            displacementTs: c.ts,
+          });
+        }
+      }
+    }
+
+    for (const ob of orderBlocks) {
+      if (ob.invalidated) continue;
+      if (ob.direction === "LONG" && c.close < ob.low) ob.invalidated = true;
+      if (ob.direction === "SHORT" && c.close > ob.high) ob.invalidated = true;
+      if (i > ob.index && c.low <= ob.high && c.high >= ob.low) ob.mitigated = true;
+    }
+  }
+
+  const direction: Direction | null = trend === 1 ? "LONG" : trend === -1 ? "SHORT" : null;
+  const activeOb = direction
+    ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
+    : undefined;
+  let inducement: InstitutionalSMCResult["inducement"] = null;
+  let plan: InstitutionalTradePlan | null = null;
+  const blockedReasons: string[] = [];
+
+  if (!direction) blockedReasons.push("No confirmed directional BOS/CHoCH.");
+  if (!activeOb) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+  if (activeOb && execution.length) {
+    const postOb = execution.filter((c) => c.ts > activeOb.ts);
+    const idmCandidates: ConfirmedPivot[] = [];
+    for (let i = radius; i < execution.length - radius; i++) {
+      const kind = pivotAt(execution, i, radius);
+      if (kind === (direction === "LONG" ? "HIGH" : "LOW")) {
+        const price = direction === "LONG" ? execution[i].high : execution[i].low;
+        const liesOnRequiredSide = direction === "LONG" ? price > activeOb.high : price < activeOb.low;
+        if (liesOnRequiredSide && execution[i].ts > activeOb.ts) {
+          idmCandidates.push({ index: i, ts: execution[i].ts, price, kind });
+        }
+      }
+    }
+    const idm = idmCandidates.at(-1);
+    if (!idm) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
+    else {
+      const swept = postOb.find((c) => direction === "LONG" ? c.low < idm.price : c.high > idm.price);
+      const tap = postOb.find((c) => c.ts > idm.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+      if (!swept) blockedReasons.push("Inducement has not been swept before the Order Block tap.");
+      else if (!tap || swept.ts >= tap.ts) blockedReasons.push("Order Block tap did not occur after the inducement sweep.");
+      else {
+        inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
+        const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
+        if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
+        else if (config.enforceKillzones && !inKillzone(confirmation.ts)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
+        else {
+          const entry = confirmation.close;
+          const protectedAnchor = direction === "LONG" ? protectedLow?.price : protectedHigh?.price;
+          const stopAnchor = protectedAnchor ?? (direction === "LONG" ? activeOb.low : activeOb.high);
+          const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
+          const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
+          const risk = Math.abs(entry - stopLoss);
+          const tp2Candidates = direction === "LONG"
+            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry)
+            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry);
+          const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
+          if (!(risk > 0) || !tp2Pivot) blockedReasons.push("No valid structural stop or external liquidity TP2.");
+          else {
+            const tp2 = tp2Pivot.price;
+            const rr = Math.abs(tp2 - entry) / risk;
+            const opposingFvg = findOpposingFvg(execution, entry, tp2, direction);
+            const twoR = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
+            const tp1 = opposingFvg ?? (direction === "LONG" ? Math.min(twoR, tp2) : Math.max(twoR, tp2));
+            if (rr < config.minRiskReward) blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
+            else {
+              plan = {
+                direction, entry, stopLoss, tp1, tp2, riskReward: rr,
+                entryTs: confirmation.ts, ob: activeOb,
+                inducement: { level: idm.price, sweptTs: swept!.ts, pivotTs: idm.ts },
+              };
+            }
+          }
+        }
+      }
+    }
+  } else if (activeOb) {
+    blockedReasons.push("No execution-timeframe candles supplied.");
+  }
+
+  return {
+    trend, protectedHigh, protectedLow, pivots, weakHighs, weakLows,
+    events, sweeps, orderBlocks, inducement, plan,
+    authorized: plan !== null && blockedReasons.length === 0,
+    blockedReasons,
+  };
+}
+
+function findOpposingFvg(candles: Candle[], entry: number, tp2: number, direction: Direction): number | null {
+  for (let i = candles.length - 1; i >= 2; i--) {
+    const a = candles[i - 2];
+    const c = candles[i];
+    const midpoint = direction === "LONG"
+      ? (c.high < a.low ? (c.high + a.low) / 2 : NaN)
+      : (c.low > a.high ? (a.high + c.low) / 2 : NaN);
+    if (Number.isFinite(midpoint) && (direction === "LONG" ? midpoint > entry && midpoint < tp2 : midpoint < entry && midpoint > tp2)) return midpoint;
+  }
+  return null;
+}
+
+/** Stateful adapter for websocket feeds; each call is one newly CLOSED candle. */
+export class SMCInstitutionalEngine {
+  private readonly candles: Candle[] = [];
+  private readonly config: InstitutionalSMCConfig;
+
+  constructor(config: Partial<InstitutionalSMCConfig> = {}) {
+    this.config = { ...DEFAULT_CONFIG, ...config };
+  }
+
+  onCandleClose(candle: Candle): InstitutionalSMCResult {
+    if (!isFiniteCandle(candle)) throw new Error("Invalid or incomplete candle.");
+    const previous = this.candles.at(-1);
+    if (previous && candle.ts <= previous.ts) {
+      throw new Error("Candles must be supplied once, in strictly increasing timestamp order.");
+    }
+    this.candles.push(candle);
+    return evaluateInstitutionalSMC(this.candles, this.candles, this.config);
+  }
+
+  getHistory(): readonly Candle[] {
+    return this.candles;
+  }
+
+  reset(): void {
+    this.candles.length = 0;
+  }
+}
