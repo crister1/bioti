@@ -120,6 +120,18 @@ export function selectDirectionalTp2(
   return structural.length ? { price: structural[0].price, source: structural[0].source } : null;
 }
 
+/** TP2 is the far external boundary: HIGH for LONG, LOW for SHORT. */
+export function externalDealingRangeTp2(
+  range: { high: number; low: number },
+  entry: number,
+  direction: Direction,
+): number | null {
+  const target = direction === "LONG" ? range.high : range.low;
+  if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(entry) ||
+      (direction === "LONG" ? target <= entry : target >= entry)) return null;
+  return target;
+}
+
 /** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
 function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
   const window = candles.slice(-Math.min(candles.length, 200));
@@ -968,16 +980,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const externalTp2 = direction === "LONG" ? activeRange.high : activeRange.low;
-  const externalTargetIsValid = Number.isFinite(externalTp2) && externalTp2 > 0 &&
-    (direction === "LONG" ? externalTp2 > entryB : externalTp2 < entryB);
+  const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
+  const externalTargetIsValid = externalTp2 != null;
   const fallbackTp2 = direction === "LONG"
     ? entryB + Math.max(riskAmount * 2, atr14 * 3)
     : entryB - Math.max(riskAmount * 2, atr14 * 3);
   const tp2 = externalTargetIsValid ? externalTp2 : fallbackTp2;
   const tp2Source = externalTargetIsValid ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
   const selectedTarget = externalTargetIsValid
-    ? { price: externalTp2, source: "DEALING_RANGE" as const }
+    ? { price: externalTp2!, source: "DEALING_RANGE" as const }
     : null;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
