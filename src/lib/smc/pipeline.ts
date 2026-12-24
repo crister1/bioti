@@ -1025,10 +1025,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.mtfBias === direction &&
+      passed: bias.directionalMandate && bias.mtfBias === direction &&
         (bias.counterTrendAllowed ||
           (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction)),
-      detail: bias.mtfBias !== direction
+      detail: !bias.directionalMandate
+        ? `No confirmed directional structure on ${matrix.htf} or ${matrix.mtf} — direction remains neutral; waiting for body-close BOS`
+        : bias.mtfBias !== direction
         ? `MTF ${matrix.mtf} bias ${bias.mtfBias} does not align with ${direction}`
         : bias.counterTrendAllowed
         ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from aligned ${matrix.mtf}`
