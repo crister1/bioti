@@ -560,10 +560,9 @@ function ChartPage() {
           <div ref={chartRef} className="w-full h-[360px] rounded-lg overflow-hidden" />
           {analysis ? (
             <div className="flex items-center gap-2 text-xs">
-              {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
-              <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
-              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · {analysis.confluence.triggered ? "CORE SMC AUTHORIZED" : "CORE SMC BLOCKED"}</span>
-              <span className="text-muted-foreground">· {analysis.fibZone}</span>
+              {analysis.htfBias === "RANGING" ? null : analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
+              <span className={analysis.htfBias === "RANGING" ? "text-muted-foreground" : analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.htfBias === "RANGING" ? "RANGING" : analysis.direction}</span>
+              <span className="text-muted-foreground">· Core SMC {analysis.confluence.triggered ? "AUTHORIZED" : "BLOCKED"} · Confluence {analysis.confluence.total}/100</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
           ) : null}
