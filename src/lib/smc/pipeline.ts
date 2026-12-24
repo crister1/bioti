@@ -887,7 +887,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Stop anchor: nearest confirmed LTF support/resistance swing that price has
   // tested and rejected at least twice. Touches are distinct episodes, not
   // consecutive candles, and the level must sit on the protective side of entry.
-  const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
   const safeAnchorSource = protectedStopLevel != null && Number.isFinite(protectedStopLevel)
