@@ -27,6 +27,8 @@ export interface TrendRead {
   ts?: number;
   protectedHigh?: number;
   protectedLow?: number;
+  protectedHighIndex?: number;
+  protectedLowIndex?: number;
 }
 
 function fmtPrice(p: number): string {
@@ -58,13 +60,19 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   let lastEvent: "BOS" | "CHoCH" | undefined;
   let lastEventIndex = -1;
 
-  const extremeBetween = (from: number, to: number, side: "LOW" | "HIGH"): number => {
-    let value = side === "LOW" ? Infinity : -Infinity;
-    for (let i = Math.max(0, from); i <= to; i++) {
-      value = side === "LOW" ? Math.min(value, candles[i].low) : Math.max(value, candles[i].high);
+  const extremeIndexBetween = (from: number, to: number, side: "LOW" | "HIGH"): number => {
+    let selected = Math.max(0, from);
+    for (let i = selected + 1; i <= to; i++) {
+      if (side === "LOW" ? candles[i].low < candles[selected].low : candles[i].high > candles[selected].high) {
+        selected = i;
+      }
     }
-    return value;
+    return selected;
   };
+  const extremeBetween = (from: number, to: number, side: "LOW" | "HIGH"): number =>
+    side === "LOW"
+      ? candles[extremeIndexBetween(from, to, side)].low
+      : candles[extremeIndexBetween(from, to, side)].high;
 
   // A swing becomes available only after its two right-hand candles have closed.
   for (let i = 4; i < candles.length; i++) {
@@ -87,16 +95,20 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
         previousClose >= currentSwingLow.price && close < currentSwingLow.price;
       if (bullishBreak) {
         trend = 1;
-        protectedLow = extremeBetween(0, i, "LOW");
+        protectedLowIndex = extremeIndexBetween(0, i, "LOW");
+        protectedLow = candles[protectedLowIndex].low;
         protectedHigh = undefined;
+        protectedHighIndex = undefined;
         previousBosIndex = i;
         currentSwingHigh = undefined;
         lastEvent = "BOS";
         lastEventIndex = i;
       } else if (bearishBreak) {
         trend = -1;
-        protectedHigh = extremeBetween(0, i, "HIGH");
+        protectedHighIndex = extremeIndexBetween(0, i, "HIGH");
+        protectedHigh = candles[protectedHighIndex].high;
         protectedLow = undefined;
+        protectedLowIndex = undefined;
         previousBosIndex = i;
         currentSwingLow = undefined;
         lastEvent = "BOS";
@@ -109,7 +121,8 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
       // CHoCH: a closed candle below the active protected low flips the trend.
       if (protectedLow != null && close < protectedLow) {
         trend = -1;
-        protectedHigh = extremeBetween(previousBosIndex, i, "HIGH");
+        protectedHighIndex = extremeIndexBetween(previousBosIndex, i, "HIGH");
+        protectedHigh = candles[protectedHighIndex].high;
         protectedLow = undefined;
         previousBosIndex = i;
         currentSwingHigh = undefined;
@@ -122,7 +135,8 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
       // protected_low to the lowest low since the previous BOS.
       if (currentSwingHigh && currentSwingHigh.index > previousBosIndex &&
           previousClose <= currentSwingHigh.price && close > currentSwingHigh.price) {
-        protectedLow = extremeBetween(previousBosIndex, i, "LOW");
+        protectedLowIndex = extremeIndexBetween(previousBosIndex, i, "LOW");
+        protectedLow = candles[protectedLowIndex].low;
         previousBosIndex = i;
         currentSwingHigh = undefined;
         lastEvent = "BOS";
@@ -166,6 +180,8 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
     ts: candles[lastEventIndex].ts,
     protectedLow,
     protectedHigh,
+    protectedLowIndex,
+    protectedHighIndex,
   };
 }
 
