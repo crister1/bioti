@@ -35,10 +35,7 @@ export interface OrderBlock {
   low: number;
   mid: number;
   direction: Direction;
-  /** Origin candle timestamp. */
   ts: number;
-  /** First closed BOS/CHoCH candle that confirms the institutional OB. */
-  confirmedTs?: number;
 }
 
 export interface FairValueGap {
@@ -119,7 +116,7 @@ export interface DiagramCheck {
   detail: string;
 }
 
-export type LtfModel = "NONE" | "CHOCH" | "CHOCH_FVG" | "UNICORN" | "IFVG";
+export type LtfModel = "NONE" | "CHOCH" | "CHOCH_FVG" | "SCOB" | "UNICORN" | "IFVG";
 
 /** Diagram-rule audit attached by the institutional upgrade layer (diagram-engine.ts). */
 export interface InstitutionalAudit {
@@ -190,7 +187,7 @@ export interface AnalysisResult {
   tp2: number;
   /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */
   targetAudit?: {
-    tp1Source: "OPPOSING_INTERNAL_FVG" | "TWO_R_FALLBACK" | "INTERNAL_SCALE";
+    tp1Source: "INTERNAL_SCALE";
     tp2Source: "PULLBACK_ORIGIN_SWING" | "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK";
     targetTimeframe: Timeframe;
     targetLiquidityTs?: number;
@@ -234,10 +231,10 @@ export interface AnalysisResult {
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
-  setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
+  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
   setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
-  ltfTrigger?: "CHOCH" | "ENGULFING" | "NONE";
+  ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
   /** Exact selected POI source used for this signal. */
   poiOrigin?: "HTF" | "MTF";
   /** Actual directional liquidity sweep used by the pipeline. */
@@ -255,7 +252,15 @@ export interface AnalysisResult {
   };
   /** Raw MTF structure read, retained separately from the final tradable direction. */
   mtfBias?: BiasDirection;
-  /** Setup 1 IDM sweep and first OB tap chronology. */
+  scob?: {
+    phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED";
+    reason: string;
+    entry?: number;
+    anchor?: number;
+    candle1Ts?: number;
+    candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
+  };
+  /** Setup 2 chronology captured from the active HTF protected level and its eligible raid. */
   setup1Lifecycle?: {
     idm?: number;
     idmTf?: string;
@@ -263,12 +268,19 @@ export interface AnalysisResult {
     sweepTs?: number;
     poiTapTs?: number;
   };
+  setup2?: {
+    protectedLevel?: number;
+    protectedLevelTs?: number;
+    raidTs?: number;
+    raidExtreme?: number;
+    raidCandle?: { ts: number; open: number; high: number; low: number; close: number };
+  };
   protectedLow?: number;
   protectedHigh?: number;
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
+    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;

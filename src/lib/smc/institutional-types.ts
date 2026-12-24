@@ -1,6 +1,6 @@
 import { Candle, Direction, Timeframe } from "./types";
 
-export type ExecutionModelType = "CHOCH_BODY" | "ENGULFING" | "CHOCH_FVG" | "UNICORN" | "IFVG" | "NONE";
+export type ExecutionModelType = "CHOCH_FVG" | "SCOB" | "UNICORN" | "IFVG" | "NONE";
 export type TrapType = "NO_SWEEP" | "WICK_BREAK_ONLY" | "PREMATURE_CHOTCH" | "FAKE_SCOB" | "NONE";
 
 export interface InstitutionalOB {

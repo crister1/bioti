@@ -259,7 +259,6 @@ export interface BacktestOptions {
   minStopDistanceAtr?: number;
   minNetTargetR?: number;
   maxFrictionShareOfTarget?: number;
-  /** Legacy call-site compatibility; the specified strategy fixes this at 50%. */
   tp1ScaleOutPct?: number;
   requirePoiReach?: boolean;
   /** Optional strict MTF agreement filter; omitted means MTF mismatch does not block. */
@@ -385,8 +384,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
-  // TP1 always scales out exactly 50% and moves the remaining stop to breakeven.
-  const tp1ScaleOutPct = 0.5;
+  const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
+  // Matrix A/B execute on M5: the fast tier banks the full position at TP1.
+  // M15 matrices retain the configured TP1 partial and manage the runner to TP2/SL.
+  const bankAtTp1 = matrix.ltf === "M5";
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
    * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
@@ -593,8 +594,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    // TP2 is the full-position objective for every matrix; TP1 is only a 50% scale-out.
-    const executionTarget = tp;
+    // M5 fast tier exits the full position at TP1; validate the target it actually
+    // trades, not the unreachable TP2 runner level. Other tiers validate TP2.
+    const executionTarget = bankAtTp1 ? tp1 : tp;
     const grossTargetR = Math.abs(executionTarget - entry) / risk;
     const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(executionTarget - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
@@ -731,6 +733,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       if (tp1Print && !tp1Touched) {
         tp1Touched = true;
         tp1Ts = c.ts;
+        if (bankAtTp1) {
+          // Fast M5 tier closes the entire remaining position at TP1.
+          exitReason = "TP1";
+          exit = tp1;
+          realizedGrossR += realize(tp1, remainingPct);
+          remainingPct = 0;
+          exitTs = c.ts;
+          return true;
+        }
         const partial = Math.min(remainingPct, tp1ScaleOutPct);
         tp1PartialR = realize(tp1, partial);
         realizedGrossR += tp1PartialR;
