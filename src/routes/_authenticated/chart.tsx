@@ -64,7 +64,12 @@ function executeBacktestInWorker(options: BacktestOptions): { worker: Worker; re
       worker.terminate();
       reject(new Error(event.message || "Backtest worker failed."));
     };
-    worker.postMessage({ options });
+    try {
+      worker.postMessage({ options });
+    } catch (error) {
+      worker.terminate();
+      reject(error);
+    }
   });
   return { worker, result };
 }
@@ -219,6 +224,8 @@ function ChartPage() {
   const chartApiRef = useRef<ChartHandle | null>(null);
   const candleSeriesRef = useRef<ChartSeriesHandle | null>(null);
   const chartCandlesRef = useRef(chartCandles);
+  const renderedChartCandlesRef = useRef<Candle[]>([]);
+  const initialChartFitDoneRef = useRef(false);
   const analysisRef = useRef(analysis);
   const priceLinesRef = useRef<object[]>([]);
   const rangeUpdateRef = useRef<() => void>(() => {});
@@ -314,11 +321,16 @@ function ChartPage() {
       resizeObserver = new ResizeObserver(scheduleRangeUpdate);
       resizeObserver.observe(container);
 
-      series.setData(chartCandlesRef.current.slice(-2000).map((k) => ({
+      const initialCandles = chartCandlesRef.current.slice(-2000);
+      series.setData(initialCandles.map((k) => ({
         time: Math.floor(k.ts / 1000),
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
-      chart.timeScale().fitContent();
+      renderedChartCandlesRef.current = initialCandles;
+      if (initialCandles.length) {
+        chart.timeScale().fitContent();
+        initialChartFitDoneRef.current = true;
+      }
       setChartReady(true);
       scheduleRangeUpdate();
     }).catch((error) => {
@@ -349,10 +361,18 @@ function ChartPage() {
     const series = candleSeriesRef.current;
     if (!chartReady || !chart || !series) return;
 
-    series.setData(chartCandles.slice(-2000).map((k) => ({
-      time: Math.floor(k.ts / 1000),
-      open: k.open, high: k.high, low: k.low, close: k.close,
-    })));
+    const nextCandles = chartCandles.slice(-2000);
+    if (!sameCandleSeries(renderedChartCandlesRef.current, nextCandles)) {
+      series.setData(nextCandles.map((k) => ({
+        time: Math.floor(k.ts / 1000),
+        open: k.open, high: k.high, low: k.low, close: k.close,
+      })));
+      renderedChartCandlesRef.current = nextCandles;
+    }
+    if (!initialChartFitDoneRef.current && nextCandles.length) {
+      chart.timeScale().fitContent();
+      initialChartFitDoneRef.current = true;
+    }
 
     for (const line of priceLinesRef.current) series.removePriceLine(line);
     priceLinesRef.current = [];
@@ -550,6 +570,8 @@ function ChartPage() {
       window.alert("Backtest failed\n\n" + detail);
     } finally {
       setBacktestPhase("");
+      backtestWorkerRef.current?.terminate();
+      backtestWorkerRef.current = null;
       exclusiveRef.current = false;
       setBtRunning(false);
     }
