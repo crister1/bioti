@@ -301,4 +301,6 @@ export interface AnalysisResult {
   slRoute?: 1 | 2;
   /** 16-diagram institutional rule audit (diagram-engine.ts). */
   institutional?: InstitutionalAudit;
+  /** Authoritative closed-candle state-machine output used by Analysis and Chart. */
+  institutionalEngine?: import("./institutional-engine-v2").InstitutionalSMCResult;
 }
