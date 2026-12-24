@@ -117,7 +117,7 @@ function bearishFvg(candles: Candle[], index: number): boolean {
 }
 
 function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Direction): number {
-  for (let i = endIndex - 1; i >= Math.max(0, endIndex - 8); i--) {
+  for (let i = endIndex - 1; i >= 0; i--) {
     const c = candles[i];
     if (direction === "LONG" ? c.close < c.open : c.close > c.open) return i;
   }
@@ -247,7 +247,7 @@ export function evaluateInstitutionalSMC(
     if (event) {
       events.push(event);
       const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
-      const sweepForDirection = sweeps.some((s) => s.index < i && s.index >= lastBreakIndex - 20 &&
+      const sweepForDirection = sweeps.some((s) => s.index < i &&
         (event!.direction === "LONG" ? s.side === "SSL" : s.side === "BSL"));
       if (hasDirectionalFvg && sweepForDirection) {
         const obIndex = lastOpposingCandle(candles, i, event.direction);
