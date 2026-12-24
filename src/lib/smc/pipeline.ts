@@ -758,6 +758,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : direction === "LONG" ? poi.ob.low : poi.ob.high;
   const safeAnchorSource = hasProtectedStop ? "PROTECTED_SWING" as const : "POI_BOUNDARY" as const;
   const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
+  const stopGeometryValid = Number.isFinite(stopLoss) && stopLoss > 0 &&
+    (direction === "LONG" ? stopLoss < entryB : stopLoss > entryB);
 
   const stopAudit = {
     anchorPrice: safeAnchor,
@@ -961,6 +963,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
     {
+      key: "stop_geometry",
+      label: "SL beyond protected swing / OB boundary",
+      passed: stopGeometryValid,
+      detail: stopGeometryValid
+        ? `${safeAnchorSource} @ ${safeAnchor.toPrecision(7)} ± ${rb.total.toPrecision(5)} buffer`
+        : "Stop is not on the protective side of entry; execution blocked",
+    },
+    {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
@@ -988,7 +998,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
   const requiredRules = new Set([
-    "choch", "loading_zone", "premium_discount", "tp2_external_liquidity", "killzone",
+    "choch", "loading_zone", "premium_discount", "stop_geometry", "tp2_external_liquidity", "killzone",
   ]);
   const coreSMCValid = ltfConfirmed &&
     checklist.filter((rule) => requiredRules.has(rule.key)).every((rule) => rule.passed);
