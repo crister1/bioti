@@ -14,8 +14,8 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
+  evaluateSetup1, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
@@ -610,64 +610,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extS1 = profileStage(input, "setup1Evaluation", () =>
     evaluateSetup1(feedsFor("EXTREME"), setup1Poi, direction, setup1MacroRange),
   );
-  // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
-  const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
-
   // Protected High / Low of the HTF dealing range
   const levels = extLevels;
 
-  // Setup 2 wins only when the external HTF raid and a genuine, non-invalidated
-  // directional HTF OB confirmed before that raid are both present. Otherwise Setup 1
-  // remains the fallback and retains its existing qualification rules.
-  let poiTrack: POITrack = "EXTREME";
-  let poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
-  let poiOrigin = extremeOrigin;
+  // The specified execution model uses the internal IDM -> sweep -> OB tap
+  // lifecycle only. External protected-level raids are not a substitute for IDM.
+  const poiTrack: POITrack = "EXTREME";
+  const poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
+  const poiOrigin = extremeOrigin;
   const poiTolerance = atr14 * 0.5;
-  let setupModel: SetupModel = "NONE";
-  let setupState: SetupState = "TRACKING";
-  let setupDetail = "waiting for a qualifying Setup 1 or Setup 2 lifecycle";
-  let raidExtreme: number | undefined;
-  let raidTs: number | undefined;
-  let raidCandle: Candle | undefined;
-  // Keep the selected Setup 1 evaluation available for result assembly below.
-  // Setup 2 may take precedence, but Setup 1 remains the fallback diagnostic source.
-  let setup1 = extS1;
-
-  if (!useContinuationTrade2 && extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
-      extS2.raidExtreme != null && extS2.raidTs != null) {
-    const zone = profileStage(input, "latestZone", () => latestZoneBefore(views.htf, direction, extS2.raidTs!));
-    if (zone) {
-      setupModel = "SETUP_2_LIQUIDITY_RAID";
-      setupState = extS2.state;
-      setupDetail = extS2.detail;
-      raidExtreme = extS2.raidExtreme;
-      raidTs = extS2.raidTs;
-      raidCandle = extS2.raidCandle;
-      poi = {
-        ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-        inducementPrice: extS2.protectedLevel,
-      };
-      poiOrigin = extremeOrigin;
-    } else {
-      setupDetail = "valid external HTF raid found, but no non-invalidated directional HTF OB was confirmed before the raid";
-    }
-  } else {
-    setupDetail = extS2.detail;
-  }
-
-  if (setupModel === "NONE") {
-    // Setup 1 uses the independently selected valid structural POI candidate.
-    setup1 = extS1;
-    setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
-    setupState = setup1.state;
-    setupDetail = useContinuationTrade2
-      ? `Trade 2 · fresh re-entry POI · ${setup1.detail}`
-      : setup1.detail;
-  }
-
-  const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
+  const setup1 = extS1;
+  const setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION"
+    ? "SETUP_1_INDUCED_OB"
+    : "NONE";
+  const setupState: SetupState = setup1.state;
+  const setupDetail = useContinuationTrade2
+    ? `Trade 2 · fresh re-entry POI · ${setup1.detail}`
+    : setup1.detail;
+  const setupReady = setupState === "AWAITING_LTF_CONFIRMATION";
   markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
@@ -680,9 +640,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
     ? (setup1.sweepTs ?? Infinity)
-    : setupModel === "SETUP_2_LIQUIDITY_RAID"
-      ? (raidTs ?? Infinity)
-      : Infinity;
+    : Infinity;
   const poiChochContext = {
     poiHigh: poi.ob.high,
     poiLow: poi.ob.low,
@@ -722,21 +680,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
-  const setup2PoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs && (choch.ts == null || c.ts <= choch.ts))
-    : ltfCandles;
-  const setup2PoiTapIndex = tappedPOIIndex(
-    setup2PoiCandles, poi, poiTolerance, 0,
-  );
-  const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
-  const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, choch.ts ?? last.ts, setup2PoiTapTs);
-  const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
-    setup2PoiWasInvalidated(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs);
-  if (setup2PoiInvalidated) {
-    setupState = "INVALIDATED";
-    setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
-  }
+
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -752,13 +696,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
     // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
-  const conservativeObTappedForChoch = !setup2PoiInvalidated && lastPoiTapBeforeChoch != null &&
+  const conservativeObTappedForChoch = lastPoiTapBeforeChoch != null &&
     Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
 
   // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
   // SCOB is retained only as a legacy diagnostic and cannot authorize a trade.
   let ltfTrigger: "CHOCH" | "NONE" = "NONE";
-  if (setupReady && conservativeObTappedForChoch && setup2ChronologyValid && !setup2PoiInvalidated &&
+  if (setupReady && conservativeObTappedForChoch &&
       ltfExec.triggered && ltfExec.model === "CHOCH_ENGULFING" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
   }
@@ -1222,16 +1166,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       poiTapTs: setup1.poiTapTs,
     } : undefined,
     ltfTrigger,
-    setup2: setupModel === "SETUP_2_LIQUIDITY_RAID" ? {
-      protectedLevel: direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price,
-      protectedLevelTs: direction === "LONG" ? levels.protectedLow?.ts : levels.protectedHigh?.ts,
-      raidTs,
-      raidExtreme,
-      raidCandle: raidCandle ? {
-        ts: raidCandle.ts, open: raidCandle.open, high: raidCandle.high,
-        low: raidCandle.low, close: raidCandle.close,
-      } : undefined,
-    } : undefined,
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
