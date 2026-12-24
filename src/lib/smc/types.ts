@@ -35,7 +35,10 @@ export interface OrderBlock {
   low: number;
   mid: number;
   direction: Direction;
+  /** Origin candle timestamp. */
   ts: number;
+  /** First closed BOS/CHoCH candle that confirms the institutional OB. */
+  confirmedTs?: number;
 }
 
 export interface FairValueGap {
