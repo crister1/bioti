@@ -14,7 +14,7 @@ export interface BacktestTrade {
   signalTs?: number;
   resolvedTs?: number;
   direction: "LONG" | "SHORT";
-  /** Always the order-block mean threshold — the engine never fills anywhere else. */
+  /** Signal-close entry after the confirmed LTF trigger and first unmitigated OB tap. */
   entry: number;
   sl: number;
   tp1: number;
@@ -185,7 +185,7 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Qualified setups whose OB limit entry was never traded through. */
+  /** Qualified setups that failed to produce a valid forward execution. */
   noFillSetups: number;
   slHits: number;
   /** Trades closed AT TP1 (M5 / M30 timeframes). */
