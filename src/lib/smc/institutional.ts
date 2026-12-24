@@ -572,7 +572,12 @@ export function evaluateSetup1(
       const preSweepTapIdx = sweepIdx >= 0
         ? firstIndex(startIdx + 1, sweepIdx - 1, "tap", tapLevel)
         : -1;
-      if (preSweepTapIdx >= 0) continue;
+      if (preSweepTapIdx >= 0) {
+        return {
+          state: "INVALIDATED",
+          detail: "The first post-BOS OB tap occurred before the IDM sweep; this POI is already mitigated.",
+        };
+      }
       const tapIdx = sweepIdx >= 0 ? firstIndex(sweepIdx + 1, validEnd, "tap", tapLevel) : -1;
       const poiTapTs = tapIdx >= 0 ? c[tapIdx].ts : undefined;
 
