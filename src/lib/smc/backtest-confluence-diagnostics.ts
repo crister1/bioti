@@ -19,6 +19,8 @@ export interface ConfluenceDiagnostics {
   modules: Record<string, { label: string; max: number; passed: number; failed: number; pointsAwarded: number }>;
   checklistFailures: Record<string, { label: string; failed: number }>;
   checklistFailureDetails: Record<string, { label: string; detail: string; failed: number }>;
+  /** Engine authorization blockers, counted independently for every successful analysis evaluation. */
+  coreBlockReasons: Record<string, { reason: string; failed: number }>;
   coreSMCPassed: number;
   coreSMCPassedBelowThreshold: number;
   coreSMCPassedNoSupplementalModules: number;
@@ -28,7 +30,7 @@ export function createConfluenceDiagnostics(): ConfluenceDiagnostics {
   return {
     evaluations: 0, scoreSum: 0, scoreMax: 0,
     scoreBuckets: Object.fromEntries(BUCKETS.map((key) => [key, 0])),
-    modules: {}, checklistFailures: {}, checklistFailureDetails: {},
+    modules: {}, checklistFailures: {}, checklistFailureDetails: {}, coreBlockReasons: {},
     coreSMCPassed: 0, coreSMCPassedBelowThreshold: 0, coreSMCPassedNoSupplementalModules: 0,
   };
 }
@@ -38,6 +40,7 @@ export function recordConfluenceEvaluation(
   modules: ConfluenceModuleInput[],
   checklist: ChecklistInput[],
   threshold = 70,
+  blockedReasons: string[] = [],
 ): void {
   diagnostics.evaluations++;
   const safeScore = Number.isFinite(score) ? score : 0;
@@ -53,6 +56,13 @@ export function recordConfluenceEvaluation(
     else stat.failed++;
     stat.pointsAwarded += Number.isFinite(module.points) ? module.points : 0;
     diagnostics.modules[module.key] = stat;
+  }
+  for (const rawReason of blockedReasons) {
+    const reason = rawReason.trim();
+    if (!reason) continue;
+    const stat = diagnostics.coreBlockReasons[reason] ?? { reason, failed: 0 };
+    stat.failed++;
+    diagnostics.coreBlockReasons[reason] = stat;
   }
   for (const rule of checklist) {
     if (rule.passed) continue;
