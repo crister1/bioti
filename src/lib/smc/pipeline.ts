@@ -961,19 +961,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // skip the live-market half of the PD rule.
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-    // ---- TP2: the confirmed swing that initiated the pullback into this OB ----
+    // ---- TP2: external dealing-range extreme (LONG high / SHORT low) ----
+  // The external range is the protected structural range resolved above. TP2
+  // must reach its far boundary; the pullback-origin swing is not the runner
+  // objective. Each matrix supplies its own HTF protected range.
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const pullbackOrigin = profileStage(input, "pullbackOriginTarget", () =>
-    pullbackOriginTarget(targetStructure, poi.ob, direction));
-  const tp2 = pullbackOrigin?.price ??
-    (direction === "LONG" ? entryB + Math.max(riskAmount * 2, atr14 * 3) : entryB - Math.max(riskAmount * 2, atr14 * 3));
-  const tp2Source = pullbackOrigin ? "PULLBACK_ORIGIN_SWING" as const : "ATR_FALLBACK" as const;
-  const selectedTarget = pullbackOrigin ? {
-    price: pullbackOrigin.price,
-    source: "STRUCTURAL_SWING" as const,
-  } : null;
+  const externalTp2 = direction === "LONG" ? activeRange.high : activeRange.low;
+  const externalTargetIsValid = Number.isFinite(externalTp2) && externalTp2 > 0 &&
+    (direction === "LONG" ? externalTp2 > entryB : externalTp2 < entryB);
+  const fallbackTp2 = direction === "LONG"
+    ? entryB + Math.max(riskAmount * 2, atr14 * 3)
+    : entryB - Math.max(riskAmount * 2, atr14 * 3);
+  const tp2 = externalTargetIsValid ? externalTp2 : fallbackTp2;
+  const tp2Source = externalTargetIsValid ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+  const selectedTarget = externalTargetIsValid
+    ? { price: externalTp2, source: "DEALING_RANGE" as const }
+    : null;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
   const tp1 = entryB + (tp2 - entryB) * 0.6;
@@ -981,8 +986,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     tp1Source: "INTERNAL_SCALE" as const,
     tp2Source,
     targetTimeframe,
-    targetLiquidityTs: pullbackOrigin?.ts,
-    targetLiquidityPrice: pullbackOrigin?.price,
+    targetLiquidityPrice: selectedTarget?.price,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
       (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
