@@ -1,3 +1,4 @@
+import "./institutional-engine-v2.test";
 import { describe, expect, it } from "vitest";
 import { scoreConfluence } from "./confluence";
 
