@@ -465,7 +465,7 @@ export function evaluateSetup1(
   for (const feed of idmFeeds) {
     const c = feed.candles;
     if (c.length < 5) continue;
-    const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
+    const startIdx = c.findIndex((k) => k.ts >= (poi.ob.confirmedTs ?? poi.ob.ts));
     if (startIdx < 0) continue;
 
     // Identify eligible IDM pivots before building the range index. Most historical
@@ -566,8 +566,13 @@ export function evaluateSetup1(
       const sweepLevel = direction === "LONG" ? idm - sweepEpsilon : idm + sweepEpsilon;
       const sweepIdx = firstIndex(pivotIdx + 1, validEnd, "sweep", sweepLevel);
       const sweepTs = sweepIdx >= 0 ? c[sweepIdx].ts : undefined;
-      // The OB tap is an actual zone intersection, not an ATR/pip proximity touch.
+      // Any post-confirmation OB tap before the IDM sweep consumes this POI;
+      // only a fresh sweep -> first tap sequence can authorize execution.
       const tapLevel = direction === "LONG" ? poi.ob.high : poi.ob.low;
+      const preSweepTapIdx = sweepIdx >= 0
+        ? firstIndex(startIdx + 1, sweepIdx - 1, "tap", tapLevel)
+        : -1;
+      if (preSweepTapIdx >= 0) continue;
       const tapIdx = sweepIdx >= 0 ? firstIndex(sweepIdx + 1, validEnd, "tap", tapLevel) : -1;
       const poiTapTs = tapIdx >= 0 ? c[tapIdx].ts : undefined;
 
