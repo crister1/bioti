@@ -240,7 +240,7 @@ export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
   /** Reusable confirmed HTF institutional structure, keyed by matrix and closed HTF tail. */
-  institutionalStructures: Map<string, InstitutionalSMCResult>;
+  institutionalStructures?: Map<string, InstitutionalSMCResult>;
   /** Cache capacity can be raised for one bounded multi-pass backtest snapshot. */
   maxEntries?: number;
 }
