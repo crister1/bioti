@@ -616,7 +616,7 @@ function ChartPage() {
                 {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
-                OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
+                Confirmed LTF entry after first unmitigated OB tap · one position at a time · TP1 touched on{" "}
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
               <div className="mt-2 rounded-lg border border-border/60 p-2 text-[10px] text-muted-foreground">
