@@ -272,7 +272,6 @@ function ChartPage() {
         initialChartFitDoneRef.current = true;
       }
       setChartReady(true);
-      scheduleRangeUpdate();
     }).catch((error) => {
       console.error("[chart] failed to initialize Lightweight Charts", error);
     });
