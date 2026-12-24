@@ -368,6 +368,7 @@ export function evaluateInstitutionalSMC(
         poiTapTs = tap.ts;
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
         if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
+        else if (confirmation.ts !== execution.at(-1)?.ts) blockedReasons.push("LTF confirmation is not on the latest closed execution candle.");
         else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
         else {
           ltfConfirmationTs = confirmation.ts;
@@ -381,7 +382,7 @@ export function evaluateInstitutionalSMC(
           const equilibrium = rangeIsValid
             ? protectedLow!.price + 0.5 * (protectedHigh!.price - protectedLow!.price)
             : NaN;
-          const marketClose = execution.at(-1)?.close ?? entry;
+          const marketClose = entry;
           const inCorrectArray = direction === "LONG"
             ? rangeIsValid && marketClose < equilibrium
             : rangeIsValid && marketClose > equilibrium;
