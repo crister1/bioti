@@ -255,7 +255,6 @@ export interface AnalysisResult {
   };
   /** Raw MTF structure read, retained separately from the final tradable direction. */
   mtfBias?: BiasDirection;
-  scob?: {
     phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED";
     reason: string;
     entry?: number;
