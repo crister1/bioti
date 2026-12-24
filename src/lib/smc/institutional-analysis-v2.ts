@@ -52,7 +52,7 @@ function confluenceChecks(
     ? state.weakLows.map((pivot) => pivot.price).filter((price) => price < entry)
     : state.weakHighs.map((pivot) => pivot.price).filter((price) => price > entry);
   const protectedLevel = direction === "LONG" ? state.protectedLow?.price : state.protectedHigh?.price;
-  const horizontal = hasHorizontalSR(execution, targets, protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
+  const horizontal = hasHorizontalSR(execution, [...targets, ...(protectedLevel != null ? [protectedLevel] : [])], protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
   return { sd, crt, breakout, horizontal };
 }
 
@@ -72,6 +72,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     minRiskReward: 3,
     slBufferPercent: 0.0003,
     enforceKillzones: true,
+    candleDurationMs: timeframeMs(input.matrix.ltf),
   });
   const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
   const currentPrice = last.close;
@@ -96,7 +97,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const unsweptBeyondStop = direction === "LONG"
     ? state.weakLows.filter((pivot) => pivot.price < stopLoss).length
     : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
-  const signalTime = state.ltfConfirmationTs ?? (last.ts + timeframeMs(input.matrix.ltf));
+  const signalTime = (state.ltfConfirmationTs ?? last.ts) + timeframeMs(input.matrix.ltf);
   const killzone = killzoneAt(signalTime);
   const checks = confluenceChecks(structure, execution, state, direction, entry);
   const confluence = scoreConfluence({
