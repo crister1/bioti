@@ -8,9 +8,10 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
+import { SetupChecklist } from "@/components/SetupChecklist";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
-import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
+import { RefreshCw, Star, TriangleAlert, CircleCheck, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
   MATRIX_C,
@@ -28,7 +29,7 @@ export const Route = createFileRoute("/_authenticated/analysis")({
       { title: "Analysis — BIÓTI" },
       { name: "description", content: "Real-time SMC setup analysis with matrix confluence scoring." },
       { property: "og:title", content: "Analysis — BIÓTI" },
-      { property: "og:description", content: "Live SMC engine with 6-rule verification and 100-pt confluence matrix." },
+      { property: "og:description", content: "Live institutional SMC engine with shared six-rule checklist and four independent confluence checks." },
     ],
   }),
   component: AnalysisPage,
@@ -141,14 +142,14 @@ function AnalysisPage() {
     );
   }
 
+  const planReady = analysis.institutionalEngine?.plan != null;
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
-    ? `Strategy Qualified — ${analysis.confluence.total}/100 (≥${analysis.confluence.threshold})`
-    : `Strategy Filtered — ${analysis.confluence.total}/100 (requires ≥${analysis.confluence.threshold} + independent confirmations)`;
+    ? `Core SMC Authorized · Confluence ${analysis.confluence.total}/100`
+    : `Core SMC Blocked · Confluence ${analysis.confluence.total}/100 (advisory)`;
     const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
     ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
     : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
-  const entrySourceLabel = analysis.ltfTrigger === "NONE" ? "MTF POI" : "LTF Confirmation";
 
   return (
     <AppShell
@@ -243,7 +244,7 @@ function AnalysisPage() {
           </Chip>
           <Chip>{analysis.tradeStatus}</Chip>
           <Chip>POI: OB + IDM</Chip>
-          <Chip>SL buf 1.8× ATR</Chip>
+          <Chip>Structural SL buffer</Chip>
           <Chip className={analysis.fibZone === "PREMIUM" ? "text-bear border-bear/40" : "text-bull border-bull/40"}>
             {analysis.fibZone} {(analysis.fibLevel * 100).toFixed(0)}%
           </Chip>
@@ -261,15 +262,13 @@ function AnalysisPage() {
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
-          <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
-          <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
-          <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
+          <Row label="Entry (confirmed LTF close)"><span className="tabular-nums text-bull">{planReady ? fmt(analysis.entryConservative) : "not authorized"}</span></Row>
+          <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{planReady ? fmt(analysis.stopLoss) : "not authorized"}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
-          <Row label="Take Profit 2 (major swing)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
-          <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
+          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{planReady ? fmt(analysis.tp1) : "not authorized"}</span></Row>
+          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{planReady ? fmt(analysis.tp2) : "not authorized"}</span></Row>
+          <Row label="Realised R:R"><span className="tabular-nums">{planReady ? `1:${analysis.rr.rr.toFixed(2)}` : "—"}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
-          <Row label="ATR (14)"><span className="tabular-nums">{analysis.atr14.toFixed(4)}</span></Row>
           <Row label="Un-swept pools beyond SL"><span className="tabular-nums text-warn">{analysis.unsweptPools}</span></Row>
           <Row label="Trade Status"><span className={analysis.confluence.triggered ? "text-bull" : "text-warn"}>{analysis.tradeStatus}</span></Row>
         </dl>
@@ -277,8 +276,8 @@ function AnalysisPage() {
         <div className="mt-4 rounded-xl border border-border/70 bg-muted/20 p-3">
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Live structural evidence · engine source values</div>
           <dl className="mt-2 divide-y divide-border/60 text-[11px]">
-            <Row label="External dealing range"><span className="tabular-nums">{fmt(analysis.dealingRange.low)} — {fmt(analysis.dealingRange.high)}</span></Row>
-            <Row label="Equilibrium · 50%"><span className="tabular-nums">{fmt(analysis.dealingRange.equilibrium)}</span></Row>
+            <Row label="External dealing range"><span className="tabular-nums">{analysis.dealingRange ? `${fmt(analysis.dealingRange.low)} — ${fmt(analysis.dealingRange.high)}` : "not confirmed"}</span></Row>
+            <Row label="Equilibrium · 50%"><span className="tabular-nums">{analysis.dealingRange ? fmt(analysis.dealingRange.equilibrium) : "not confirmed"}</span></Row>
             <Row label="Protected HTF low / high"><span className="tabular-nums">{analysis.protectedLow != null ? fmt(analysis.protectedLow) : "not confirmed"} / {analysis.protectedHigh != null ? fmt(analysis.protectedHigh) : "not confirmed"}</span></Row>
             <Row label={`Selected POI · ${analysis.poiOrigin ?? "—"}`}><span className="tabular-nums">{fmt(analysis.poi.ob.low)} — {fmt(analysis.poi.ob.high)} · {analysis.poi.status}</span></Row>
             <Row label="POI midpoint"><span className="tabular-nums">{fmt(analysis.poi.ob.mid)}</span></Row>
@@ -306,7 +305,7 @@ function AnalysisPage() {
         </div>
 
         <p className="mt-3 text-[10px] text-muted-foreground">
-          Core checklist: {analysis.checklist.filter((r) => r.passed).length}/6 · Full strategy gate: {analysis.confluence.triggered ? "QUALIFIED" : "FILTERED"}. {analysis.failureReasons.slice(0, 1).join(" · ")}
+          Core checklist: {analysis.checklist.filter((r) => r.passed).length}/6 · Core SMC gate: {analysis.confluence.triggered ? "QUALIFIED" : "FILTERED"}. {analysis.failureReasons.slice(0, 1).join(" · ")}
         </p>
 
         <div className="mt-4">
@@ -326,16 +325,11 @@ function AnalysisPage() {
           <div className="mt-1 text-[10px] text-muted-foreground">{scoreLabel}</div>
         </div>
 
-        <ul className="mt-4 space-y-1.5">
-          {analysis.checklist.map((r) => <ChecklistRow key={r.key} passed={r.passed} label={r.label} detail={r.detail} />)}
-          {analysis.confluence.modules.map((m) => (
-            <ChecklistRow key={m.key} passed={m.passed} label={`${m.label} (+${m.max} pts)`} detail={m.detail} accent />
-          ))}
-        </ul>
+        <div className="mt-4"><SetupChecklist rules={analysis.checklist} modules={analysis.confluence.modules} /></div>
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "FULL STRATEGY QUALIFIED" : "FULL STRATEGY FILTERED"}</span></span>
+             <span>Core authorization: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC AUTHORIZED" : "CORE SMC BLOCKED"}</span></span>
         </div>
       </div>
 
@@ -408,18 +402,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <span className="text-muted-foreground">{label}</span>
       {children}
     </div>
-  );
-}
-
-function ChecklistRow({ passed, label, detail, accent }: { passed: boolean; label: string; detail: string; accent?: boolean }) {
-  return (
-    <li className={`flex items-center justify-between gap-2 rounded-xl border border-border/60 ${accent ? "bg-surface-2/40" : "bg-surface/60"} px-3 py-2`}>
-      <div className="flex items-center gap-2">
-        {passed ? <CircleCheck className="h-4 w-4 text-bull" /> : <CircleX className="h-4 w-4 text-muted-foreground" />}
-        <span className="text-[12px] font-medium">{label}</span>
-      </div>
-      <span className="text-[10px] text-muted-foreground text-right">{detail}</span>
-    </li>
   );
 }
 

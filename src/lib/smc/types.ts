@@ -175,6 +175,8 @@ export interface AnalysisResult {
   mode: Mode;
   direction: Direction;
   currentPrice: number;
+  /** Confirmed protected range used by the Premium/Discount calculation. */
+  dealingRange?: { high: number; low: number; equilibrium: number; inOTE?: boolean };
   atr14: number;
   /** ATR basis used by the matrix-routed stop buffer and stop-geometry validation. */
   stopAtr14?: number;
@@ -301,4 +303,6 @@ export interface AnalysisResult {
   slRoute?: 1 | 2;
   /** 16-diagram institutional rule audit (diagram-engine.ts). */
   institutional?: InstitutionalAudit;
+  /** Authoritative closed-candle state-machine output used by Analysis and Chart. */
+  institutionalEngine?: import("./institutional-engine-v2").InstitutionalSMCResult;
 }

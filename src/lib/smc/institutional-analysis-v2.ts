@@ -1,0 +1,271 @@
+import type { AnalysisResult, Candle, Direction } from "./types";
+import type { ProcessInput } from "./pipeline";
+import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institutional-engine-v2";
+import { hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick, scoreConfluence } from "./confluence";
+
+function timeframeMs(tf: ProcessInput["matrix"]["ltf"]): number {
+  switch (tf) {
+    case "M1": return 60_000;
+    case "M5": return 300_000;
+    case "M15": return 900_000;
+    case "M30": return 1_800_000;
+    case "1H": return 3_600_000;
+    case "4H": return 14_400_000;
+    case "1D": return 86_400_000;
+  }
+}
+
+function killzoneAt(ts: number): AnalysisResult["killzone"] {
+  const date = new Date(ts);
+  const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
+  if (minute >= 420 && minute < 600) return { name: "LONDON", active: true };
+  if (minute >= 720 && minute < 900) return { name: "NEW YORK", active: true };
+  return { name: "OFF", active: false };
+}
+
+function nearestAbove(values: number[], price: number): number {
+  return values.filter((value) => Number.isFinite(value) && value > price).sort((a, b) => a - b)[0] ?? price;
+}
+function nearestBelow(values: number[], price: number): number {
+  return values.filter((value) => Number.isFinite(value) && value < price).sort((a, b) => b - a)[0] ?? price;
+}
+
+function confluenceChecks(
+  structure: Candle[],
+  execution: Candle[],
+  state: InstitutionalSMCResult,
+  direction: Direction,
+  entry: number,
+): { sd: boolean; crt: boolean; breakout: boolean; horizontal: boolean } {
+  const ob = state.orderBlocks.filter((candidate) => candidate.direction === direction && !candidate.invalidated).at(-1);
+  const sd = !!ob && isVolumeBackedSupplyDemandWick(structure, ob.index, direction, 1.5);
+  const tapIndex = state.poiTapTs == null ? -1 : execution.findIndex((c) => c.ts === state.poiTapTs);
+  const crt = tapIndex >= 0 && hasPostTapCRTRecovery(execution, direction, tapIndex, 8);
+  const lastEvent = [...state.events].reverse().find((event) => event.direction === direction);
+  const ltfEventIndex = lastEvent
+    ? execution.findIndex((c) => c.ts >= lastEvent.ts)
+    : -1;
+  const breakout = lastEvent != null && ltfEventIndex >= 0
+    ? hasStructuralBreakoutRetest(execution, direction, lastEvent.level, ltfEventIndex, Math.max(Math.abs(lastEvent.level) * 0.0001, 1e-8))
+    : false;
+  const targets = direction === "LONG"
+    ? state.weakLows.map((pivot) => pivot.price).filter((price) => price < entry)
+    : state.weakHighs.map((pivot) => pivot.price).filter((price) => price > entry);
+  const protectedLevel = direction === "LONG" ? state.protectedLow?.price : state.protectedHigh?.price;
+  const horizontal = hasHorizontalSR(execution, [...targets, ...(protectedLevel != null ? [protectedLevel] : [])], protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
+  return { sd, crt, breakout, horizontal };
+}
+
+/**
+ * Active production pipeline adapter. It deliberately does not call the former
+ * multi-layer legacy SMC pipeline: the new institutional state machine owns
+ * direction, structure, POI, IDM chronology, execution and risk authorization.
+ */
+export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisResult {
+  const structure = (input.htfCandles?.length ?? 0) >= 5 ? input.htfCandles! : input.ltfCandles;
+  const execution = input.ltfCandles;
+  const last = execution.at(-1) ?? structure.at(-1);
+  if (!last) throw new Error("Institutional SMC requires at least one closed candle.");
+
+  const engineConfig = {
+    pivotLookback: 3,
+    minRiskReward: 3,
+    slBufferPercent: 0.0003,
+    enforceKillzones: true,
+    candleDurationMs: timeframeMs(input.matrix.ltf),
+    structureCandleDurationMs: timeframeMs(input.matrix.htf),
+  };
+  const structureTail = structure.at(-1);
+  const structureKey = `${input.symbol}|${input.matrix.name}|${structure.length}|${structure[0]?.ts ?? 0}|${structureTail?.ts ?? 0}`;
+  let confirmedStructure = input.structureCache?.institutionalStructures?.get(structureKey);
+  if (!confirmedStructure) {
+    confirmedStructure = evaluateInstitutionalSMC(structure, [], engineConfig);
+    const cache = input.structureCache?.institutionalStructures;
+    if (cache) {
+      cache.set(structureKey, confirmedStructure);
+      const capacity = input.structureCache?.maxEntries ?? 256;
+      if (cache.size > capacity) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    }
+  }
+  const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
+  const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
+  const currentPrice = last.close;
+  const activeOb = [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
+  const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
+  const stopLoss = state.plan?.stopLoss ?? (direction === "LONG" ? (state.protectedLow?.price ?? activeOb?.low ?? currentPrice) : (state.protectedHigh?.price ?? activeOb?.high ?? currentPrice));
+  const tp1 = state.plan?.tp1 ?? currentPrice;
+  const tp2 = state.plan?.tp2 ?? currentPrice;
+  const rrValue = state.plan?.riskReward ?? 0;
+  const bsl = nearestAbove(state.weakHighs.map((p) => p.price), currentPrice);
+  const ssl = nearestBelow(state.weakLows.map((p) => p.price), currentPrice);
+  const protectedHigh = state.protectedHigh?.price;
+  const protectedLow = state.protectedLow?.price;
+  const rangeValid = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow;
+  const equilibrium = rangeValid ? protectedLow! + 0.5 * (protectedHigh! - protectedLow!) : NaN;
+  const fibLevel = rangeValid ? (protectedHigh! - currentPrice) / (protectedHigh! - protectedLow!) : 0.5;
+  const fibZone: AnalysisResult["fibZone"] = !rangeValid || currentPrice === equilibrium
+    ? "EQUILIBRIUM"
+    : currentPrice > equilibrium ? "PREMIUM" : "DISCOUNT";
+  const inCorrectArray = direction === "LONG" ? rangeValid && currentPrice < equilibrium : rangeValid && currentPrice > equilibrium;
+  const latestExecutionTs = execution.at(-1)?.ts;
+  const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
+  const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+  const unsweptBeyondStop = direction === "LONG"
+    ? state.weakLows.filter((pivot) => pivot.price < stopLoss).length
+    : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
+  const signalTime = (state.ltfConfirmationTs ?? last.ts) + timeframeMs(input.matrix.ltf);
+  const killzone = killzoneAt(signalTime);
+  const checks = confluenceChecks(structure, execution, state, direction, entry);
+  const confluence = scoreConfluence({
+    coreSMCValid: state.authorized,
+    sdVolumeBacked: checks.sd,
+    crtVelocity: checks.crt,
+    breakoutRetest: checks.breakout,
+    horizontalSR: checks.horizontal,
+  });
+  const checklist = [
+    { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${direction} · confirmed structural direction` },
+    { key: "liq_sweep", label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
+    { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationCurrent, detail: ltfConfirmationCurrent ? "Fresh LTF CHoCH / engulfing on the latest closed candle" : "Waiting for a fresh LTF shift after POI tap" },
+    { key: "loading_zone", label: "Loading Zone + Inducement", passed: state.inducement != null && state.poiTapTs != null, detail: state.inducement ? `IDM ${state.inducement.level} swept before OB tap` : "Awaiting confirmed inducement sweep and subsequent OB tap" },
+    { key: "premium_discount", label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "Protected high/low range not yet established" },
+    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyondStop === 0, detail: unsweptBeyondStop ? `${unsweptBeyondStop} opposing pool(s) beyond structural stop` : "No identified weak liquidity beyond SL" },
+  ];
+  const poi = {
+    ob: activeOb
+      ? { high: activeOb.high, low: activeOb.low, mid: (activeOb.high + activeOb.low) / 2, direction, ts: activeOb.ts }
+      : { high: 0, low: 0, mid: 0, direction, ts: 0 },
+    status: activeOb ? "VALID_PROTECTED" as const : "PENDING" as const,
+    label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
+    inducementPrice: state.inducement?.level,
+    inducementTs: state.inducement?.pivotTs,
+  };
+  const latestChoch = [...state.events].reverse().find((event) => event.kind === "CHoCH");
+  const confirmationIndex = state.ltfConfirmationTs == null
+    ? undefined
+    : execution.findIndex((candle) => candle.ts === state.ltfConfirmationTs);
+  const choch = ltfConfirmationCurrent
+    ? {
+        valid: true,
+        validationType: "BODY_CHOCH_STRICT" as const,
+        preRaidLevel: latestChoch?.level,
+        message: "Confirmed lower-timeframe CHoCH / engulfing after inducement sweep and first OB tap",
+        index: confirmationIndex,
+        ts: state.ltfConfirmationTs,
+        direction,
+      }
+    : {
+        valid: false,
+        validationType: "NONE" as const,
+        preRaidLevel: latestChoch?.level,
+        message: latestChoch ? `HTF CHoCH ${latestChoch.direction}; awaiting LTF confirmation` : "No confirmed CHoCH event",
+        index: latestChoch?.index,
+        ts: latestChoch?.ts,
+        direction: latestChoch?.direction,
+      };
+  const reasons = [...state.blockedReasons];
+  if (!inCorrectArray && !reasons.some((reason) => reason.includes("premium") || reason.includes("discount"))) reasons.push("Market is outside the required Premium/Discount array.");
+  const setupQuality = {
+    grade: state.authorized ? "A" as const : activeOb ? "C" as const : "BLOCKED" as const,
+    status: state.authorized ? "READY" as const : activeOb ? "FORMING" as const : "BLOCKED" as const,
+    score: confluence.total,
+    passedModules: confluence.modules.filter((module) => module.passed).length,
+    totalModules: confluence.modules.length,
+    coreValid: state.authorized,
+    poiValid: !!activeOb,
+    ltfConfirmed: state.ltfConfirmationTs != null,
+    confluenceQualified: state.authorized,
+    reasons,
+  };
+  const marketRegime = {
+    regime: state.trend === 0 ? "UNKNOWN" as const : "TRENDING" as const,
+    direction: state.trend === 0 ? null : direction,
+    volatility: "UNKNOWN" as const,
+    confidence: state.trend === 0 ? "LOW" as const : "MEDIUM" as const,
+    efficiencyRatio: null,
+    volatilityRatio: null,
+    htfBias: state.trend === 0 ? "RANGING" as const : direction,
+    mtfBias: "RANGING" as const,
+    htfSamples: structure.length,
+    mtfSamples: input.mtfCandles?.length ?? 0,
+    reason: "Derived from confirmed OHLC structure only.",
+  };
+  const risk = Math.abs(entry - stopLoss);
+  const tp1GeometryValid = direction === "LONG" ? tp1 > entry && tp1 < tp2 : tp1 < entry && tp1 > tp2;
+  return {
+    symbol: input.symbol,
+    matrix: input.matrix,
+    mode: input.mode,
+    direction,
+    currentPrice,
+    dealingRange: rangeValid ? { high: protectedHigh!, low: protectedLow!, equilibrium } : undefined,
+    atr14: 0,
+    entryAggressive: entry,
+    entryConservative: entry,
+    stopLoss,
+    inducement: state.inducement
+      ? { price: state.inducement.level, state: "swept" as const }
+      : { price: 0, state: "no IDM" as const },
+    tp1,
+    tp2,
+    targetAudit: {
+      tp1Source: state.plan?.tp1Source ?? "TWO_R_FALLBACK",
+      tp2Source: state.plan ? "STRUCTURAL_SWING" : "NO_VALID_TARGET",
+      targetTimeframe: input.matrix.htf,
+      targetLiquidityTs: state.plan?.tp2Ts,
+      targetLiquidityPrice: state.plan?.tp2,
+      availableOpposingPools: direction === "LONG" ? state.weakHighs.length : state.weakLows.length,
+    },
+    bsl,
+    ssl,
+    bslDistancePct: currentPrice ? Math.abs((bsl - currentPrice) / currentPrice) * 100 : 0,
+    sslDistancePct: currentPrice ? Math.abs((ssl - currentPrice) / currentPrice) * 100 : 0,
+    unsweptPools: unsweptBeyondStop,
+    killzone,
+    htfBias: state.trend === 0 ? "RANGING" : direction,
+    biasReason: state.trend === 0 ? "Awaiting confirmed HTF BOS/CHoCH" : `Confirmed ${direction} structure`,
+    biasTimeframe: input.matrix.htf,
+    counterTrendAllowed: false,
+    counterTrendReason: "Counter-trend override is not part of the institutional authorization model.",
+    fibLevel,
+    fibZone,
+    checklist,
+    confluence,
+    rr: { profile: state.plan ? "B_STRUCTURAL" : "NONE", entry, stopLoss, tp1, tp2, rr: rrValue },
+    setupQuality,
+    marketRegime,
+    winRateProjection: 0,
+    criticalFilterFailed: !state.authorized,
+    failureReasons: reasons,
+    tradeStatus: state.authorized && tp1GeometryValid && risk > 0 ? "Execution Triggered" : "Waiting For Entry",
+    choch,
+    poi,
+    poiTrack: "EXTREME",
+    setupModel: activeOb ? "SETUP_1_INDUCED_OB" : "NONE",
+    setupState: state.authorized ? "VALID_LIQUIDITY_RAID" : "TRACKING",
+    setup1Lifecycle: state.inducement ? {
+      idm: state.inducement.level,
+      idmTf: input.matrix.ltf,
+      idmTs: state.inducement.pivotTs,
+      sweepTs: state.inducement.sweptTs,
+      poiTapTs: state.poiTapTs,
+    } : undefined,
+    ltfTrigger: ltfConfirmationCurrent ? "CHOCH" : "NONE",
+    poiOrigin: "HTF",
+    liquiditySweep: {
+      swept: !!relevantSweep,
+      timeframe: input.matrix.htf,
+      ts: relevantSweep?.ts,
+      price: relevantSweep?.wick,
+      level: relevantSweep?.level,
+      index: relevantSweep?.index,
+      message: relevantSweep ? `${relevantSweep.side} sweep confirmed` : "No directional liquidity sweep",
+    },
+    protectedLow,
+    protectedHigh,
+    institutionalEngine: state,
+  };
+}

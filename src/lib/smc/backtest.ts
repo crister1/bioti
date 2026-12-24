@@ -14,7 +14,7 @@ export interface BacktestTrade {
   signalTs?: number;
   resolvedTs?: number;
   direction: "LONG" | "SHORT";
-  /** Always the order-block mean threshold — the engine never fills anywhere else. */
+  /** Signal-close entry after the confirmed LTF trigger and first unmitigated OB tap. */
   entry: number;
   sl: number;
   tp1: number;
@@ -185,7 +185,7 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Qualified setups whose OB limit entry was never traded through. */
+  /** Qualified setups that failed to produce a valid forward execution. */
   noFillSetups: number;
   slHits: number;
   /** Trades closed AT TP1 (M5 / M30 timeframes). */
@@ -342,7 +342,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
-  const fillWindow = opts.fillWindow ?? 30;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
   const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
@@ -374,8 +373,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const confluenceDiagnostics = createConfluenceDiagnostics();
   // One position at a time: the slot is released only after SL/TP2 resolves the filled trade.
   let busyUntil = -1;
-  // The same setup re-prints on every candle until price reaches it. Count each distinct
-  // direction/entry/stop combination once so the counters describe setups, not candles.
+  // The same confirmed setup can persist across candles. Count each distinct
+  // direction/POI/inducement lifecycle once so counters describe setups, not candles.
   const seenSetups = new Set<string>();
   // An HTF POI/OB can authorize one completed setup lifecycle only.
   const consumedPoiKeys = new Set<string>();
@@ -487,7 +486,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const tp1 = res.tp1;
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
-    const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
     const setupKey = setupLifecycleKey({
       direction: res.direction,
       setup2: setup2Active,
@@ -634,73 +632,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // even if the limit never fills; a later SCOB/CHoCH cannot submit a duplicate order.
     seenSetups.add(setupKey);
 
-    // ---- Limit fill: candle i is the first candle after the signal cutoff ----------
-    let fillIdx = -1;
-    let runnerIdx = -1;
-    let preFillStopIdx = -1;
-    // Setup 2 remains active until TP2 is reached unfilled or a candle body closes
-    // completely beyond its POI. It does not inherit the generic 30-bar fill expiry.
-    const fillLimit = setup2Active ? candles.length - i : scobPre ? 1 : fillWindow;
-    const tp2Reached = (c: Candle) => dir === "LONG" ? c.high >= tp : c.low <= tp;
-    let setup2InvalidatedIdx = -1;
-
-    // Candle i is the first fully forward candle after the signal cutoff.
-    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
-      const c = candles[j];
-      if (setup2Active && (dir === "LONG" ? c.close < res.poi.ob.low : c.close > res.poi.ob.high)) {
-        setup2InvalidatedIdx = j;
-        break;
-      }
-      // Before the OB limit fills, only a candle BODY CLOSE beyond the stop
-      // invalidates the pending order as NO_FILL. A wick through the stop is not
-      // enough: if price also reaches the entry, the limit order is considered filled.
-      // LONG invalidation is a close below SL; SHORT invalidation is a close above SL.
-      if (dir === "LONG" ? c.close < sl : c.close > sl) {
-        preFillStopIdx = j;
-        break;
-      }
-      if (tp2Reached(c)) { runnerIdx = j; break; }
-      if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-    }
-
-    if (fillIdx < 0 && preFillStopIdx >= 0) {
-      diagnostic.status = "NO_FILL";
-      diagnostic.detail = "A candle closed beyond the stop after confirmation but before the OB limit entry filled; no trade was opened";
-      noFill++;
-      seenSetups.add(setupKey);
-      consumedPoiKeys.add(poiLifecycleKey);
-      busyUntil = preFillStopIdx;
-      continue;
-    }
-
-    if (fillIdx < 0 && setup2InvalidatedIdx >= 0) {
-      diagnostic.status = "SETUP2_INVALIDATED";
-      diagnostic.detail = "Setup 2 POI invalidated: a candle body closed beyond the POI before the limit entry filled";
-      noFill++;
-      seenSetups.add(setupKey);
-      consumedPoiKeys.add(poiLifecycleKey);
-      busyUntil = setup2InvalidatedIdx;
-      continue;
-    }
-    if (fillIdx < 0 && runnerIdx >= 0) {
-      diagnostic.status = "UNFILLED_RUNNER";
-      diagnostic.detail = "Price reached TP2 before the OB mean-threshold limit entry";
-      noFill++;
-      unfilledRunners++;
-      seenSetups.add(setupKey); // the setup expired without a fill after price ran to target
-      consumedPoiKeys.add(poiLifecycleKey);
-      busyUntil = runnerIdx;
-      continue;
-    }
-    if (fillIdx < 0) {
-      diagnostic.status = "NO_FILL";
-      diagnostic.detail = "OB mean-threshold limit entry was not reached inside the fill window";
-      noFill++;
-      seenSetups.add(setupKey); // the configured fill window elapsed (or pre-entry invalidation fired)
-      consumedPoiKeys.add(poiLifecycleKey);
-      continue;
-    }
-
+    // The institutional signal is a confirmed LTF close after the first OB tap.
+    // Execute at that signal close on the next available candle; do not wait for
+    // a legacy OB-mid limit retest that is not part of the replacement entry model.
+    const fillIdx = i;
     let exitReason: ExitReason | null = null;
     let exit = entry;
     let exitTs = candles[fillIdx].ts;

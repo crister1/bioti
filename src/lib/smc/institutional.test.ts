@@ -515,19 +515,25 @@ describe("Liquidity pool wick sweeps", () => {
   });
 });
 
-describe("Post-tap secondary confluence", () => {
-  it("finds any recent 3-candle reversal with at least 1.5x prior 20-bar volume", () => {
-    const candles = Array.from({ length: 23 }, (_, i) => mk(i, 100, 101, 99, 100, 100));
-    candles[19] = mk(19, 100.5, 100.6, 99.5, 100);
-    candles[20] = mk(20, 100, 100.1, 99, 99.5);
-    candles[21] = mk(21, 99.5, 101, 99.4, 100.5, 150);
-    expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(true);
-    candles[21] = mk(21, 99.5, 101, 99.4, 100.5, 149);
-    expect(hasPostTapCRTRecovery(candles, "LONG", 20, 5)).toBe(false);
+describe("Independent OHLC confluence modules", () => {
+  it("recognizes CRT range sweep and recovery without using volume averages", () => {
+    const candles = [
+      mk(0, 100, 101, 99, 100), mk(1, 100, 101, 99, 100),
+      mk(2, 100, 101, 99, 100), mk(3, 100, 101, 99, 100),
+      mk(4, 100, 101, 99, 100), mk(5, 100, 101, 99, 100),
+      mk(6, 99.5, 101.5, 98.5, 101.2),
+    ];
+    expect(hasPostTapCRTRecovery(candles, "LONG", 5, 3)).toBe(true);
+    candles[6] = mk(6, 99.5, 101.5, 98.5, 99.8);
+    expect(hasPostTapCRTRecovery(candles, "LONG", 5, 3)).toBe(false);
   });
 
-  it("accepts two touches or a level aligned with validated protected structure", () => {
-    const candles = [mk(0, 100, 100.1, 99.9, 100), mk(1, 99.8, 100.2, 99.7, 100)];
+  it("requires two distinct horizontal-level rejection episodes or a validated protected level", () => {
+    const candles = [
+      mk(0, 100, 100.1, 99.9, 100),
+      mk(1, 101, 101.2, 100.8, 101),
+      mk(2, 99.8, 100.2, 99.7, 100),
+    ];
     expect(hasHorizontalSR(candles, [100], undefined, 0.25)).toBe(true);
     expect(hasHorizontalSR(candles.slice(0, 1), [100], undefined, 0.25)).toBe(false);
     expect(hasHorizontalSR(candles.slice(0, 1), [100], 100.2, 0.25)).toBe(true);
