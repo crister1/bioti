@@ -2,11 +2,6 @@ import { Candle, Direction } from "./types";
 import { findSwings } from "./liquidity";
 import { InstitutionalOB, BreakerBlock, InversionFVG, UnicornZone } from "./institutional-types";
 
-function sweepTolerance(price: number): number {
-  if (!(price > 0) || !Number.isFinite(price)) return 0.00001;
-  const pipSize = Math.pow(10, Math.floor(Math.log10(price)) - 4);
-  return pipSize * 0.1;
-}
 
 export interface ObLifecycleAssessment {
   tapCount: number;
@@ -46,8 +41,9 @@ export function assessObLifecycle(
 }
 
 /**
- * An FVG is mitigated once a later candle trades back into its price interval.
- * The formation candle itself is excluded; callers pass the first candle after C3.
+ * Standalone FVG mitigation diagnostic. OB eligibility does not expire merely
+ * because its displacement FVG is later traded into; OB invalidation is governed
+ * by a source-timeframe close completely through the OB boundary.
  */
 export function isFvgMitigated(
   candles: Candle[],
@@ -57,7 +53,6 @@ export function isFvgMitigated(
 ): boolean {
   if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
   for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    // Any intersection with the FVG, including a boundary touch, counts as mitigation.
     if (candles[i].low <= top && candles[i].high >= bottom) return true;
   }
   return false;
@@ -66,7 +61,7 @@ export function isFvgMitigated(
 /**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
- * 2. Unmitigated 3-Candle FVG (Displacement Imbalance)
+ * 2. 3-Candle FVG (Displacement Imbalance)
  * 3. Body-Close BOS
  * 4. Source-timeframe boundary invalidation; repeated taps remain active until execution consumption.
  */
@@ -93,12 +88,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     const previousCandle = candles[i - 1];
     if (confirmedHigh >= 0) {
       const highLevel = candles[confirmedHigh].high;
-      if (previousCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
+      if (previousCandle.high > highLevel) confirmedHighSwept = true;
       if (previousCandle.close > highLevel) confirmedHighBroken = true;
     }
     if (confirmedLow >= 0) {
       const lowLevel = candles[confirmedLow].low;
-      if (previousCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
+      if (previousCandle.low < lowLevel) confirmedLowSwept = true;
       if (previousCandle.close < lowLevel) confirmedLowBroken = true;
     }
 
@@ -130,22 +125,18 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       if (
         confirmedLow < 0 || confirmedHigh < 0 ||
         confirmedLowSwept || confirmedHighBroken ||
-        obCandle.low > candles[confirmedLow].low - sweepTolerance(candles[confirmedLow].low) ||
+        obCandle.low >= candles[confirmedLow].low ||
         obCandle.close > candles[confirmedHigh].high
       ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
-      // The bullish FVG is the gap between C1 high and C3 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, candleAfter.low, obCandle.high)) continue;
-
-      // BOS must body-close beyond the last confirmed opposing swing high.
+      // A single CLOSED candle body beyond the last confirmed opposing swing
+      // high confirms BOS. No extra consecutive-close or fixed-bar deadline.
       let bosIdx = -1;
       const bosLevel = candles[confirmedHigh].high;
-      for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close > candles[k].open && candles[k].close > bosLevel &&
-            candles[k + 1]?.close > bosLevel) {
+      for (let k = i + 1; k < candles.length; k++) {
+        if (candles[k].close > bosLevel) {
           bosIdx = k;
           break;
         }
@@ -154,10 +145,13 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      // Lifecycle starts immediately after the origin candle, not after BOS:
-      // a pre-confirmation close beyond the full boundary invalidates the candidate,
-      // and an early tap must not be erased by waiting for structural confirmation.
-      const lifecycle = assessObLifecycle(candles, i + 1, "LONG", obHigh, obLow);
+      // The OB must survive through its confirming BOS. Any body close through
+      // the full boundary before confirmation permanently rejects the candidate.
+      const invalidatedBeforeBos = candles.slice(i + 1, bosIdx + 1)
+        .some((c) => c.close < obLow);
+      if (invalidatedBeforeBos) continue;
+      // Mitigation starts only after BOS; the displacement leg itself is not a retap.
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "LONG", obHigh, obLow);
       obs.push({
         id: `OB_BULL_${obCandle.ts}`,
         direction: "LONG",
@@ -194,22 +188,18 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       if (
         confirmedHigh < 0 || confirmedLow < 0 ||
         confirmedHighSwept || confirmedLowBroken ||
-        obCandle.high < candles[confirmedHigh].high + sweepTolerance(candles[confirmedHigh].high) ||
+        obCandle.high <= candles[confirmedHigh].high ||
         obCandle.close < candles[confirmedLow].low
       ) continue;
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
-      // The bearish FVG is the gap between C3 high and C1 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, obCandle.low, candleAfter.high)) continue;
-
-      // BOS must body-close beyond the last confirmed opposing swing low.
+      // A single CLOSED candle body beyond the last confirmed opposing swing
+      // low confirms BOS. No extra consecutive-close or fixed-bar deadline.
       let bosIdx = -1;
       const bosLevel = candles[confirmedLow].low;
-      for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close < candles[k].open && candles[k].close < bosLevel &&
-            candles[k + 1]?.close < bosLevel) {
+      for (let k = i + 1; k < candles.length; k++) {
+        if (candles[k].close < bosLevel) {
           bosIdx = k;
           break;
         }
@@ -218,8 +208,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const obHigh = obCandle.high;
       const obLow = obCandle.low;
-      // Mirror the bullish lifecycle: pre-BOS invalidation/mitigation still counts.
-      const lifecycle = assessObLifecycle(candles, i + 1, "SHORT", obHigh, obLow);
+      // Mirror the bullish rule: a body close through the full boundary before
+      // BOS rejects the candidate; mitigation is counted only after confirmation.
+      const invalidatedBeforeBos = candles.slice(i + 1, bosIdx + 1)
+        .some((c) => c.close > obHigh);
+      if (invalidatedBeforeBos) continue;
+      const lifecycle = assessObLifecycle(candles, bosIdx + 1, "SHORT", obHigh, obLow);
       obs.push({
         id: `OB_BEAR_${obCandle.ts}`,
         direction: "SHORT",

@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, unsweptHtfPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -8,19 +8,19 @@ import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 import { resolveMatrixPD } from "./pdMatrixResolver";
 import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery } from "./confluence";
 import { calculateRR } from "./rr";
-import { buildTimeframeViews } from "./matrix";
+import { buildTimeframeViews, TF_MINUTES } from "./matrix";
 import { resolveBias, structuralBias, type BiasResult } from "./bias";
 import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
+  evaluateSetup1, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveDealingRangeBounds } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -28,14 +28,11 @@ import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
 
-function detectKillzone(ts: number): AnalysisResult["killzone"] {
+export function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (mins >= 7 * 60 && mins < 11 * 60) return { name: "LONDON", active: true };
-  if (mins >= 12 * 60 && mins < 16 * 60) {
-    if (mins >= 15 * 60) return { name: "SILVER BULLET", active: true };
-    return { name: "NEW YORK", active: true };
-  }
+  if (mins >= 7 * 60 && mins < 10 * 60) return { name: "LONDON", active: true };
+  if (mins >= 12 * 60 && mins < 15 * 60) return { name: "NEW YORK", active: true };
   return { name: "OFF", active: false };
 }
 
@@ -55,37 +52,38 @@ export function nearestDirectionalTarget(
 }
 
 /**
- * TP2 is the confirmed swing that started the pullback into the selected OB:
- * LONG -> last confirmed HH after bullish displacement and before first OB tap;
- * SHORT -> last confirmed LL after bearish displacement and before first OB tap.
- * The OB's own native HTF history is used; external dealing-range extremes are
- * deliberately excluded from this target calculation.
+ * Select the nearest opposing internal FVG boundary for TP1.
+ *
+ * Candles must be chronological and closed. LONG positions target the near
+ * edge of a bearish FVG; SHORT positions target the near edge of a bullish
+ * FVG. A candidate must sit strictly between entry and the structural TP2.
  */
-export function pullbackOriginTarget(
+export function opposingInternalFvgTarget(
   candles: Candle[],
-  ob: OrderBlock,
+  entry: number,
+  tp2: number,
   direction: Direction,
-): { price: number; ts: number } | null {
-  if (candles.length < 5 || !(ob.high > ob.low) || !Number.isFinite(ob.ts)) return null;
-  const obIndex = candles.findIndex((c) => c.ts === ob.ts);
-  if (obIndex < 0) return null;
-  const obModels = detectInstitutionalOBs(candles, direction);
-  const model = obModels.find((candidate) => candidate.candle.ts === ob.ts);
-  const displacementIndex = model?.bosCandleIndex ?? obIndex;
-  const tapIndex = candles.findIndex((c, i) =>
-    i > displacementIndex && c.low <= ob.high && c.high >= ob.low);
-  if (tapIndex < 0) return null;
+): number | null {
+  if (!Number.isFinite(entry) || !Number.isFinite(tp2) ||
+      (direction === "LONG" ? tp2 <= entry : tp2 >= entry)) return null;
 
-  const { highs, lows } = findSwings(candles);
-  const pivots = direction === "LONG" ? highs : lows;
-  const eligible = pivots.filter((index) =>
-    index > displacementIndex && index + 2 < tapIndex);
-  if (!eligible.length) return null;
-  const pivotIndex = eligible[eligible.length - 1];
-  const price = direction === "LONG" ? candles[pivotIndex].high : candles[pivotIndex].low;
-  return Number.isFinite(price) && price > 0
-    ? { price, ts: candles[pivotIndex].ts }
-    : null;
+  let nearest: number | null = null;
+  for (let i = 2; i < candles.length; i++) {
+    const first = candles[i - 2];
+    const third = candles[i];
+    const candidate = direction === "LONG"
+      ? (third.high < first.low ? third.high : NaN)
+      : (third.low > first.high ? first.high : NaN);
+    const valid = Number.isFinite(candidate) &&
+      (direction === "LONG"
+        ? candidate > entry && candidate < tp2
+        : candidate < entry && candidate > tp2);
+    if (!valid) continue;
+    if (nearest == null || (direction === "LONG" ? candidate < nearest : candidate > nearest)) {
+      nearest = candidate;
+    }
+  }
+  return nearest;
 }
 
 /** Prefer the nearest unswept opposing liquidity pool; only use structural levels when no pool exists. */
@@ -121,6 +119,32 @@ export function selectDirectionalTp2(
   return structural.length ? { price: structural[0].price, source: structural[0].source } : null;
 }
 
+/**
+ * Resolve TP2 from weak external swing liquidity when present. The farthest
+ * weak high/low inside the active dealing range is the external objective;
+ * otherwise use the dealing-range boundary itself.
+ */
+export function weakExternalRangeTarget(
+  levels: StructuralLevel[],
+  range: { high: number; low: number },
+  entry: number,
+  direction: Direction,
+): { price: number; ts: number } | null {
+  const side = direction === "LONG" ? "HIGH" : "LOW";
+  const candidates = levels.filter((level) =>
+    level.side === side &&
+    level.tag === "ENGINEERED_LIQUIDITY" &&
+    Number.isFinite(level.price) &&
+    level.price >= range.low && level.price <= range.high &&
+    (direction === "LONG" ? level.price > entry : level.price < entry),
+  );
+  if (!candidates.length) return null;
+  const selected = direction === "LONG"
+    ? candidates.reduce((best, level) => level.price > best.price ? level : best)
+    : candidates.reduce((best, level) => level.price < best.price ? level : best);
+  return { price: selected.price, ts: selected.ts };
+}
+
 /** TP2 is the far external boundary: HIGH for LONG, LOW for SHORT. */
 export function externalDealingRangeTp2(
   range: { high: number; low: number },
@@ -131,51 +155,6 @@ export function externalDealingRangeTp2(
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(entry) ||
       (direction === "LONG" ? target <= entry : target >= entry)) return null;
   return target;
-}
-
-/** Nearest confirmed opposing swing high/low used as the TP2 magnet. */
-function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
-  const window = candles.slice(-Math.min(candles.length, 200));
-  const { highs, lows } = findSwings(window);
-  const lastClose = candles[candles.length - 1]?.close ?? entry;
-  const boundary = direction === "LONG" ? Math.max(entry, lastClose) : Math.min(entry, lastClose);
-  const candidates = direction === "LONG"
-    ? highs.map((i) => window[i].high).filter((price) => price > boundary)
-    : lows.map((i) => window[i].low).filter((price) => price < boundary);
-  return direction === "LONG" ? (candidates.length ? Math.min(...candidates) : null)
-    : (candidates.length ? Math.max(...candidates) : null);
-}
-
-/** Nearest LTF swing level with at least two separate wick-test/rejection events. */
-function nearestRespectedLtfSr(candles: Candle[], entry: number, direction: Direction, tolerance: number): { price: number; touches: number } | null {
-  if (candles.length < 8 || !(tolerance > 0) || !Number.isFinite(tolerance)) return null;
-  const windowStart = Math.max(0, candles.length - 100);
-  const window = candles.slice(windowStart);
-  const swings = findSwings(window);
-  const indices = direction === "LONG" ? swings.lows : swings.highs;
-  const candidates = indices
-    .map((index) => ({ index, price: direction === "LONG" ? window[index].low : window[index].high }))
-    .filter(({ price }) => Number.isFinite(price) && price > 0 &&
-      (direction === "LONG" ? price < entry : price > entry));
-  const qualified: Array<{ price: number; touches: number; distance: number }> = [];
-  for (const candidate of candidates) {
-    let touches = 0;
-    let inTouchEpisode = false;
-    for (let i = candidate.index + 1; i < window.length; i++) {
-      const candle = window[i];
-      const intersects = candle.low <= candidate.price + tolerance && candle.high >= candidate.price - tolerance;
-      const rejected = direction === "LONG" ? candle.close > candidate.price : candle.close < candidate.price;
-      if (!intersects) {
-        inTouchEpisode = false;
-        continue;
-      }
-      if (!inTouchEpisode && rejected) touches++;
-      inTouchEpisode = true;
-    }
-    if (touches >= 2) qualified.push({ ...candidate, touches, distance: Math.abs(entry - candidate.price) });
-  }
-  qualified.sort((a, b) => a.distance - b.distance);
-  return qualified.length ? { price: qualified[0].price, touches: qualified[0].touches } : null;
 }
 
 /**
@@ -194,7 +173,8 @@ function tappedPOIIndex(candles: Candle[], poi: POI, tolerance: number, fromInde
   let latestTap = -1;
   for (let i = start; i < candles.length; i++) {
     const c = candles[i];
-    if (c.high >= lo && c.low <= hi) latestTap = i;
+    const tapped = poi.ob.direction === "LONG" ? c.low <= hi : c.high >= lo;
+    if (tapped) latestTap = i;
   }
   return latestTap;
 }
@@ -219,7 +199,7 @@ export interface ProcessInput {
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
-  /** Still-forming LTF bar (Candle 4 live ticks for the 4-Candle SCOB). Never used for structure. */
+  /** Legacy optional live-bar input; ignored so strategy confirmation remains closed-candle only. */
   formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
@@ -279,17 +259,16 @@ export function isPremiumDiscountAligned(
   fibValid: boolean,
   marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  if (!fibValid) return false;
-  if (!marketZone) return fibValid;
-  // Rule 5: Cannot buy if live market is in PREMIUM, cannot sell if live market is in DISCOUNT
-  return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
+  // The specification defines PD from the CLOSED market candle relative to
+  // the 50% equilibrium: equality is neutral and does not qualify either side.
+  if (!marketZone) return false;
+  return direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM";
 }
 
 export interface LtfEntryLevelsInput {
-  trigger: "CHOCH" | "SCOB" | "NONE";
+  trigger: "CHOCH" | "ENGULFING" | "NONE";
   poi: POI;
   zone: SMCZone | null;
-  scobEntry?: number | undefined;
   chochPreRaidLevel?: number | undefined;
   ltfExecEntry?: number | undefined;
   lastClose: number;
@@ -300,13 +279,8 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
   // LONG stops sit below demand (use OB low); SHORT stops sit above supply (use OB high).
   const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.low : input.poi.ob.high;
   
-  if (input.trigger === "SCOB") {
-    // 4-Candle SCOB: Entry anchored to Candle 2 boundary
-    const entry = input.scobEntry ?? obBoundary;
-    return { conservative: entry, aggressive: entry };
-  }
-  
-        if (input.trigger === "CHOCH") {
+
+        if (input.trigger === "CHOCH" || input.trigger === "ENGULFING") {
     // Institutional FVG Consequent Encroachment / Breaker retest limit entry
     if (input.ltfExecEntry != null && Number.isFinite(input.ltfExecEntry) && input.ltfExecEntry > 0) {
       return {
@@ -420,78 +394,32 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   return input.btc ? profileStage(input, "btcModifier", () => applyBtcModifier(res, input)) : res;
 }
 
-function buildInstitutionalPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
-  const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const instOBs = detectInstitutionalOBs(candles, direction);
-  // When external protection is confirmed, select the OB that actually contains
-  // that protected wick. Do not silently substitute a newer, unrelated internal OB.
-  const anchor = protectedLevel?.price;
-  const tolerance = anchor != null && anchor > 0
-    ? Math.pow(10, Math.floor(Math.log10(anchor)) - 4) * 2
-    : 0;
-  const validCandidates = instOBs.filter((o) => o.isValid && !o.isSpent);
-  const anchoredCandidates = anchor != null
-    ? validCandidates.filter((o) => o.low <= anchor + tolerance && o.high >= anchor - tolerance)
-    : validCandidates;
-  const validOB = anchoredCandidates.at(-1);
-  if (protectedLevel && !validOB) {
+function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
+  const label = direction === "LONG" ? "Bullish Institutional OB" : "Bearish Institutional OB";
+  const validOB = detectInstitutionalOBs(candles, direction)
+    .filter((ob) => ob.isValid && !ob.isSpent)
+    .at(-1);
+  if (!validOB) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }
-  if (validOB) {
-    const ob: OrderBlock = {
-      high: validOB.high,
-      low: validOB.low,
-      mid: validOB.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    };
-    const fvg: FairValueGap = {
-      high: validOB.fvg.top,
-      low: validOB.fvg.bottom,
-      mid: validOB.fvg.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    };
-    // IDM is intentionally not precomputed on HTF. evaluateSetup1 derives
-    // the instructional internal pivot independently on each native MTF/LTF feed.
-    return {
-      ob,
-      fvg,
-      status: "VALID_PROTECTED",
-      label,
-    };
-  }
-  return buildPOI(candles, direction);
-}
 
-/** Select a fresh, unspent institutional POI whose origin belongs to Trade 2's re-entry leg. */
-function buildContinuationInstitutionalPOI(
-  candles: Candle[],
-  direction: Direction,
-  rangeStartTs: number,
-): POI | null {
-  const validOB = detectInstitutionalOBs(candles, direction)
-    .filter((ob) => ob.isValid && !ob.isSpent && ob.candle.ts >= rangeStartTs)
-    .at(-1);
-  if (!validOB) return null;
-  return {
-    ob: {
-      high: validOB.high,
-      low: validOB.low,
-      mid: validOB.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    },
-    fvg: {
-      high: validOB.fvg.top,
-      low: validOB.fvg.bottom,
-      mid: validOB.fvg.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    },
-    status: "VALID_PROTECTED",
-    label: "Trade 2 Re-entry OB",
+  const ob: OrderBlock = {
+    high: validOB.high,
+    low: validOB.low,
+    mid: validOB.midpoint,
+    direction,
+    ts: validOB.candle.ts,
+    confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
   };
+  const fvg: FairValueGap = {
+    high: validOB.fvg.top,
+    low: validOB.fvg.bottom,
+    mid: validOB.fvg.midpoint,
+    direction,
+    ts: validOB.candle.ts,
+  };
+  // IDM is derived independently on each native MTF/LTF feed after BOS.
+  return { ob, fvg, status: "VALID_PROTECTED", label };
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -533,8 +461,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       // One POI source for every matrix: its own native HTF, anchored to its
       // own protected external wick whenever that level is confirmed.
       extremePois: {
-        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG", extLevels.protectedLow)),
-        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT", extLevels.protectedHigh)),
+        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
+        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
       },
       extremeOrigin: "HTF",
       // Keep all five POI families in the same HTF structural snapshot. Failed
@@ -557,12 +485,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bias = structure.bias;
   // The selected matrix bias is the sole directional source for this strategy.
   const direction = bias.direction;
-  const nativeHtf = hasNativeHtf ? input.htfCandles! : [];
-  const continuationRangeCandidate = resolveContinuationReentryDealingRangeBounds(nativeHtf, direction);
-  const continuationPoi = continuationRangeCandidate
-    ? buildContinuationInstitutionalPOI(nativeHtf, direction, continuationRangeCandidate.startTs)
-    : null;
-  const useContinuationTrade2 = continuationRangeCandidate != null && continuationPoi != null;
   const marketRegime = classifyMarketRegime({ htfCandles: views.htf, mtfCandles: views.mtf, htfBias: bias.htfBias, mtfBias: bias.mtfBias ?? "RANGING" });
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
@@ -619,102 +541,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // discarding all but the newest repeated the expensive IDM scan unnecessarily.
   // Setup 2 deliberately retains its existing protected-level / OB-specific lifecycle.
   const extLevels = structure.extLevels;
-  const protectedAnchor = direction === "LONG" ? extLevels.protectedLow : extLevels.protectedHigh;
-  const anchorTolerance = protectedAnchor
-    ? Math.pow(10, Math.floor(Math.log10(protectedAnchor.price)) - 4) * 2
-    : 0;
-  const setup1Candidates = protectedAnchor
-    ? structure.structuralCandidates[direction].filter((candidate) =>
-        candidate.kind === "ORDER_BLOCK" &&
-        candidate.low <= protectedAnchor.price + anchorTolerance &&
-        candidate.high >= protectedAnchor.price - anchorTolerance,
-      )
-    : structure.structuralCandidates[direction];
-  const selectedSetup1Candidate = [...setup1Candidates]
-    .sort((a, b) => {
-      const aTs = a.kind === "MITIGATION_BLOCK" ? a.block.retestedAtTs : a.ts;
-      const bTs = b.kind === "MITIGATION_BLOCK" ? b.block.retestedAtTs : b.ts;
-      return bTs - aTs;
-    })[0];
-  const selectedSetup1ActivationTs = selectedSetup1Candidate
-    ? selectedSetup1Candidate.kind === "MITIGATION_BLOCK"
-      ? selectedSetup1Candidate.block.retestedAtTs
-      : selectedSetup1Candidate.ts
-    : undefined;
-  const setup1Poi: POI = selectedSetup1Candidate && selectedSetup1ActivationTs != null
-    ? {
-        ob: {
-          high: selectedSetup1Candidate.high,
-          low: selectedSetup1Candidate.low,
-          mid: (selectedSetup1Candidate.high + selectedSetup1Candidate.low) / 2,
-          direction,
-          ts: selectedSetup1ActivationTs,
-        },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-      }
-    : extremePoi;
+  // Only the institutionally qualified OB can authorize Setup 1 execution.
+  const setup1Poi: POI = extremePoi;
   const extS1 = profileStage(input, "setup1Evaluation", () =>
     evaluateSetup1(feedsFor("EXTREME"), setup1Poi, direction, setup1MacroRange),
   );
-  // Evaluate Setup 2 independently; a complete external raid lifecycle takes precedence.
-  const extS2 = profileStage(input, "setup2Evaluation", () => evaluateSetup2(ltfCandles, views.htf, null, extLevels, direction));
-
   // Protected High / Low of the HTF dealing range
   const levels = extLevels;
 
-  // Setup 2 wins only when the external HTF raid and a genuine, non-invalidated
-  // directional HTF OB confirmed before that raid are both present. Otherwise Setup 1
-  // remains the fallback and retains its existing qualification rules.
-  let poiTrack: POITrack = "EXTREME";
-  let poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
-  let poiOrigin = extremeOrigin;
-  const poiTolerance = atr14 * 0.5;
-  let setupModel: SetupModel = "NONE";
-  let setupState: SetupState = "TRACKING";
-  let setupDetail = "waiting for a qualifying Setup 1 or Setup 2 lifecycle";
-  let raidExtreme: number | undefined;
-  let raidTs: number | undefined;
-  let raidCandle: Candle | undefined;
-  // Keep the selected Setup 1 evaluation available for result assembly below.
-  // Setup 2 may take precedence, but Setup 1 remains the fallback diagnostic source.
-  let setup1 = extS1;
-
-  if (!useContinuationTrade2 && extS2.state === "AWAITING_LTF_CHOCH" && extS2.protectedLevel != null &&
-      extS2.raidExtreme != null && extS2.raidTs != null) {
-    const zone = profileStage(input, "latestZone", () => latestZoneBefore(views.htf, direction, extS2.raidTs!));
-    if (zone) {
-      setupModel = "SETUP_2_LIQUIDITY_RAID";
-      setupState = extS2.state;
-      setupDetail = extS2.detail;
-      raidExtreme = extS2.raidExtreme;
-      raidTs = extS2.raidTs;
-      raidCandle = extS2.raidCandle;
-      poi = {
-        ob: { high: zone.high, low: zone.low, mid: zone.mid, direction, ts: zone.ts },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-        inducementPrice: extS2.protectedLevel,
-      };
-      poiOrigin = extremeOrigin;
-    } else {
-      setupDetail = "valid external HTF raid found, but no non-invalidated directional HTF OB was confirmed before the raid";
-    }
-  } else {
-    setupDetail = extS2.detail;
-  }
-
-  if (setupModel === "NONE") {
-    // Setup 1 uses the independently selected valid structural POI candidate.
-    setup1 = extS1;
-    setupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
-    setupState = setup1.state;
-    setupDetail = useContinuationTrade2
-      ? `Trade 2 · fresh re-entry POI · ${setup1.detail}`
-      : setup1.detail;
-  }
-
-  const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
+  // The specified execution model uses the internal IDM -> sweep -> OB tap
+  // lifecycle only. External protected-level raids are not a substitute for IDM.
+  const poiTrack: POITrack = "EXTREME";
+  const poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
+  const poiOrigin = extremeOrigin;
+  const poiTolerance = 0;
+  const setup1 = extS1;
+  const setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION"
+    ? "SETUP_1_INDUCED_OB"
+    : "NONE";
+  const setupState: SetupState = setup1.state;
+  const setupDetail = setup1.detail;
+  const setupReady = setupState === "AWAITING_LTF_CONFIRMATION";
   markProfilePhase("phase.poiAndSetupRouting");
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
@@ -727,9 +574,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The active setup lifecycle starts at the qualifying inducement sweep / liquidity raid.
   const poiLifecycleStartTs = setupModel === "SETUP_1_INDUCED_OB"
     ? (setup1.sweepTs ?? Infinity)
-    : setupModel === "SETUP_2_LIQUIDITY_RAID"
-      ? (raidTs ?? Infinity)
-      : Infinity;
+    : Infinity;
   const poiChochContext = {
     poiHigh: poi.ob.high,
     poiLow: poi.ob.low,
@@ -737,7 +582,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
   const choch = profileStage(input, "chochDirectional", () =>
     detectCHoCH(ltfCandles, direction, mode, poiChochContext));
-  // SCOB is an entry trigger, never a substitute for POI-anchored CHoCH.
   // Every setup must complete the same directional, post-sweep POI confirmation.
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
@@ -760,7 +604,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Only a real LTF candle overlapping this exact POI after the IDM sweep / raid
   // can authorize execution; a stale HTF protected swing is never a substitute.
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
-  const tapFrom = Math.max(0, ltfCandles.length - 30);
+  const tapFrom = 0;
   const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
   const tapped = poiTapIndex >= 0;
   // Executable reach: price must still be within striking distance of the limit entry,
@@ -769,23 +613,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiInReach = profileStage(input, "poiReachChecks", () => isPoiInReach(poi.ob.mid, last.close, atr14, input.requirePoiReach !== false));
   const priceAtPOI = tapped || poiInReach;
   // Price MUST sweep inducement (setupReady) before qualifying LTF CHoCH
-  const setup2PoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs && (choch.ts == null || c.ts <= choch.ts))
-    : ltfCandles;
-  const setup2PoiTapIndex = tappedPOIIndex(
-    setup2PoiCandles, poi, poiTolerance, Math.max(0, setup2PoiCandles.length - 30),
-  );
-  const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
-  const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, choch.ts, setup2PoiTapTs);
-  const setup2PoiInvalidated = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null &&
-    setup2PoiWasInvalidated(ltfCandles, poi.ob.high, poi.ob.low, direction, raidTs);
-  if (setup2PoiInvalidated) {
-    setupState = "INVALIDATED";
-    setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
-  }
-  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI &&
-    setupReady && setup2ChronologyValid && !setup2PoiInvalidated;
+
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -797,65 +625,32 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     choch.valid ? choch.preRaidLevel : undefined
   ));
 
-  // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
-  const fakeScob = ltfExec.trapDetected === "FAKE_SCOB";
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
-
-    // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
-  const scob = profileStage(input, "scobEvaluation", () => evaluateScob(
-    ltfCandles, direction, input.formingCandle, { high: poi.ob.high, low: poi.ob.low },
-  ));
-  // Bound the tap candle to the actual confirmation event; a later POI revisit
-  // must never be used retroactively as the stop anchor for an earlier trigger.
-  const lastPoiTapBeforeChoch = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, choch.ts ?? Infinity)
+  // The POI tap must occur after the IDM sweep and before the current
+  // closed LTF candle that supplies the execution confirmation.
+  const triggerConfirmationTs = last.ts;
+  const lastPoiTapBeforeTrigger = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, triggerConfirmationTs)
     : undefined;
-  const lastPoiTapBeforeScob = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, scob.candle3?.ts ?? Infinity)
-    : undefined;
-  const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle3 == null || c.ts <= scob.candle3.ts))
-    : ltfCandles;
-  const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
-  const scobPoiTapIndex = tappedPOIIndex(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
-  const scobPoiTapTs = scobPoiTapIndex >= 0 ? scobPoiCandles[scobPoiTapIndex].ts : undefined;
-  const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, scob.candle3?.ts, scobPoiTapTs);
-  const scobAtPoi =
-    htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
-    scobPoiTapIndex >= 0;
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
+  const postSweepPoiTap = lastPoiTapBeforeTrigger != null &&
+    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeTrigger.low : lastPoiTapBeforeTrigger.high);
 
-  // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
-  const conservativeObTappedForChoch = !setup2PoiInvalidated && lastPoiTapBeforeChoch != null &&
-    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
-  const conservativeObTappedForScob = !setup2PoiInvalidated && lastPoiTapBeforeScob != null &&
-    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeScob.low : lastPoiTapBeforeScob.high);
-
-  // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
-  // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
-  let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  // CHoCH is a mandatory structural authorization for EVERY execution model.
-  // SCOB is only an entry trigger; it cannot bypass a missing, invalid, opposing,
-  // or POI-disconnected body-close CHoCH.
-  if (setupReady && conservativeObTappedForChoch && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
-      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
-    ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTappedForScob && chochQualified && !setup2PoiInvalidated &&
-      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
-    ltfTrigger = "SCOB";
+  // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
+  let ltfTrigger: "CHOCH" | "ENGULFING" | "NONE" = "NONE";
+  if (setupReady && postSweepPoiTap &&
+      ltfExec.triggered && (ltfExec.model === "CHOCH_BODY" || ltfExec.model === "ENGULFING") &&
+      htfPoiValid && priceAtPOI) {
+    ltfTrigger = ltfExec.model === "ENGULFING" ? "ENGULFING" : "CHOCH";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
   markProfilePhase("phase.ltfConfirmation");
 
-  const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
   const ltfDisplacementZone = (setupReady && ltfConfirmed) ? profileStage(input, "latestZone", () => latestZone(ltfCandles.slice(tapFrom), direction)) : undefined;
     const ltfEntries = resolveLtfEntryLevels({
     trigger: ltfTrigger,
     poi,
     zone: ltfDisplacementZone,
-    scobEntry,
     chochPreRaidLevel: choch.preRaidLevel,
     ltfExecEntry: ltfExec.triggered && ltfExec.entryPrice > 0 ? ltfExec.entryPrice : undefined,
     lastClose: last.close,
@@ -867,35 +662,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = profileStage(input, "riskBuffer", () => riskBuffer(matrix, ltfCandles, views.mtf, spread));
 
-  // Stop anchor: nearest confirmed LTF support/resistance swing that price has
-  // tested and rejected at least twice. Touches are distinct episodes, not
-  // consecutive candles, and the level must sit on the protective side of entry.
-  const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
+  // SL is anchored only to the active protected swing; if unavailable, use the
+  // corresponding OB boundary. The existing matrix-routed buffer is applied outside it.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  const protectedSweepMatchesLevel = sweep.swept &&
-    sweep.price != null && Number.isFinite(sweep.price) &&
-    sweep.level != null && Number.isFinite(sweep.level) &&
-    protectedStopRecord != null &&
-    Math.abs(sweep.level - protectedStopRecord.price) <= Math.max(1e-8, Math.abs(protectedStopRecord.price) * 1e-8);
-  const sweepWickIsBeyondOb = sweep.swept && sweep.price != null && Number.isFinite(sweep.price) &&
-    (direction === "LONG" ? sweep.price < poi.ob.low : sweep.price > poi.ob.high);
-  const useSweepWickAsStopAnchor = protectedSweepMatchesLevel || sweepWickIsBeyondOb;
-  const safeAnchorSource = useSweepWickAsStopAnchor
-    ? "OB_RELATIVE_LIQUIDITY_SWEEP" as const
-    : ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
-  // A raid of the matrix's protected external level is authoritative even when
-  // its wick lands inside the OB zone. The SL must clear that exact wick price.
-  // Keep the existing matrix ATR + spread buffer beyond the swept wick.
-  const safeAnchor = useSweepWickAsStopAnchor
-    ? sweep.price!
-    : ltfSr?.price ?? (direction === "LONG" ? poi.ob.low : poi.ob.high);
-
-  // Apply the existing matrix-routed ATR + spread buffer beyond the selected
-  // sweep wick (or fallback structural anchor), while keeping the stop beyond entry.
-  let stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
-  if (direction === "LONG") stopLoss = Math.min(stopLoss, entryB - rb.total);
-  else stopLoss = Math.max(stopLoss, entryB + rb.total);
+  const hasProtectedStop = protectedStopLevel != null && Number.isFinite(protectedStopLevel) &&
+    protectedStopLevel > 0 &&
+    (direction === "LONG" ? protectedStopLevel < entryB : protectedStopLevel > entryB);
+  const safeAnchor = hasProtectedStop
+    ? protectedStopLevel!
+    : direction === "LONG" ? poi.ob.low : poi.ob.high;
+  const safeAnchorSource = hasProtectedStop ? "PROTECTED_SWING" as const : "POI_BOUNDARY" as const;
+  const stopLoss = direction === "LONG" ? safeAnchor - rb.total : safeAnchor + rb.total;
+  const stopGeometryValid = Number.isFinite(stopLoss) && stopLoss > 0 &&
+    (direction === "LONG" ? stopLoss < entryB : stopLoss > entryB);
 
   const stopAudit = {
     anchorPrice: safeAnchor,
@@ -903,10 +683,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     atrBuffer: rb.atrBuffer,
     spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
     totalBuffer: rb.total,
-    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
-      ? protectedStopLevel
-      : undefined,
-    protectedLevelTs: protectedStopRecord?.ts,
+    protectedLevel: hasProtectedStop ? protectedStopLevel : undefined,
+    protectedLevelTs: hasProtectedStop ? protectedStopRecord?.ts : undefined,
     protectedLevelIndex: protectedStopRecord?.index,
     protectedLevelAgeBars: protectedStopRecord && Number.isInteger(protectedStopRecord.index)
       ? Math.max(0, views.htf.length - 1 - protectedStopRecord.index)
@@ -947,14 +725,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // dealing-range anchors. Pair them only in directional chronological order;
   // the full-history HTF extrema remain an explicitly labelled macro fallback.
   // Internal BOS legs and Trade 2 re-entry legs never replace the external range.
-  const externalRange = resolveDealingRangeBounds(
+  // A tradable dealing range exists only when BOTH active protected boundaries
+  // are confirmed. Do not replace missing protected structure with a macro or
+  // observed-candle range; that would manufacture a different equilibrium.
+  const activeRange = resolveDealingRangeBounds(
     direction, last.close,
     levels.protectedHigh, levels.protectedLow,
-    macroHigh, macroLow,
+    NaN, NaN,
   );
-  const observedRange = externalRange ??
-    resolveObservedDealingRangeBounds(last.close, fibSource, NaN, NaN);
-  const activeRange = observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
   }
@@ -979,30 +757,42 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // skip the live-market half of the PD rule.
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-    // ---- TP2: external dealing-range extreme (LONG high / SHORT low) ----
-  // The external range is the protected structural range resolved above. TP2
-  // must reach its far boundary; the pullback-origin swing is not the runner
-  // objective. Each matrix supplies its own HTF protected range.
+  // ---- TP2: external dealing-range liquidity -------------------------------
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
+  const weakExternalTarget = weakExternalRangeTarget(levels.engineered, activeRange, entryB, direction);
+  const rangeBoundaryTarget = externalDealingRangeTp2(activeRange, entryB, direction);
+  const externalTarget = weakExternalTarget?.price ?? rangeBoundaryTarget;
+  const hasExternalTarget = externalTarget != null;
   const fallbackTp2 = direction === "LONG"
-    ? entryB + Math.max(riskAmount * 2, atr14 * 3)
-    : entryB - Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = externalTp2 ?? fallbackTp2;
-  const tp2Source = externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
-  const selectedTarget = externalTp2 != null
-    ? { price: externalTp2, source: "DEALING_RANGE" as const }
+    ? entryB + Math.max(riskAmount * 3, atr14 * 3)
+    : entryB - Math.max(riskAmount * 3, atr14 * 3);
+  // Diagnostic fallback only. It cannot qualify an execution without a real
+  // external range-liquidity boundary and a verified 3R reward.
+  const tp2 = externalTarget ?? fallbackTp2;
+  const tp2Source = !hasExternalTarget ? "ATR_FALLBACK" as const
+    : weakExternalTarget ? "STRUCTURAL_SWING" as const : "DEALING_RANGE" as const;
+  const tp2RR = riskAmount > 0 && hasExternalTarget
+    ? Math.abs(tp2 - entryB) / riskAmount
+    : 0;
+  const internalFvgTp1 = hasExternalTarget
+    ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction)
     : null;
+  const twoRTarget = direction === "LONG"
+    ? entryB + riskAmount * 2
+    : entryB - riskAmount * 2;
+  const tp1 = internalFvgTp1 ?? twoRTarget;
+  const tp1Source = internalFvgTp1 != null
+    ? "OPPOSING_INTERNAL_FVG" as const
+    : "TWO_R_FALLBACK" as const;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
-  // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
-    tp1Source: "INTERNAL_SCALE" as const,
+    tp1Source,
     tp2Source,
     targetTimeframe,
-    targetLiquidityPrice: selectedTarget?.price,
+    targetLiquidityTs: weakExternalTarget?.ts,
+    targetLiquidityPrice: hasExternalTarget ? tp2 : undefined,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
       (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
@@ -1013,7 +803,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
-  const killzone = detectKillzone(last.ts);
+  // Candle timestamps represent bar opens; classify the signal at its confirmed close time.
+  const killzone = detectKillzone(last.ts + TF_MINUTES[matrix.ltf] * 60_000);
 
     // Keep distance as a diagnostic only; it does not qualify or reject a setup.
   const strikingLevel = tapped ? entryB : poi.ob.mid;
@@ -1046,20 +837,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "liq_sweep",
-      label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: sweep.swept,
-      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+      label: "IDM sweep before OB tap",
+      passed: setup1.sweepTs != null,
+      detail: setup1.sweepTs == null
+        ? setup1.detail
+        : setup1.poiTapTs == null
+          ? `IDM ${direction} wick sweep confirmed @ ${setup1.idmPrice?.toPrecision(7) ?? "—"}; awaiting the first OB tap`
+          : `IDM swept @ ${setup1.idmPrice?.toPrecision(7) ?? "—"} before OB tap @ ${setup1.poiTapPrice?.toPrecision(7) ?? "—"}`,
     },
     {
       key: "choch",
-      label: `CHoCH+FVG / 4-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
+      label: `LTF CHoCH / Engulfing (@ ${poiOrigin} POI · ${mode})`,
       passed: ltfConfirmed,
-      detail: ltfTrigger === "SCOB"
-        ? `4-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
-        : ltfTrigger === "CHOCH"
+      detail: ltfTrigger === "CHOCH"
         ? ltfExec.detail
         : !setupReady
-        ? "Waiting for Inducement sweep before tracking LTF confirmation"
+        ? "Waiting for inducement sweep before tracking LTF confirmation"
         : wickBreakOnly
         ? ltfExec.detail
         : !choch.valid
@@ -1067,11 +860,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : opposingChochLive
         ? `LTF CHoCH printed against the ${direction} bias — bias has not flipped yet`
         : !htfPoiValid
-        ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
+        ? "LTF confirmation printed, but no valid directional POI is available"
         : !tapped
-        ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
+        ? "LTF confirmation printed away from the OB — waiting for a tap"
         : !poiInReach
-        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
+        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away`
         : choch.message,
     },
         {
@@ -1088,18 +881,45 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
     {
+      key: "stop_geometry",
+      label: "SL beyond protected swing / OB boundary",
+      passed: stopGeometryValid,
+      detail: stopGeometryValid
+        ? `${safeAnchorSource} @ ${safeAnchor.toPrecision(7)} ± ${rb.total.toPrecision(5)} buffer`
+        : "Stop is not on the protective side of entry; execution blocked",
+    },
+    {
       key: "premium_discount",
       label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: premiumDiscountAligned,
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+    },
+    {
+      key: "tp2_external_liquidity",
+      label: "TP2 external range liquidity (minimum 1:3 RR)",
+      passed: hasExternalTarget && tp2RR >= 3,
+      detail: hasExternalTarget
+        ? `External ${direction === "LONG" ? "high / weak-high liquidity" : "low / weak-low liquidity"} at ${tp2.toPrecision(7)} · ${tp2RR.toFixed(2)}R${tp2RR >= 3 ? "" : " · below 3.00R minimum"}`
+        : "No valid external dealing-range liquidity boundary beyond entry; trade blocked",
+    },
+    {
+      key: "killzone",
+      label: "Institutional UTC killzone",
+      passed: killzone.active,
+      detail: killzone.active
+        ? `${killzone.name} active · London 07:00–10:00 / New York 12:00–15:00 UTC`
+        : "New entries are blocked outside London 07:00–10:00 and New York 12:00–15:00 UTC",
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
 
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
-  const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+  const requiredRules = new Set([
+    "htf_bias", "choch", "loading_zone", "premium_discount", "stop_geometry", "tp2_external_liquidity", "killzone",
+  ]);
+  const coreSMCValid = ltfConfirmed &&
+    checklist.filter((rule) => requiredRules.has(rule.key)).every((rule) => rule.passed);
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
     profileStage(input, "crtRecovery", () => hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5));
@@ -1192,7 +1012,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     stopLoss,
     tp1,
     tp2,
-    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
+    rr: tp2RR,
   };
 
   const failureReasons: string[] = [];
@@ -1200,6 +1020,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (!hasExternalTarget || tp2RR < 3) failureReasons.push("No valid external range-liquidity TP2 with at least 1:3 reward-to-risk");
+  if (!killzone.active) failureReasons.push("Outside institutional UTC killzones");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -1211,7 +1033,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     score: confluence.total,
     threshold: confluence.threshold,
-    confluenceQualified: confluence.triggered,
+    confluenceQualified: coreSMCValid,
   });
   markProfilePhase("phase.resultAssembly");
 
@@ -1235,9 +1057,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       }
       const idmSweptForActiveLifecycle = setupModel === "SETUP_1_INDUCED_OB"
         ? setup1.sweepTs != null
-        : setupModel === "SETUP_2_LIQUIDITY_RAID"
-          ? sweep.swept
-          : false;
+        : false;
       return {
         price: idmPrice,
         state: idmSweptForActiveLifecycle ? "swept" as const : "pending" as const,
@@ -1270,7 +1090,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: 0,
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: coreSMCValid ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     poiTrack,
@@ -1295,26 +1115,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       poiTapTs: setup1.poiTapTs,
     } : undefined,
     ltfTrigger,
-    scob: {
-      phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE",
-      reason: scob.reason,
-      entry: scob.entry,
-      anchor: scob.anchor,
-      candle1Ts: scob.candle1?.ts,
-      candles: ([scob.candle1, scob.candle2, scob.candle3, scob.candle4].filter(Boolean) as Candle[]).map((c, i) => ({
-        label: (["C1", "C2", "C3", "C4"] as const)[i], ts: c.ts, open: c.open, high: c.high, low: c.low, close: c.close,
-      })),
-    },
-    setup2: setupModel === "SETUP_2_LIQUIDITY_RAID" ? {
-      protectedLevel: direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price,
-      protectedLevelTs: direction === "LONG" ? levels.protectedLow?.ts : levels.protectedHigh?.ts,
-      raidTs,
-      raidExtreme,
-      raidCandle: raidCandle ? {
-        ts: raidCandle.ts, open: raidCandle.open, high: raidCandle.high,
-        low: raidCandle.low, close: raidCandle.close,
-      } : undefined,
-    } : undefined,
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,

@@ -398,7 +398,8 @@ export function lastPoiTapCandle(
   for (let i = candles.length - 1; i >= 0; i--) {
     const candle = candles[i];
     if (candle.ts <= afterTs || candle.ts > throughTs) continue;
-    if (candle.high >= poi.ob.low && candle.low <= poi.ob.high) return candle;
+    const tapped = poi.ob.direction === "LONG" ? candle.low <= poi.ob.high : candle.high >= poi.ob.low;
+    if (tapped) return candle;
   }
   return undefined;
 }
@@ -464,8 +465,7 @@ export function evaluateSetup1(
   for (const feed of idmFeeds) {
     const c = feed.candles;
     if (c.length < 5) continue;
-    const pip = pipSize(c[c.length - 1].close);
-    const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
+    const startIdx = c.findIndex((k) => k.ts >= (poi.ob.confirmedTs ?? poi.ob.ts));
     if (startIdx < 0) continue;
 
     // Identify eligible IDM pivots before building the range index. Most historical
@@ -560,14 +560,24 @@ export function evaluateSetup1(
       const invalidationIdx = firstIndex(pivotIdx + 1, c.length - 1, "invalidate",
         direction === "LONG" ? poi.ob.low : poi.ob.high);
       const validEnd = invalidationIdx >= 0 ? invalidationIdx - 1 : c.length - 1;
-      const sweepTolerance = 0.1 * pip;
-      const sweepEpsilon = Number.EPSILON * Math.max(1, Math.abs(idm), sweepTolerance) * 4;
-      const sweepLevel = direction === "LONG"
-        ? idm - sweepTolerance + sweepEpsilon
-        : idm + sweepTolerance - sweepEpsilon;
+      // Strict wick-through semantics: any finite amount beyond the IDM level
+      // is a sweep; epsilon only protects strict comparison from float equality.
+      const sweepEpsilon = Number.EPSILON * Math.max(1, Math.abs(idm)) * 4;
+      const sweepLevel = direction === "LONG" ? idm - sweepEpsilon : idm + sweepEpsilon;
       const sweepIdx = firstIndex(pivotIdx + 1, validEnd, "sweep", sweepLevel);
       const sweepTs = sweepIdx >= 0 ? c[sweepIdx].ts : undefined;
-      const tapLevel = direction === "LONG" ? poi.ob.high + pip * 0.5 : poi.ob.low - pip * 0.5;
+      // Any post-confirmation OB tap before the IDM sweep consumes this POI;
+      // only a fresh sweep -> first tap sequence can authorize execution.
+      const tapLevel = direction === "LONG" ? poi.ob.high : poi.ob.low;
+      const preSweepTapIdx = sweepIdx >= 0
+        ? firstIndex(startIdx + 1, sweepIdx - 1, "tap", tapLevel)
+        : -1;
+      if (preSweepTapIdx >= 0) {
+        return {
+          state: "INVALIDATED",
+          detail: "The first post-BOS OB tap occurred before the IDM sweep; this POI is already mitigated.",
+        };
+      }
       const tapIdx = sweepIdx >= 0 ? firstIndex(sweepIdx + 1, validEnd, "tap", tapLevel) : -1;
       const poiTapTs = tapIdx >= 0 ? c[tapIdx].ts : undefined;
 

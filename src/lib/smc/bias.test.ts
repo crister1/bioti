@@ -42,9 +42,39 @@ describe("matrix structural bias", () => {
     expect(result.directionalMandate).toBe(false);
   });
 
+  it("refreshes protected_low to the lowest low between consecutive bullish BOS events", () => {
+    const candles = Array.from({ length: 20 }, (_, i) => ({
+      ts: i * 60_000, open: 100, high: 105, low: 98, close: 100, volume: 1,
+    }));
+    candles[3] = { ...candles[3], high: 110 };
+    candles[6] = { ...candles[6], open: 109, high: 112, low: 100, close: 111 };
+    candles[10] = { ...candles[10], low: 90, high: 102 };
+    candles[13] = { ...candles[13], high: 115 };
+    candles[16] = { ...candles[16], open: 114, high: 117, low: 100, close: 116 };
+
+    const result = structuralBias(candles, "1H");
+    expect(result.dir).toBe("LONG");
+    expect(result.protectedLow).toBe(90);
+    expect(result.reason).toContain("bullish BOS");
+  });
+
+  it("flips bullish trend to bearish only after a close below protected_low", () => {
+    const candles = Array.from({ length: 12 }, (_, i) => ({
+      ts: i * 60_000, open: 100, high: 105, low: 98, close: 100, volume: 1,
+    }));
+    candles[3] = { ...candles[3], high: 110 };
+    candles[6] = { ...candles[6], open: 109, high: 112, low: 100, close: 111 };
+    candles[10] = { ...candles[10], open: 99, high: 101, low: 96, close: 97 };
+
+    const result = structuralBias(candles, "1H");
+    expect(result.dir).toBe("SHORT");
+    expect(result.reason).toContain("bearish CHoCH");
+  });
+
   it("keeps bullish bias when only an internal swing is broken and the external protected low holds", () => {
     const result = structuralBias(bullishProtectedLowWithInternalBearishNoise(), "1H");
     expect(result.dir).toBe("LONG");
-    expect(result.reason).toContain("bullish protected low");
+    expect(result.reason).toContain("bullish BOS");
+    expect(result.protectedLow).toBe(88);
   });
 });

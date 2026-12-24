@@ -1,10 +1,8 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
-import { detectCHoCH } from "./choch";
-import { validateExternalProtectedLevels } from "./external-liquidity";
-import type { StructuralLevel } from "./institutional";
+import { findSwings } from "./liquidity";
 
 export interface BiasResult {
-  /** The tradable direction after counter-trend resolution. */
+  /** The tradable direction from the HTF state machine (MTF only when HTF is ranging). */
   direction: Direction;
   /** False when neither HTF nor MTF has a confirmed directional mandate. */
   directionalMandate: boolean;
@@ -13,6 +11,7 @@ export interface BiasResult {
   htfReason: string;
   /** Which timeframe the tradable direction was actually read from. */
   biasTimeframe: Timeframe;
+  /** Retained for API compatibility; the specified strategy has no countertrend unlock. */
   counterTrendAllowed: boolean;
   counterTrendReason: string;
   /** Timestamp of the BOS candle that established the current directional bias. */
@@ -26,6 +25,10 @@ export interface TrendRead {
   reason: string;
   /** Timestamp of the confirming BOS candle (undefined when RANGING). */
   ts?: number;
+  protectedHigh?: number;
+  protectedLow?: number;
+  protectedHighIndex?: number;
+  protectedLowIndex?: number;
 }
 
 function fmtPrice(p: number): string {
@@ -45,37 +48,144 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   const tag = tf ? `${tf} ` : "";
   if (candles.length < 5) return { dir: "RANGING", reason: `Insufficient ${tag}data for a structural read` };
 
-  // Direction is established by a protected external swing: a real liquidity
-  // raid, reclaim, and confirmed body-close BOS. A lone close through an old
-  // internal pivot is not enough to reverse the matrix mandate.
-  const levels = validateExternalProtectedLevels(candles);
-  const candidates: Array<{ dir: Direction; level: StructuralLevel }> = [];
-  if (levels.protectedLow) candidates.push({ dir: "LONG", level: levels.protectedLow });
-  if (levels.protectedHigh) candidates.push({ dir: "SHORT", level: levels.protectedHigh });
-  candidates.sort((a, b) => (a.level.bosTs ?? a.level.ts) - (b.level.bosTs ?? b.level.ts));
+  const { highs, lows } = findSwings(candles);
+  let highCursor = 0;
+  let lowCursor = 0;
+  let currentSwingHigh: { index: number; price: number } | undefined;
+  let currentSwingLow: { index: number; price: number } | undefined;
+  let trend: -1 | 0 | 1 = 0;
+  let protectedLow: number | undefined;
+  let protectedHigh: number | undefined;
+  let protectedLowIndex: number | undefined;
+  let protectedHighIndex: number | undefined;
+  let previousBosIndex = 0;
+  let lastEvent: "BOS" | "CHoCH" | undefined;
+  let lastEventIndex = -1;
 
-  const latest = candidates.at(-1);
-  if (!latest) return { dir: "RANGING", reason: `${tag}ranging — no confirmed swept-and-protected external swing` };
-  const level = latest.level;
-  const directionLabel = latest.dir === "LONG" ? "bullish protected low" : "bearish protected high";
-  return {
-    dir: latest.dir,
-    reason: `${directionLabel} @ ${fmtPrice(level.price)} confirmed by liquidity raid, reclaim and body-close BOS`,
-    ts: level.bosTs ?? level.ts,
+  const extremeIndexBetween = (from: number, to: number, side: "LOW" | "HIGH"): number => {
+    let selected = Math.max(0, from);
+    for (let i = selected + 1; i <= to; i++) {
+      if (side === "LOW" ? candles[i].low < candles[selected].low : candles[i].high > candles[selected].high) {
+        selected = i;
+      }
+    }
+    return selected;
   };
-}
 
-/** Major HTF liquidity raid: wick past the prior extreme, body closes back inside. */
-function majorHtfSweep(candles: Candle[], side: "HIGH" | "LOW"): boolean {
-  if (candles.length < 12) return false;
-  const lookback = 5;
-  const recent = candles.slice(-lookback);
-  const prior = candles.slice(0, -lookback);
-  if (!prior.length) return false;
-  const extreme = side === "HIGH" ? Math.max(...prior.map((c) => c.high)) : Math.min(...prior.map((c) => c.low));
-  return recent.some((c) =>
-    side === "HIGH" ? c.high > extreme && c.close <= extreme : c.low < extreme && c.close >= extreme,
-  );
+
+  // A swing becomes available only after its two right-hand candles have closed.
+  for (let i = 4; i < candles.length; i++) {
+    while (highCursor < highs.length && highs[highCursor] + 2 <= i) {
+      const index = highs[highCursor++];
+      if (index > previousBosIndex) currentSwingHigh = { index, price: candles[index].high };
+    }
+    while (lowCursor < lows.length && lows[lowCursor] + 2 <= i) {
+      const index = lows[lowCursor++];
+      if (index > previousBosIndex) currentSwingLow = { index, price: candles[index].low };
+    }
+
+    const previousClose = candles[i - 1].close;
+    const close = candles[i].close;
+
+    if (trend === 0) {
+      const bullishBreak = currentSwingHigh != null &&
+        previousClose <= currentSwingHigh.price && close > currentSwingHigh.price;
+      const bearishBreak = currentSwingLow != null &&
+        previousClose >= currentSwingLow.price && close < currentSwingLow.price;
+      if (bullishBreak) {
+        trend = 1;
+        protectedLowIndex = extremeIndexBetween(0, i, "LOW");
+        protectedLow = candles[protectedLowIndex].low;
+        protectedHigh = undefined;
+        protectedHighIndex = undefined;
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      } else if (bearishBreak) {
+        trend = -1;
+        protectedHighIndex = extremeIndexBetween(0, i, "HIGH");
+        protectedHigh = candles[protectedHighIndex].high;
+        protectedLow = undefined;
+        protectedLowIndex = undefined;
+        previousBosIndex = i;
+        currentSwingLow = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      }
+      continue;
+    }
+
+    if (trend === 1) {
+      // CHoCH: a closed candle below the active protected low flips the trend.
+      if (protectedLow != null && close < protectedLow) {
+        trend = -1;
+        protectedHighIndex = extremeIndexBetween(previousBosIndex, i, "HIGH");
+        protectedHigh = candles[protectedHighIndex].high;
+        protectedLow = undefined;
+        protectedLowIndex = undefined;
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        currentSwingLow = undefined;
+        lastEvent = "CHoCH";
+        lastEventIndex = i;
+        continue;
+      }
+      // BOS continuation: close above the latest confirmed swing high. Refresh
+      // protected_low to the lowest low since the previous BOS.
+      if (currentSwingHigh && currentSwingHigh.index > previousBosIndex &&
+          previousClose <= currentSwingHigh.price && close > currentSwingHigh.price) {
+        protectedLowIndex = extremeIndexBetween(previousBosIndex, i, "LOW");
+        protectedLow = candles[protectedLowIndex].low;
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      }
+      continue;
+    }
+
+    // trend === -1
+    if (protectedHigh != null && close > protectedHigh) {
+      trend = 1;
+      protectedLowIndex = extremeIndexBetween(previousBosIndex, i, "LOW");
+      protectedLow = candles[protectedLowIndex].low;
+      protectedHigh = undefined;
+      protectedHighIndex = undefined;
+      previousBosIndex = i;
+      currentSwingHigh = undefined;
+      currentSwingLow = undefined;
+      lastEvent = "CHoCH";
+      lastEventIndex = i;
+      continue;
+    }
+    // Bearish BOS continuation: close below the latest confirmed swing low.
+    if (currentSwingLow && currentSwingLow.index > previousBosIndex &&
+        previousClose >= currentSwingLow.price && close < currentSwingLow.price) {
+      protectedHighIndex = extremeIndexBetween(previousBosIndex, i, "HIGH");
+      protectedHigh = candles[protectedHighIndex].high;
+      previousBosIndex = i;
+      currentSwingLow = undefined;
+      lastEvent = "BOS";
+      lastEventIndex = i;
+    }
+  }
+
+  if (trend === 0 || lastEventIndex < 0) {
+    return { dir: "RANGING", reason: `${tag}ranging — no confirmed body-close BOS` };
+  }
+  const dir: Direction = trend === 1 ? "LONG" : "SHORT";
+  const activeLevel = trend === 1 ? protectedLow : protectedHigh;
+  const structureLabel = trend === 1 ? "protected low" : "protected high";
+  return {
+    dir,
+    reason: `${tag}${trend === 1 ? "bullish" : "bearish"} ${lastEvent} — active ${structureLabel} ${activeLevel == null ? "unavailable" : `@${fmtPrice(activeLevel)}`}`,
+    ts: candles[lastEventIndex].ts,
+    protectedLow,
+    protectedHigh,
+    protectedLowIndex,
+    protectedHighIndex,
+  };
 }
 
 /**
@@ -88,7 +198,7 @@ function majorHtfSweep(candles: Candle[], side: "HIGH" | "LOW"): boolean {
 export function resolveBias(
   htfCandles: Candle[],
   mtfCandles: Candle[],
-  mode: Mode,
+  _mode: Mode,
   tfs?: { mtf: Timeframe; htf: Timeframe },
 ): BiasResult {
   const htfTf = tfs?.htf;
@@ -97,40 +207,18 @@ export function resolveBias(
   const { dir: htfBias, reason: htfReason } = htfRead;
   const mtfRead = structuralBias(mtfCandles, mtfTf);
 
-  // Counter-trend unlock only makes sense against a directional HTF.
-  const counterDir: Direction | null = htfBias === "LONG" ? "SHORT" : htfBias === "SHORT" ? "LONG" : null;
-  const sweptSide = htfBias === "LONG" ? "HIGH" : "LOW";
-
-  let counterTrendAllowed = false;
-  let counterTrendReason = "";
-  if (counterDir && mtfCandles.length >= 20 && majorHtfSweep(htfCandles, sweptSide)) {
-    const mtfChoch = detectCHoCH(mtfCandles, counterDir, mode);
-    if (mtfChoch.valid) {
-      counterTrendAllowed = true;
-      counterTrendReason = `HTF (${htfTf ?? "HTF"}) swept a major ${sweptSide.toLowerCase()} and the MTF (${mtfTf ?? "MTF"}) confirmed a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH — bias source switched to the ${mtfTf ?? "MTF"} structure.`;
-    }
-  }
-
-  // When counter-trend is unlocked the tradable direction is read from the MTF (1H) structure.
-  let direction: Direction;
-  let directionalMandate = htfBias !== "RANGING" || mtfRead.dir !== "RANGING";
-  let biasTimeframe: Timeframe = htfTf ?? "1D";
-  let biasBosTs: number | undefined = htfRead.ts;
-  if (counterTrendAllowed && counterDir) {
-    direction = mtfRead.dir === "RANGING" ? counterDir : (mtfRead.dir as Direction);
-    biasTimeframe = mtfTf ?? "1H";
-    biasBosTs = mtfRead.ts;
-  } else if (htfBias !== "RANGING") {
-    direction = htfBias;
-  } else {
-    // HTF ranging — use confirmed MTF structure only. If both are ranging,
-    // retain LONG solely as a type-compatible internal placeholder; the explicit
-    // directionalMandate=false blocks qualification and must never be presented
-    // as a confirmed bullish bias.
-    direction = mtfRead.dir === "RANGING" ? "LONG" : mtfRead.dir;
-    biasTimeframe = mtfTf ?? "1H";
-    biasBosTs = mtfRead.ts;
-  }
+  // Direction follows the explicit HTF BOS/CHoCH state machine. If HTF is
+  // ranging, use the confirmed MTF state; no separate countertrend unlock.
+  const counterTrendAllowed = false;
+  const counterTrendReason = "Countertrend unlock is not part of the specified execution rules.";
+  const direction: Direction = htfBias !== "RANGING"
+    ? htfBias
+    : mtfRead.dir === "RANGING" ? "LONG" : mtfRead.dir;
+  const directionalMandate = htfBias !== "RANGING" || mtfRead.dir !== "RANGING";
+  const biasTimeframe: Timeframe = htfBias !== "RANGING"
+    ? htfTf ?? "1D"
+    : mtfTf ?? "1H";
+  const biasBosTs = htfBias !== "RANGING" ? htfRead.ts : mtfRead.ts;
 
   return {
     direction,

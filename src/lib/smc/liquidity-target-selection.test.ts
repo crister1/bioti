@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, pullbackOriginTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
+import { processSMCStream, detectKillzone, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2, weakExternalRangeTarget } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -57,47 +57,46 @@ function analysis(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
   };
 }
 
+describe("UTC institutional killzones", () => {
+  it("allows only London 07:00–10:00 and New York 12:00–15:00 UTC", () => {
+    const at = (hour: number, minute = 0) => Date.UTC(2026, 0, 1, hour, minute);
+    expect(detectKillzone(at(7)).active).toBe(true);
+    expect(detectKillzone(at(9, 59)).active).toBe(true);
+    expect(detectKillzone(at(10)).active).toBe(false);
+    expect(detectKillzone(at(12)).active).toBe(true);
+    expect(detectKillzone(at(14, 59)).active).toBe(true);
+    expect(detectKillzone(at(15)).active).toBe(false);
+  });
+});
+
 describe("liquidity-based take-profit selection", () => {
-  it("sets LONG TP2 to the confirmed HH that preceded the bullish OB tap", () => {
-    const candles: Candle[] = Array.from({ length: 12 }, (_, i) => ({
-      ts: i, open: 100, high: 106, low: 99, close: 101, volume: 100,
-    }));
-    candles[0] = { ...candles[0], high: 102, low: 98 };
-    candles[1] = { ...candles[1], high: 103, low: 95 };
-    candles[2] = { ...candles[2], high: 108, low: 100 };
-    candles[3] = { ...candles[3], high: 110, low: 104 };
-    candles[4] = { ...candles[4], high: 112, low: 106 };
-    candles[5] = { ...candles[5], high: 115, low: 108 };
-    candles[6] = { ...candles[6], high: 120, low: 110 };
-    candles[7] = { ...candles[7], high: 114, low: 107 };
-    candles[8] = { ...candles[8], high: 112, low: 105 };
-    candles[9] = { ...candles[9], high: 108, low: 101 };
-    candles[10] = { ...candles[10], high: 102, low: 97 };
-    candles[11] = { ...candles[11], high: 104, low: 99 };
-    expect(pullbackOriginTarget(candles, {
-      high: 98, low: 95, mid: 96.5, direction: "LONG", ts: 1,
-    }, "LONG")).toEqual({ price: 120, ts: 6 });
+  it("uses the nearest opposing internal FVG boundary for TP1", () => {
+    const longCandles: Candle[] = [
+      { ...candle(0), low: 110, high: 112 },
+      { ...candle(1), low: 108, high: 111 },
+      { ...candle(2), low: 107, high: 109 }, // bearish FVG: near edge 109
+      { ...candle(3), low: 106, high: 108 },
+      { ...candle(4), low: 105, high: 106 }, // bearish FVG: nearer edge 106
+    ];
+    expect(opposingInternalFvgTarget(longCandles, 100, 120, "LONG")).toBe(106);
+
+    const shortCandles: Candle[] = [
+      { ...candle(0), low: 88, high: 90 },
+      { ...candle(1), low: 89, high: 92 },
+      { ...candle(2), low: 91, high: 93 }, // bullish FVG: near edge 90
+      { ...candle(3), low: 92, high: 94 },
+      { ...candle(4), low: 94, high: 95 }, // bullish FVG: nearer edge 93
+    ];
+    expect(opposingInternalFvgTarget(shortCandles, 100, 80, "SHORT")).toBe(93);
   });
 
-  it("sets SHORT TP2 to the confirmed LL that preceded the bearish OB tap", () => {
-    const candles: Candle[] = Array.from({ length: 12 }, (_, i) => ({
-      ts: i, open: 100, high: 101, low: 94, close: 99, volume: 100,
-    }));
-    candles[0] = { ...candles[0], high: 105, low: 98 };
-    candles[1] = { ...candles[1], high: 105, low: 102 };
-    candles[2] = { ...candles[2], high: 100, low: 92 };
-    candles[3] = { ...candles[3], high: 96, low: 90 };
-    candles[4] = { ...candles[4], high: 94, low: 88 };
-    candles[5] = { ...candles[5], high: 92, low: 85 };
-    candles[6] = { ...candles[6], high: 90, low: 80 };
-    candles[7] = { ...candles[7], high: 93, low: 86 };
-    candles[8] = { ...candles[8], high: 95, low: 88 };
-    candles[9] = { ...candles[9], high: 99, low: 92 };
-    candles[10] = { ...candles[10], high: 103, low: 98 };
-    candles[11] = { ...candles[11], high: 101, low: 96 };
-    expect(pullbackOriginTarget(candles, {
-      high: 105, low: 102, mid: 103.5, direction: "SHORT", ts: 1,
-    }, "SHORT")).toEqual({ price: 80, ts: 6 });
+  it("does not accept an opposing FVG outside the entry-to-TP2 interval", () => {
+    const candles: Candle[] = [
+      { ...candle(0), low: 125, high: 128 },
+      { ...candle(1), low: 120, high: 124 },
+      { ...candle(2), low: 115, high: 119 },
+    ];
+    expect(opposingInternalFvgTarget(candles, 100, 110, "LONG")).toBeNull();
   });
 
   it("selects the nearest unswept opposing pool before farther pools", () => {
@@ -115,6 +114,25 @@ describe("liquidity-based take-profit selection", () => {
     const range = { high: 49_588, low: 44_400 };
     expect(externalDealingRangeTp2(range, 46_930, "LONG")).toBe(49_588);
     expect(externalDealingRangeTp2(range, 46_930, "SHORT")).toBe(44_400);
+  });
+
+  it("uses the far weak external swing inside the active range for TP2", () => {
+    const levels = [
+      { price: 47_500, index: 4, ts: 4, side: "HIGH" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 49_200, index: 8, ts: 8, side: "HIGH" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 49_800, index: 9, ts: 9, side: "HIGH" as const, tag: "PROTECTED_HIGH" as const, idmTarget: false },
+    ];
+    expect(weakExternalRangeTarget(levels, { high: 49_800, low: 44_000 }, 46_930, "LONG"))
+      .toEqual({ price: 49_200, ts: 8 });
+  });
+
+  it("mirrors weak external liquidity selection for SHORT", () => {
+    const levels = [
+      { price: 45_000, index: 4, ts: 4, side: "LOW" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 44_200, index: 8, ts: 8, side: "LOW" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+    ];
+    expect(weakExternalRangeTarget(levels, { high: 50_000, low: 44_000 }, 46_930, "SHORT"))
+      .toEqual({ price: 44_200, ts: 8 });
   });
 
   it("rejects an external boundary that is not beyond the entry", () => {
@@ -169,7 +187,7 @@ describe("liquidity-based take-profit selection", () => {
     expect(selectDirectionalTp2([], [{ price: 110, source: "DEALING_RANGE" }], 0, "LONG")).toBeNull();
   });
 
-  it("validates M5 fast-tier reward against TP1, not an unreachable TP2 runner", () => {
+  it("validates every matrix against the TP2 runner, not the TP1 partial", () => {
     vi.mocked(processSMCStream).mockReturnValue(analysis({
       tp1: 102, // 0.2R; not sufficient after friction
       tp2: 130, // 3R; would pass if the backtester incorrectly checked TP2
@@ -182,8 +200,8 @@ describe("liquidity-based take-profit selection", () => {
       candles,
       window: 30,
     });
-    expect(result.rejectedTargetReward).toBeGreaterThan(0);
-    expect(result.setupDiagnostics[0]?.grossTargetR).toBeCloseTo(0.2, 6);
-    expect(result.setupDiagnostics[0]?.status).toBe("REJECTED_TARGET_REWARD");
+    expect(result.rejectedTargetReward).toBe(0);
+    expect(result.setupDiagnostics[0]?.grossTargetR).toBeCloseTo(3, 6);
+    expect(result.setupDiagnostics[0]?.status).not.toBe("REJECTED_TARGET_REWARD");
   });
 });

@@ -41,16 +41,6 @@ export const Route = createFileRoute("/_authenticated/chart")({
 });
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
-type ChartTimeframe = "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
-const CHART_TIMEFRAMES: { value: ChartTimeframe; label: string }[] = [
-  { value: "M5", label: "5m" },
-  { value: "M15", label: "15m" },
-  { value: "M30", label: "30m" },
-  { value: "1H", label: "1h" },
-  { value: "4H", label: "4h" },
-  { value: "1D", label: "1D" },
-];
-
 function executeBacktestInWorker(options: BacktestOptions): { worker: Worker; result: Promise<ReturnType<typeof runBacktest>> } {
   const worker = new Worker(new URL("../../lib/smc/backtest.worker.ts", import.meta.url), { type: "module" });
   const result = new Promise<ReturnType<typeof runBacktest>>((resolve, reject) => {
@@ -116,8 +106,7 @@ function ChartPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
   const symbol = asset.symbol;
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
-  // Display timeframe is independent from the selected strategy matrix.
-  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>("4H");
+  // The chart uses the selected matrix native HTF, matching the strategy structure source.
   const [chartCandles, setChartCandles] = useState<Candle[]>([]);
   const [chartSource, setChartSource] = useState<string>("");
   const [mode, setMode] = useState<Mode>("strict");
@@ -158,20 +147,12 @@ function ChartPage() {
       setHtfCandles((previous) => sameCandleSeries(previous, htfRes.candles) ? previous : htfRes.candles);
       setSource(res.source);
 
-      // Reuse a matrix stream when it already matches the requested chart TF;
-      // otherwise fetch native candles for the display timeframe only.
-      const matchingStream = chartTimeframe === matrix.ltf
-        ? res
-        : chartTimeframe === matrix.mtf
-          ? mtfRes
-          : chartTimeframe === matrix.htf
-            ? htfRes
-            : null;
-      const displayRes = matchingStream ?? await fetchOhlcv({
-        data: { ...base, timeframe: chartTimeframe, limit: 2000 },
-      });
-      setChartCandles((previous) => sameCandleSeries(previous, displayRes.candles) ? previous : displayRes.candles);
-      setChartSource(displayRes.source);
+      // Display the same closed native HTF candles that authorize protected
+      // structure and dealing-range calculations. Never present a forming HTF
+      // candle as if it had confirmed the strategy levels.
+      const closedHtfForChart = closedUpTo(htfRes.candles, Date.now()) ?? [];
+      setChartCandles((previous) => sameCandleSeries(previous, closedHtfForChart) ? previous : closedHtfForChart);
+      setChartSource(htfRes.source);
       setLastUpdate(Date.now());
     } catch (e) {
       console.error(e);
@@ -181,13 +162,13 @@ function ChartPage() {
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type, chartTimeframe]);
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
 
   useEffect(() => {
     const id = setInterval(() => { void load(); }, 15000);
     return () => clearInterval(id);
     // eslint-disable-next-line
-  }, [symbol, matrix, asset.type, chartTimeframe]);
+  }, [symbol, matrix, asset.type]);
 
   const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
   useEffect(() => {
@@ -377,37 +358,43 @@ function ChartPage() {
     for (const line of priceLinesRef.current) series.removePriceLine(line);
     priceLinesRef.current = [];
     const addLine = (options: ChartPriceLineOptions) => {
-      if (Number.isFinite(options.price)) priceLinesRef.current.push(series.createPriceLine(options));
+      if (Number.isFinite(options.price) && options.price > 0) priceLinesRef.current.push(series.createPriceLine(options));
     };
 
     if (analysis) {
-      const entryTitle = analysis.ltfTrigger === "SCOB"
-        ? "Entry B (SCOB)"
-        : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
-      addLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
-      addLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
-      addLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-      addLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-      addLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
-      if (analysis.inducement.price) addLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
+      const executionReady = analysis.tradeStatus === "Execution Triggered" &&
+        analysis.setupQuality.status === "READY" && analysis.poi.status === "VALID_PROTECTED";
+      if (executionReady) {
+        const entryTitle = analysis.ltfTrigger === "ENGULFING"
+          ? "Entry B (LTF Engulfing)"
+          : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
+        addLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
+        addLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
+        addLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
+        addLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
+        const tp2Label = analysis.targetAudit?.tp2Source === "PULLBACK_ORIGIN_SWING"
+          ? (analysis.direction === "LONG" ? "Protected HH" : "Protected LL") : "unqualified";
+        addLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2 · " + tp2Label });
+      }
+      if (analysis.inducement.price > 0) addLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM · " + analysis.inducement.state.toUpperCase() });
       if (analysis.dealingRange) {
-        addLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "External Range High" });
+        addLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "Active Dealing Range High" });
         addLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 1, lineStyle: 2, title: "EQ 50%" });
-        addLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "External Range Low" });
+        addLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "Active Dealing Range Low" });
       }
       if (analysis.protectedHigh != null) addLine({ price: analysis.protectedHigh, color: "#fb923c", lineWidth: 1, lineStyle: 3, title: "Protected HTF High" });
       if (analysis.protectedLow != null) addLine({ price: analysis.protectedLow, color: "#22d3ee", lineWidth: 1, lineStyle: 3, title: "Protected HTF Low" });
-      if (analysis.poi?.ob) {
-        addLine({ price: analysis.poi.ob.high, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB High" });
-        addLine({ price: analysis.poi.ob.mid, color: "#c084fc", lineWidth: 1, lineStyle: 3, title: "OB Mid" });
-        addLine({ price: analysis.poi.ob.low, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB Low" });
+      if (analysis.poi?.status === "VALID_PROTECTED" && analysis.poi.ob.high > analysis.poi.ob.low) {
+        addLine({ price: analysis.poi.ob.high, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "Protected OB High" });
+        addLine({ price: analysis.poi.ob.mid, color: "#c084fc", lineWidth: 1, lineStyle: 3, title: "Protected OB Mid" });
+        addLine({ price: analysis.poi.ob.low, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "Protected OB Low" });
       }
       if (analysis.poi?.fvg) {
         addLine({ price: analysis.poi.fvg.high, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG High" });
         addLine({ price: analysis.poi.fvg.low, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG Low" });
       }
-      if (analysis.liquiditySweep?.level != null) addLine({ price: analysis.liquiditySweep.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Swept Liquidity" });
-      if (analysis.choch.preRaidLevel != null) addLine({ price: analysis.choch.preRaidLevel, color: "#f472b6", lineWidth: 1, lineStyle: 2, title: "Pre-raid CHoCH Level" });
+      if (analysis.liquiditySweep?.swept && analysis.liquiditySweep.level != null) addLine({ price: analysis.liquiditySweep.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Swept Liquidity" });
+      if (analysis.choch.valid && analysis.choch.preRaidLevel != null) addLine({ price: analysis.choch.preRaidLevel, color: "#f472b6", lineWidth: 1, lineStyle: 2, title: "Confirmed LTF CHoCH" });
       if (analysis.setup2?.protectedLevel != null) addLine({ price: analysis.setup2.protectedLevel, color: "#facc15", lineWidth: 1, title: "Setup 2 Protected Level" });
     }
 
@@ -612,13 +599,10 @@ function ChartPage() {
           </div>
         ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
             <SymbolPicker value={asset} onChange={setAsset} />
             <select aria-label="Strategy matrix" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
               {ALL_MATRICES.map((m) => <option key={m.name} value={m.name}>{m.label} · {m.ltf}</option>)}
-            </select>
-            <select aria-label="Chart candle timeframe" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={chartTimeframe} onChange={(e) => setChartTimeframe(e.target.value as ChartTimeframe)}>
-              {CHART_TIMEFRAMES.map((tf) => <option key={tf.value} value={tf.value}>{tf.label}</option>)}
             </select>
             <button onClick={load} disabled={loading || btRunning} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
@@ -626,7 +610,7 @@ function ChartPage() {
           </div>
           <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase tracking-widest">
             <span>{formatMatrix(matrix)} · strategy matrix</span>
-            <span>Chart: {CHART_TIMEFRAMES.find((tf) => tf.value === chartTimeframe)?.label ?? chartTimeframe} · {chartCandles.length} candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}{lastUpdate ? ` · Updated ${new Date(lastUpdate).toLocaleTimeString()}` : ""}</span>
+            <span>Chart: {matrix.htf} HTF · {chartCandles.length} closed candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}{lastUpdate ? ` · Updated ${new Date(lastUpdate).toLocaleTimeString()}` : ""}</span>
           </div>
           <div ref={chartRef} className="w-full h-[360px] rounded-lg overflow-hidden" />
           {analysis ? (
@@ -643,13 +627,14 @@ function ChartPage() {
         {analysis ? (
           <div className="rounded-2xl border border-border bg-card p-3 space-y-1">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Chart structure trace · live engine evidence</div>
-            <p className="text-[11px]">External range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
+            <p className="text-[11px]">Active dealing range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
+            <p className="text-[11px]">Targets: TP1 {analysis.targetAudit?.tp1Source ?? "pending"} @ {analysis.tp1.toPrecision(7)} · TP2 {analysis.targetAudit?.tp2Source ?? "pending"} @ {analysis.tp2.toPrecision(7)} · validated RR {analysis.rr.rr.toFixed(2)}R</p>
             <p className="text-[11px]">Protected HTF low/high: {analysis.protectedLow?.toPrecision(7) ?? "unconfirmed"} / {analysis.protectedHigh?.toPrecision(7) ?? "unconfirmed"}</p>
             <p className="text-[11px]">Selected {analysis.poiOrigin ?? "—"} POI ({analysis.poi.status}): OB {analysis.poi.ob.low.toPrecision(7)}–{analysis.poi.ob.high.toPrecision(7)} · midpoint {analysis.poi.ob.mid.toPrecision(7)}</p>
             <p className="text-[11px]">FVG: {analysis.poi.fvg ? `${analysis.poi.fvg.low.toPrecision(7)}–${analysis.poi.fvg.high.toPrecision(7)}` : "none selected"} · IDM {analysis.inducement.price ? analysis.inducement.price.toPrecision(7) : "none"}</p>
             <p className="text-[11px]">Liquidity sweep: {analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${analysis.liquiditySweep.level?.toPrecision(7) ?? "—"} · wick ${analysis.liquiditySweep.price?.toPrecision(7) ?? "—"}` : "not confirmed"}</p>
             <p className="text-[11px]">CHoCH: {analysis.choch.valid ? `${analysis.choch.validationType} · pre-raid level ${analysis.choch.preRaidLevel?.toPrecision(7) ?? "—"} · ${analysis.choch.ts != null ? new Date(analysis.choch.ts).toLocaleString() : "time unavailable"}` : analysis.choch.message}</p>
-            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"} / SCOB {analysis.scob?.phase ?? "—"}</p>
+            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"}</p>
             {analysis.institutional ? <div className="border-t border-border pt-2 mt-2">
               <div className="text-[10px] uppercase tracking-wide">Institutional diagram checks · {analysis.institutional.applied ? "applied" : "not applied"}</div>
               {analysis.institutional.checks.map((check) => <p key={check.key} className="text-[10px] text-muted-foreground">{check.passed ? "PASS" : check.hard ? "BLOCK" : "FAIL"} · {check.label} · {check.detail}</p>)}

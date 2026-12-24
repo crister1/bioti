@@ -89,6 +89,28 @@ describe("native-timeframe Setup 1 inducement", () => {
     expect(lastPoiTapCandle(candles, poi, 3, 3)).toBeUndefined();
   });
 
+  it("invalidates an OB when its first post-BOS tap precedes the IDM sweep", () => {
+    const feed = [
+      mk(0, 102.8, 103, 102.7, 102.8),
+      mk(1, 101.8, 102.1, 101.5, 101.9), // premature tap before the IDM pivot forms
+      mk(2, 102.7, 102.9, 102.5, 102.8),
+      mk(3, 102.7, 102.9, 102.6, 102.8),
+      mk(4, 102.6, 102.8, 102.4, 102.7),
+      mk(5, 102.7, 102.9, 102.5, 102.8),
+      mk(6, 102.7, 102.9, 102.2, 102.8), // confirmed IDM pivot
+      mk(7, 102.7, 102.9, 102.5, 102.8),
+      mk(8, 102.6, 102.8, 102.4, 102.7), // second right-side confirmation
+      mk(9, 102.4, 102.6, 102.19, 102.3), // later IDM sweep
+      mk(10, 101.8, 102.1, 101.5, 101.9), // too late: POI already mitigated
+    ];
+    const confirmedPoi = {
+      ...poi,
+      ob: { ...poi.ob, confirmedTs: 0 },
+    };
+    expect(evaluateSetup1([{ tf: "M15", candles: feed }], confirmedPoi, "LONG").state)
+      .toBe("INVALIDATED");
+  });
+
   it("derives an independent IDM on each timeframe instead of reusing the HTF pivot", () => {
     const mtf = [
       mk(0, 102.9, 103, 102.7, 102.8),

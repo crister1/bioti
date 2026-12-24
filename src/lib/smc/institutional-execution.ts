@@ -1,10 +1,12 @@
 import { Candle, Direction } from "./types";
-import { LTFConfirmationResult, TrapType } from "./institutional-types";
-import { evaluateScob } from "./institutional";
+import { LTFConfirmationResult } from "./institutional-types";
+import { findSwings } from "./liquidity";
 
 /**
- * Evaluates the 4 Institutional Execution Models inside the HTF POI
- * and applies fakeout trap rejection filters.
+ * LTF execution confirmation using closed OHLC candles only.
+ * A valid trigger is either a directional body-close CHoCH through a confirmed
+ * swing level, or a directional engulfing candle after the POI has been tapped.
+ * SCOB is deliberately not an execution requirement.
  */
 export function evaluateLTFExecution(
   ltfCandles: Candle[],
@@ -12,215 +14,72 @@ export function evaluateLTFExecution(
   htfPoiHigh: number,
   htfPoiLow: number,
   atr14: number,
-  chochLevel?: number
+  chochLevel?: number,
 ): LTFConfirmationResult {
   if (ltfCandles.length < 5) {
     return {
-      triggered: false,
-      model: "NONE",
-      entryPrice: 0,
-      refinedStopLoss: 0,
-      structuralStopLoss: 0,
-      trapDetected: "NONE",
-      detail: "Insufficient LTF candle history",
+      triggered: false, model: "NONE", entryPrice: 0, refinedStopLoss: 0,
+      structuralStopLoss: 0, trapDetected: "NONE", detail: "Insufficient closed LTF candle history",
     };
   }
 
   const last = ltfCandles[ltfCandles.length - 1];
-  const c2 = ltfCandles[ltfCandles.length - 2];
-  const c1 = ltfCandles[ltfCandles.length - 3];
-
-    // TRAP FILTER 3: Premature CHoCH before HTF POI tap (30-bar reach with 0.5 ATR tolerance)
-  const poiTolerance = atr14 * 0.5;
-  const poiTapped = ltfCandles.slice(-30).some(
-    (c) => c.low <= htfPoiHigh + poiTolerance && c.high >= htfPoiLow - poiTolerance
-  );
+  const previous = ltfCandles[ltfCandles.length - 2];
+  const poiTapped = ltfCandles.some((c) =>
+    direction === "LONG" ? c.low <= htfPoiHigh : c.high >= htfPoiLow);
   if (!poiTapped) {
     return {
-      triggered: false,
-      model: "NONE",
-      entryPrice: 0,
-      refinedStopLoss: 0,
-      structuralStopLoss: 0,
-      trapDetected: "PREMATURE_CHOTCH",
-      detail: "Premature shift: HTF POI has not been tapped yet",
+      triggered: false, model: "NONE", entryPrice: 0, refinedStopLoss: 0,
+      structuralStopLoss: 0, trapDetected: "PREMATURE_CHOTCH",
+      detail: "Waiting for price to tap the unmitigated POI before LTF confirmation",
     };
   }
 
-      // MODEL 2: STRICT 4-BAR SINGLE CANDLE ORDER BLOCK (SCOB)
-  const scobRes = evaluateScob(ltfCandles, direction, undefined, { high: htfPoiHigh, low: htfPoiLow });
-  if (scobRes.phase === "TRIGGERED" && scobRes.entry != null && scobRes.anchor != null) {
-    const refinedSL = direction === "LONG"
-      ? Math.min(scobRes.anchor, htfPoiLow)
-      : Math.max(scobRes.anchor, htfPoiHigh);
+  // Only pivots confirmed before the current trigger candle may be broken.
+  const priorCandles = ltfCandles.slice(0, -1);
+  const swings = findSwings(priorCandles);
+  const inferredLevel = direction === "LONG"
+    ? (swings.highs.length ? priorCandles[swings.highs[swings.highs.length - 1]].high : undefined)
+    : (swings.lows.length ? priorCandles[swings.lows[swings.lows.length - 1]].low : undefined);
+  const level = chochLevel ?? inferredLevel;
+  const bodyChoch = level != null && Number.isFinite(level) && (
+    direction === "LONG"
+      ? last.close > level
+      : last.close < level
+  );
+
+  const engulfing = direction === "LONG"
+    ? last.close > last.open && previous.close < previous.open &&
+      last.open <= previous.close && last.close >= previous.open
+    : last.close < last.open && previous.close > previous.open &&
+      last.open >= previous.close && last.close <= previous.open;
+
+  if (!bodyChoch && !engulfing) {
+    const wickOnly = level != null && (
+      direction === "LONG" ? last.high > level && last.close <= level
+        : last.low < level && last.close >= level
+    );
     return {
-      triggered: true,
-      model: "SCOB",
-      entryPrice: scobRes.entry,
-      refinedStopLoss: refinedSL,
-      structuralStopLoss: direction === "LONG" ? htfPoiLow - atr14 * 0.5 : htfPoiHigh + atr14 * 0.5,
-      trapDetected: "NONE",
-      detail: `Strict 4-Bar SCOB confirmed on LTF: ${scobRes.reason}`,
-    };
-  } else if (scobRes.phase === "CANCELLED") {
-    return {
-      triggered: false,
-      model: "NONE",
-      entryPrice: 0,
-      refinedStopLoss: 0,
-      structuralStopLoss: 0,
-      trapDetected: "FAKE_SCOB",
-      detail: `Rejected SCOB: ${scobRes.reason}`,
+      triggered: false, model: "NONE", entryPrice: 0, refinedStopLoss: 0,
+      structuralStopLoss: 0, trapDetected: wickOnly ? "WICK_BREAK_ONLY" : "NONE",
+      detail: wickOnly
+        ? "Rejected wick-only break; a candle body close is required"
+        : "Waiting for a directional LTF CHoCH body close or engulfing candle",
     };
   }
 
-  // MODEL 1: VALID CHOCH + FVG
-  const recentPivots = ltfCandles.slice(-12);
-  let pivotLevel = chochLevel ?? 0;
-  let sweepCandleLow = Infinity;
-  let sweepCandleHigh = -Infinity;
-
-  if (direction === "LONG") {
-    if (chochLevel == null) for (let i = 1; i < recentPivots.length - 2; i++) {
-      if (recentPivots[i].high > recentPivots[i - 1].high && recentPivots[i].high > recentPivots[i + 1].high) {
-        pivotLevel = recentPivots[i].high;
-      }
-      if (recentPivots[i].low < sweepCandleLow) {
-        sweepCandleLow = recentPivots[i].low;
-      }
-    }
-
-    if (pivotLevel > 0) {
-      const brokePivot = last.high > pivotLevel;
-      const bodyClosed = last.close > pivotLevel;
-
-      if (brokePivot && !bodyClosed) {
-        return {
-          triggered: false,
-          model: "NONE",
-          entryPrice: 0,
-          refinedStopLoss: 0,
-          structuralStopLoss: 0,
-          trapDetected: "WICK_BREAK_ONLY",
-          detail: "Rejected Weak CHoCH: Wick break without candle body close",
-        };
-      }
-
-            if (bodyClosed) {
-        // Enforce FVG in the displacement leg (Diagrams 3 & 4)
-        let fvgMid = 0;
-        let fvgFound = false;
-        const len = ltfCandles.length;
-        for (let i = len - 1; i >= len - 3 && i >= 2; i--) {
-          const cPrev = ltfCandles[i - 2];
-          const cCurr = ltfCandles[i];
-          if (cCurr.low > cPrev.high) {
-            fvgFound = true;
-            fvgMid = (cPrev.high + cCurr.low) / 2;
-            break;
-          }
-        }
-
-        if (!fvgFound) {
-          return {
-            triggered: false,
-            model: "NONE",
-            entryPrice: 0,
-            refinedStopLoss: 0,
-            structuralStopLoss: 0,
-            trapDetected: "WICK_BREAK_ONLY",
-            detail: "Rejected CHoCH: Displacement lacks Fair Value Gap (FVG)",
-          };
-        }
-
-        const refinedSL = Math.min(sweepCandleLow, htfPoiLow);
-        return {
-          triggered: true,
-          model: "CHOCH_FVG",
-          entryPrice: fvgMid,
-          refinedStopLoss: refinedSL,
-          structuralStopLoss: htfPoiLow,
-          trapDetected: "NONE",
-          detail: "Valid CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
-        };
-      }
-    }
-  } else {
-    // BEARISH CHOCH
-    if (chochLevel == null) for (let i = 1; i < recentPivots.length - 2; i++) {
-      if (recentPivots[i].low < recentPivots[i - 1].low && recentPivots[i].low < recentPivots[i + 1].low) {
-        pivotLevel = recentPivots[i].low;
-      }
-      if (recentPivots[i].high > sweepCandleHigh) {
-        sweepCandleHigh = recentPivots[i].high;
-      }
-    }
-
-    if (pivotLevel > 0) {
-      const brokePivot = last.low < pivotLevel;
-      const bodyClosed = last.close < pivotLevel;
-
-      if (brokePivot && !bodyClosed) {
-        return {
-          triggered: false,
-          model: "NONE",
-          entryPrice: 0,
-          refinedStopLoss: 0,
-          structuralStopLoss: 0,
-          trapDetected: "WICK_BREAK_ONLY",
-          detail: "Rejected Weak CHoCH: Wick break without candle body close",
-        };
-      }
-
-      if (bodyClosed) {
-        // Enforce Bearish displacement FVG
-        let fvgMid = 0;
-        let fvgFound = false;
-        const len = ltfCandles.length;
-        for (let i = len - 1; i >= len - 3 && i >= 2; i--) {
-          const cPrev = ltfCandles[i - 2];
-          const cCurr = ltfCandles[i];
-          if (cPrev.low > cCurr.high) {
-            fvgFound = true;
-            fvgMid = (cPrev.low + cCurr.high) / 2;
-            break;
-          }
-        }
-
-        if (!fvgFound) {
-          return {
-            triggered: false,
-            model: "NONE",
-            entryPrice: 0,
-            refinedStopLoss: 0,
-            structuralStopLoss: 0,
-            trapDetected: "WICK_BREAK_ONLY",
-            detail: "Rejected Bearish CHoCH: Displacement lacks Fair Value Gap (FVG)",
-          };
-        }
-
-        const refinedSL = Math.max(sweepCandleHigh, htfPoiHigh);
-        return {
-          triggered: true,
-          model: "CHOCH_FVG",
-          entryPrice: fvgMid,
-          refinedStopLoss: refinedSL,
-          structuralStopLoss: htfPoiHigh,
-          trapDetected: "NONE",
-          detail: "Valid Bearish CHoCH + FVG confirmed: Entry anchored to FVG 50% Consequent Encroachment",
-        };
-      }
-    }
-  }
-
-    // UNICORN & IFVG DEACTIVATED — execution is strictly limited to Body-Closed CHoCH + FVG and 4-Bar SCOB
+  const reactionExtreme = direction === "LONG"
+    ? Math.min(last.low, previous.low)
+    : Math.max(last.high, previous.high);
   return {
-    triggered: false,
-    model: "NONE",
-    entryPrice: 0,
-    refinedStopLoss: 0,
-    structuralStopLoss: 0,
+    triggered: true,
+    model: bodyChoch ? "CHOCH_BODY" : "ENGULFING",
+    entryPrice: last.close,
+    refinedStopLoss: reactionExtreme,
+    structuralStopLoss: direction === "LONG" ? htfPoiLow : htfPoiHigh,
     trapDetected: "NONE",
-    detail: "Awaiting valid LTF confirmation inside POI (Body-Closed CHoCH + Displacement FVG or Strict 4-Bar SCOB)",
+    detail: bodyChoch
+      ? "LTF CHoCH confirmed by directional candle-body close"
+      : "LTF directional engulfing confirmation after POI tap",
   };
-          }
+}
