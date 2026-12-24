@@ -6,6 +6,8 @@ import type { StructuralLevel } from "./institutional";
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
   direction: Direction;
+  /** False when neither HTF nor MTF has a confirmed directional mandate. */
+  directionalMandate: boolean;
   /** Raw HTF directional bias (never flipped). LONG | SHORT | RANGING. */
   htfBias: BiasDirection;
   htfReason: string;
@@ -111,6 +113,7 @@ export function resolveBias(
 
   // When counter-trend is unlocked the tradable direction is read from the MTF (1H) structure.
   let direction: Direction;
+  let directionalMandate = htfBias !== "RANGING" || mtfRead.dir !== "RANGING";
   let biasTimeframe: Timeframe = htfTf ?? "1D";
   let biasBosTs: number | undefined = htfRead.ts;
   if (counterTrendAllowed && counterDir) {
@@ -120,15 +123,18 @@ export function resolveBias(
   } else if (htfBias !== "RANGING") {
     direction = htfBias;
   } else {
-    // HTF ranging — MTF internal structure governs direction (trade the MTF range).
-    // Only when the MTF is ALSO ranging is there no mandate (checklist fails bias).
-    direction = mtfRead.dir === "RANGING" ? "LONG" : (mtfRead.dir as Direction);
+    // HTF ranging — use confirmed MTF structure only. If both are ranging,
+    // retain LONG solely as a type-compatible internal placeholder; the explicit
+    // directionalMandate=false blocks qualification and must never be presented
+    // as a confirmed bullish bias.
+    direction = mtfRead.dir === "RANGING" ? "LONG" : mtfRead.dir;
     biasTimeframe = mtfTf ?? "1H";
     biasBosTs = mtfRead.ts;
   }
 
   return {
     direction,
+    directionalMandate,
     htfBias,
     htfReason,
     biasTimeframe,
