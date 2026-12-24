@@ -4,6 +4,7 @@ import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
+import { SetupChecklist } from "@/components/SetupChecklist";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -86,18 +87,13 @@ type ChartSeriesHandle = {
   setData(data: { time: number; open: number; high: number; low: number; close: number }[]): void;
   createPriceLine(options: ChartPriceLineOptions): object;
   removePriceLine(line: object): void;
-  priceToCoordinate(price: number): number | null;
 };
 
 type ChartHandle = {
   remove(): void;
   addSeries(definition: unknown, options: Record<string, unknown>): ChartSeriesHandle;
-  timeScale(): {
-    width(): number;
-    fitContent(): void;
-    subscribeVisibleLogicalRangeChange(callback: () => void): void;
-    unsubscribeVisibleLogicalRangeChange(callback: () => void): void;
-  };
+  applyOptions(options: Record<string, unknown>): void;
+  timeScale(): { fitContent(): void };
 };
 
 function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
@@ -226,12 +222,9 @@ function ChartPage() {
   const chartCandlesRef = useRef(chartCandles);
   const renderedChartCandlesRef = useRef<Candle[]>([]);
   const initialChartFitDoneRef = useRef(false);
-  const analysisRef = useRef(analysis);
   const priceLinesRef = useRef<object[]>([]);
-  const rangeUpdateRef = useRef<() => void>(() => {});
   const [chartReady, setChartReady] = useState(false);
   chartCandlesRef.current = chartCandles;
-  analysisRef.current = analysis;
 
   // Create the chart once. Candle and strategy updates are applied to the existing
   // instance below; rebuilding the chart on each 15-second data refresh loses input
@@ -242,7 +235,6 @@ function ChartPage() {
     let resizeObserver: ResizeObserver | null = null;
     let frame = 0;
     let chart: ChartHandle | null = null;
-    let rangeLayer: HTMLDivElement | null = null;
 
     void import("lightweight-charts").then((lib) => {
       if (disposed || !chartRef.current) return;
@@ -264,61 +256,9 @@ function ChartPage() {
       chartApiRef.current = chart;
       candleSeriesRef.current = series;
 
-      container.style.position = "relative";
-      rangeLayer = document.createElement("div");
-      rangeLayer.style.position = "absolute";
-      rangeLayer.style.left = "0";
-      rangeLayer.style.top = "0";
-      rangeLayer.style.height = "360px";
-      rangeLayer.style.pointerEvents = "none";
-      rangeLayer.style.zIndex = "2";
-      rangeLayer.style.display = "none";
-
-      const premium = document.createElement("div");
-      premium.style.position = "absolute";
-      premium.style.left = "0";
-      premium.style.right = "0";
-      premium.style.background = "rgba(249, 115, 22, 0.10)";
-      premium.style.borderTop = "1px solid rgba(249, 115, 22, 0.75)";
-      premium.style.borderBottom = "1px dashed rgba(167, 139, 250, 0.85)";
-
-      const discount = document.createElement("div");
-      discount.style.position = "absolute";
-      discount.style.left = "0";
-      discount.style.right = "0";
-      discount.style.background = "rgba(6, 182, 212, 0.10)";
-      discount.style.borderBottom = "1px solid rgba(6, 182, 212, 0.75)";
-      rangeLayer.append(premium, discount);
-      container.appendChild(rangeLayer);
-
-      const updateRangePosition = () => {
-        if (disposed || !chart || !rangeLayer) return;
-        const dealingRange = analysisRef.current?.dealingRange;
-        if (!dealingRange) {
-          rangeLayer.style.display = "none";
-          return;
-        }
-        const highY = series.priceToCoordinate(dealingRange.high);
-        const equilibriumY = series.priceToCoordinate(dealingRange.equilibrium);
-        const lowY = series.priceToCoordinate(dealingRange.low);
-        rangeLayer.style.width = `${chart.timeScale().width()}px`;
-        if (highY == null || equilibriumY == null || lowY == null) {
-          rangeLayer.style.display = "none";
-          return;
-        }
-        rangeLayer.style.display = "block";
-        premium.style.top = `${Math.min(highY, equilibriumY)}px`;
-        premium.style.height = `${Math.abs(equilibriumY - highY)}px`;
-        discount.style.top = `${Math.min(equilibriumY, lowY)}px`;
-        discount.style.height = `${Math.abs(lowY - equilibriumY)}px`;
-      };
-      const scheduleRangeUpdate = () => {
-        if (frame) cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(updateRangePosition);
-      };
-      rangeUpdateRef.current = scheduleRangeUpdate;
-      chart.timeScale().subscribeVisibleLogicalRangeChange(scheduleRangeUpdate);
-      resizeObserver = new ResizeObserver(scheduleRangeUpdate);
+      resizeObserver = new ResizeObserver(() => {
+        if (!disposed && chart) chart.applyOptions({ width: container.clientWidth });
+      });
       resizeObserver.observe(container);
 
       const initialCandles = chartCandlesRef.current.slice(-2000);
@@ -342,13 +282,11 @@ function ChartPage() {
       if (frame) cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
       if (chart) {
-        chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeUpdateRef.current);
         chart.remove();
       }
       chartApiRef.current = null;
       candleSeriesRef.current = null;
       priceLinesRef.current = [];
-      rangeLayer?.remove();
     };
     // Chart lifetime is the component lifetime; data updates use the next effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -377,41 +315,33 @@ function ChartPage() {
     for (const line of priceLinesRef.current) series.removePriceLine(line);
     priceLinesRef.current = [];
     const addLine = (options: ChartPriceLineOptions) => {
-      if (Number.isFinite(options.price)) priceLinesRef.current.push(series.createPriceLine(options));
+      if (Number.isFinite(options.price) && options.price > 0) {
+        priceLinesRef.current.push(series.createPriceLine(options));
+      }
     };
 
-    if (analysis) {
-      const entryTitle = analysis.ltfTrigger === "SCOB"
-        ? "Entry B (SCOB)"
-        : analysis.ltfTrigger === "CHOCH" ? "Entry B (LTF CHoCH)" : "Entry B";
-      addLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: entryTitle });
-      addLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
-      addLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-      addLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-      addLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
-      if (analysis.inducement.price) addLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
-      if (analysis.dealingRange) {
-        addLine({ price: analysis.dealingRange.high, color: "#f97316", lineWidth: 1, title: "External Range High" });
-        addLine({ price: analysis.dealingRange.equilibrium, color: "#a78bfa", lineWidth: 1, lineStyle: 2, title: "EQ 50%" });
-        addLine({ price: analysis.dealingRange.low, color: "#06b6d4", lineWidth: 1, title: "External Range Low" });
+    const engine = analysis?.institutionalEngine;
+    if (engine) {
+      if (engine.protectedHigh) addLine({ price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1, lineStyle: 2, title: "Protected High" });
+      if (engine.protectedLow) addLine({ price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1, lineStyle: 2, title: "Protected Low" });
+      for (const event of engine.events) {
+        addLine({ price: event.level, color: event.kind === "BOS" ? "#38bdf8" : "#f472b6", lineWidth: 1, lineStyle: 0, title: event.kind });
       }
-      if (analysis.protectedHigh != null) addLine({ price: analysis.protectedHigh, color: "#fb923c", lineWidth: 1, lineStyle: 3, title: "Protected HTF High" });
-      if (analysis.protectedLow != null) addLine({ price: analysis.protectedLow, color: "#22d3ee", lineWidth: 1, lineStyle: 3, title: "Protected HTF Low" });
-      if (analysis.poi?.ob) {
-        addLine({ price: analysis.poi.ob.high, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB High" });
-        addLine({ price: analysis.poi.ob.mid, color: "#c084fc", lineWidth: 1, lineStyle: 3, title: "OB Mid" });
-        addLine({ price: analysis.poi.ob.low, color: "#c084fc", lineWidth: 1, lineStyle: 2, title: "OB Low" });
+      for (const ob of engine.orderBlocks.filter((zone) => !zone.invalidated)) {
+        addLine({ price: ob.high, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB High` });
+        addLine({ price: ob.low, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB Low` });
       }
-      if (analysis.poi?.fvg) {
-        addLine({ price: analysis.poi.fvg.high, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG High" });
-        addLine({ price: analysis.poi.fvg.low, color: "#38bdf8", lineWidth: 1, lineStyle: 2, title: "FVG Low" });
+      if (engine.inducement) addLine({ price: engine.inducement.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Inducement" });
+      for (const sweep of engine.sweeps) {
+        addLine({ price: sweep.level, color: "#facc15", lineWidth: 1, lineStyle: 3, title: `${sweep.side} Sweep` });
       }
-      if (analysis.liquiditySweep?.level != null) addLine({ price: analysis.liquiditySweep.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Swept Liquidity" });
-      if (analysis.choch.preRaidLevel != null) addLine({ price: analysis.choch.preRaidLevel, color: "#f472b6", lineWidth: 1, lineStyle: 2, title: "Pre-raid CHoCH Level" });
-      if (analysis.setup2?.protectedLevel != null) addLine({ price: analysis.setup2.protectedLevel, color: "#facc15", lineWidth: 1, title: "Setup 2 Protected Level" });
+      if (engine.plan) {
+        addLine({ price: engine.plan.entry, color: "#3b82f6", lineWidth: 1, title: "Entry" });
+        addLine({ price: engine.plan.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
+        addLine({ price: engine.plan.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
+        addLine({ price: engine.plan.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
+      }
     }
-
-    rangeUpdateRef.current();
   }, [chartCandles, analysis, chartReady]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
@@ -640,55 +570,8 @@ function ChartPage() {
           ) : null}
         </div>
 
-        {analysis ? (
-          <div className="rounded-2xl border border-border bg-card p-3 space-y-1">
-            <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Chart structure trace · live engine evidence</div>
-            <p className="text-[11px]">External range: {analysis.dealingRange.low.toPrecision(7)} — {analysis.dealingRange.high.toPrecision(7)} · EQ {analysis.dealingRange.equilibrium.toPrecision(7)}</p>
-            <p className="text-[11px]">Protected HTF low/high: {analysis.protectedLow?.toPrecision(7) ?? "unconfirmed"} / {analysis.protectedHigh?.toPrecision(7) ?? "unconfirmed"}</p>
-            <p className="text-[11px]">Selected {analysis.poiOrigin ?? "—"} POI ({analysis.poi.status}): OB {analysis.poi.ob.low.toPrecision(7)}–{analysis.poi.ob.high.toPrecision(7)} · midpoint {analysis.poi.ob.mid.toPrecision(7)}</p>
-            <p className="text-[11px]">FVG: {analysis.poi.fvg ? `${analysis.poi.fvg.low.toPrecision(7)}–${analysis.poi.fvg.high.toPrecision(7)}` : "none selected"} · IDM {analysis.inducement.price ? analysis.inducement.price.toPrecision(7) : "none"}</p>
-            <p className="text-[11px]">Liquidity sweep: {analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${analysis.liquiditySweep.level?.toPrecision(7) ?? "—"} · wick ${analysis.liquiditySweep.price?.toPrecision(7) ?? "—"}` : "not confirmed"}</p>
-            <p className="text-[11px]">CHoCH: {analysis.choch.valid ? `${analysis.choch.validationType} · pre-raid level ${analysis.choch.preRaidLevel?.toPrecision(7) ?? "—"} · ${analysis.choch.ts != null ? new Date(analysis.choch.ts).toLocaleString() : "time unavailable"}` : analysis.choch.message}</p>
-            <p className="text-[11px]">Lifecycle: {analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"} · LTF {analysis.ltfTrigger ?? "NONE"} / SCOB {analysis.scob?.phase ?? "—"}</p>
-            {analysis.institutional ? <div className="border-t border-border pt-2 mt-2">
-              <div className="text-[10px] uppercase tracking-wide">Institutional diagram checks · {analysis.institutional.applied ? "applied" : "not applied"}</div>
-              {analysis.institutional.checks.map((check) => <p key={check.key} className="text-[10px] text-muted-foreground">{check.passed ? "PASS" : check.hard ? "BLOCK" : "FAIL"} · {check.label} · {check.detail}</p>)}
-            </div> : null}
-          </div>
-        ) : null}
-        {analysis ? (
-          <div className="rounded-2xl border border-border bg-card p-3">
-            <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">Setup Checklist</div>
-            <ul className="space-y-1 text-xs">
-              {analysis.checklist.map((r) => (
-                <li key={r.key} className="flex items-start gap-2">
-                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${r.passed ? "bg-emerald-400" : "bg-red-400"}`} />
-                  <div className="flex-1">
-                    <div className={r.passed ? "" : "text-muted-foreground"}>{r.label}</div>
-                    <div className="text-[10px] text-muted-foreground">{r.detail}</div>
-                  </div>
-                </li>
-              ))}
-              {/* The other four confluence engines, same as the analysis page. */}
-              {analysis.confluence.modules.map((m) => (
-                <li key={m.key} className="flex items-start gap-2">
-                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${m.passed ? "bg-emerald-400" : "bg-red-400"}`} />
-                  <div className="flex-1">
-                    <div className={m.passed ? "" : "text-muted-foreground"}>
-                      {m.label} <span className="text-muted-foreground">({m.points}/{m.max})</span>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground">{m.detail}</div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 border-t border-border pt-2 text-[11px]">
-              <span className={analysis.confluence.triggered ? "text-emerald-400" : "text-muted-foreground"}>
-                {analysis.confluence.total}/100 · trigger ≥{analysis.confluence.threshold}
-              </span>
-            </div>
-          </div>
-        ) : null}
+
+        {analysis ? <SetupChecklist rules={analysis.checklist} modules={analysis.confluence.modules} /> : null}
 
         <div className="rounded-2xl border border-border bg-card p-3">
           <div className="flex items-center justify-between mb-2">
