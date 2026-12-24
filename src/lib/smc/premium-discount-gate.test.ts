@@ -18,8 +18,8 @@ describe("live-market and executable-entry premium/discount gate", () => {
     expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(false);
   });
 
-  it("blocks either direction when the executable entry is on the wrong side of equilibrium", () => {
-    expect(isPremiumDiscountAligned("LONG", false, "DISCOUNT")).toBe(false);
-    expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(false);
+  it("uses the closed market candle zone and ignores a separate entry-side restriction", () => {
+    expect(isPremiumDiscountAligned("LONG", false, "DISCOUNT")).toBe(true);
+    expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(true);
   });
 });
