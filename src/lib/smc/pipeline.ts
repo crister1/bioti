@@ -719,12 +719,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   ));
 
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
-  // The POI tap must occur after the IDM sweep and before the actual LTF
-  // confirmation candle. CHoCH uses its body-close timestamp; engulfing uses
-  // the latest closed LTF candle timestamp.
-  const triggerConfirmationTs = ltfExec.model === "CHOCH_BODY"
-    ? (choch.ts ?? last.ts)
-    : last.ts;
+  // The POI tap must occur after the IDM sweep and before the current
+  // closed LTF candle that supplies the execution confirmation.
+  const triggerConfirmationTs = last.ts;
   const lastPoiTapBeforeTrigger = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
     ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, triggerConfirmationTs)
     : undefined;
