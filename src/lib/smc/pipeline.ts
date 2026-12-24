@@ -95,8 +95,16 @@ export function pullbackOriginTarget(
     i > displacementIndex && c.low <= ob.high && c.high >= ob.low);
   if (tapIndex < 0) return null;
 
-  const eligible = opposingPivots.filter((index) =>
-    index > displacementIndex && index + 2 < tapIndex);
+  const eligible: number[] = [];
+  for (let i = 1; i < opposingPivots.length; i++) {
+    const index = opposingPivots[i];
+    if (index <= displacementIndex || index + 2 >= tapIndex) continue;
+    const previousIndex = opposingPivots[i - 1];
+    const isProtectedPullbackOrigin = direction === "LONG"
+      ? candles[index].high > candles[previousIndex].high
+      : candles[index].low < candles[previousIndex].low;
+    if (isProtectedPullbackOrigin) eligible.push(index);
+  }
   if (!eligible.length) return null;
   const pivotIndex = eligible[eligible.length - 1];
   const price = direction === "LONG" ? candles[pivotIndex].high : candles[pivotIndex].low;
