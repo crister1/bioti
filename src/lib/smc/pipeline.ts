@@ -27,6 +27,7 @@ import type { SMCZone } from "./zones";
 import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
+import { processInstitutionalSMCAnalysis } from "./institutional-analysis-v2";
 
 function timeframeDurationMs(timeframe: TimeframeMatrix["ltf"]): number {
   switch (timeframe) {
@@ -413,8 +414,9 @@ function profileStage<T>(input: ProcessInput, name: string, run: () => T): T {
 }
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const res = profileStage(input, "pipelineCore", () => processCore(input));
-  return input.btc ? profileStage(input, "btcModifier", () => applyBtcModifier(res, input)) : res;
+  // All live analysis, scanner and backtest callers now share the replacement
+  // institutional engine. The legacy pipeline is not consulted for decisions.
+  return profileStage(input, "institutionalSMC", () => processInstitutionalSMCAnalysis(input));
 }
 
 function buildInstitutionalPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
