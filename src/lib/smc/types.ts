@@ -187,7 +187,7 @@ export interface AnalysisResult {
   tp2: number;
   /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */
   targetAudit?: {
-    tp1Source: "INTERNAL_SCALE";
+    tp1Source: "OPPOSING_INTERNAL_FVG" | "TWO_R_FALLBACK" | "INTERNAL_SCALE";
     tp2Source: "PULLBACK_ORIGIN_SWING" | "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK";
     targetTimeframe: Timeframe;
     targetLiquidityTs?: number;
