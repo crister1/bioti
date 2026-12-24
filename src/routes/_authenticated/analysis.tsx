@@ -8,9 +8,10 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
+import { SetupChecklist } from "@/components/SetupChecklist";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
-import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
+import { RefreshCw, Star, TriangleAlert, CircleCheck, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
   MATRIX_C,
@@ -326,12 +327,7 @@ function AnalysisPage() {
           <div className="mt-1 text-[10px] text-muted-foreground">{scoreLabel}</div>
         </div>
 
-        <ul className="mt-4 space-y-1.5">
-          {analysis.checklist.map((r) => <ChecklistRow key={r.key} passed={r.passed} label={r.label} detail={r.detail} />)}
-          {analysis.confluence.modules.map((m) => (
-            <ChecklistRow key={m.key} passed={m.passed} label={`${m.label} (+${m.max} pts)`} detail={m.detail} accent />
-          ))}
-        </ul>
+        <div className="mt-4"><SetupChecklist rules={analysis.checklist} modules={analysis.confluence.modules} /></div>
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
@@ -408,18 +404,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <span className="text-muted-foreground">{label}</span>
       {children}
     </div>
-  );
-}
-
-function ChecklistRow({ passed, label, detail, accent }: { passed: boolean; label: string; detail: string; accent?: boolean }) {
-  return (
-    <li className={`flex items-center justify-between gap-2 rounded-xl border border-border/60 ${accent ? "bg-surface-2/40" : "bg-surface/60"} px-3 py-2`}>
-      <div className="flex items-center gap-2">
-        {passed ? <CircleCheck className="h-4 w-4 text-bull" /> : <CircleX className="h-4 w-4 text-muted-foreground" />}
-        <span className="text-[12px] font-medium">{label}</span>
-      </div>
-      <span className="text-[10px] text-muted-foreground text-right">{detail}</span>
-    </li>
   );
 }
 
