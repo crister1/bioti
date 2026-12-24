@@ -157,18 +157,18 @@ describe("institutional OB directional anatomy and validity", () => {
     expect(detectInstitutionalOBs(bearishSequence(102, 102), "SHORT")).toHaveLength(0);
   });
 
-  it("rejects a bullish OB when its displacement FVG is later mitigated", () => {
+  it("keeps a bullish OB valid when its displacement FVG is later traded into", () => {
     const candles = bullishSequence();
     candles.push(ohlc(11, 107, 108, 105.5, 107));
-    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(0);
+    expect(detectInstitutionalOBs(candles, "LONG")).toHaveLength(1);
   });
 
-  it("rejects a bearish OB when its displacement FVG is later mitigated", () => {
+  it("keeps a bearish OB valid when its displacement FVG is later traded into", () => {
     const candles = bearishSequence();
     // Avoid touching the FVG in the baseline continuation; this new candle returns into it.
     candles[9] = ohlc(10, 88, 93, 85, 88);
     candles.push(ohlc(11, 94, 94.5, 92, 93));
-    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(0);
+    expect(detectInstitutionalOBs(candles, "SHORT")).toHaveLength(1);
   });
 
   it("rejects a bullish OB invalidated before its later BOS confirmation", () => {
