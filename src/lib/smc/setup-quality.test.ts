@@ -55,7 +55,7 @@ describe("classifySetupQuality", () => {
     const result = classifySetupQuality({ ...base, ltfTrigger: "NONE", score: 55 });
     expect(result.grade).toBe("C");
     expect(result.status).toBe("FORMING");
-    expect(result.reasons).toContain("LTF CHoCH or SCOB confirmation is still missing.");
+    expect(result.reasons).toContain("LTF CHoCH or engulfing confirmation is still missing.");
   });
 
   it("blocks invalid POIs regardless of score", () => {
