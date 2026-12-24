@@ -28,7 +28,7 @@ import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
 
-function detectKillzone(ts: number): AnalysisResult["killzone"] {
+export function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
   if (mins >= 7 * 60 && mins < 10 * 60) return { name: "LONDON", active: true };
@@ -134,7 +134,7 @@ export function externalDealingRangeTp2(
  * Select the nearest opposing internal FVG midpoint between entry and TP2.
  * Only completed three-candle imbalances are considered.
  */
-function opposingInternalFvgTarget(candles: Candle[], entry: number, tp2: number, direction: Direction): number | null {
+export function opposingInternalFvgTarget(candles: Candle[], entry: number, tp2: number, direction: Direction): number | null {
   const candidates: number[] = [];
   for (let i = 2; i < candles.length; i++) {
     const older = candles[i - 2], newer = candles[i];
