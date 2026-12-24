@@ -844,8 +844,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState = "INVALIDATED";
     setupDetail = "Setup 2 POI invalidated: candle body closed beyond the POI after the qualifying raid";
   }
-  const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI &&
-    setupReady && setup2ChronologyValid && !setup2PoiInvalidated;
 
       // Institutional Execution Model & Trap Filter Evaluation (Diagrams 3, 4, 7, 8, 10, 11)
   const ltfExec = profileStage(input, "ltfExecution", () => evaluateLTFExecution(
@@ -858,7 +856,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   ));
 
   // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
-  const fakeScob = ltfExec.trapDetected === "FAKE_SCOB";
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
     // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
@@ -869,9 +866,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // must never be used retroactively as the stop anchor for an earlier trigger.
   const lastPoiTapBeforeChoch = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
     ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, choch.ts ?? Infinity)
-    : undefined;
-  const lastPoiTapBeforeScob = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, scob.candle3?.ts ?? Infinity)
     : undefined;
   const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
     ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle3 == null || c.ts <= scob.candle3.ts))
@@ -884,31 +878,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobAtPoi =
     htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
     scobPoiTapIndex >= 0;
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") && !fakeScob;
 
   // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
   const conservativeObTappedForChoch = !setup2PoiInvalidated && lastPoiTapBeforeChoch != null &&
     Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
-  const conservativeObTappedForScob = !setup2PoiInvalidated && lastPoiTapBeforeScob != null &&
-    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeScob.low : lastPoiTapBeforeScob.high);
 
-  // Deactivate naked CHoCH: only CHoCH with Displacement FVG or Strict 4-Bar SCOB can trigger execution.
-  // In strict mode, CHoCH must also satisfy chochQualified (HH -> HL body closes).
+  // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
+  // SCOB is retained only as a legacy diagnostic and cannot authorize a trade.
   let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
-  // CHoCH is a mandatory structural authorization for EVERY execution model.
-  // SCOB is only an entry trigger; it cannot bypass a missing, invalid, opposing,
-  // or POI-disconnected body-close CHoCH.
-  if (setupReady && conservativeObTappedForChoch && chochQualified && setup2ChronologyValid && !setup2PoiInvalidated &&
-      ltfExec.triggered && ltfExec.model === "CHOCH_FVG" && htfPoiValid && priceAtPOI) {
+  if (setupReady && conservativeObTappedForChoch && setup2ChronologyValid && !setup2PoiInvalidated &&
+      ltfExec.triggered && ltfExec.model === "CHOCH_ENGULFING" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
-  } else if (setupReady && conservativeObTappedForScob && chochQualified && !setup2PoiInvalidated &&
-      (scobFired || (ltfExec.triggered && ltfExec.model === "SCOB" && htfPoiValid && priceAtPOI && setup2ChronologyValid))) {
-    ltfTrigger = "SCOB";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
   markProfilePhase("phase.ltfConfirmation");
 
-  const scobEntry = ltfTrigger === "SCOB" ? scob.entry : undefined;
+  const scobEntry = undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
   const ltfDisplacementZone = (setupReady && ltfConfirmed) ? profileStage(input, "latestZone", () => latestZone(ltfCandles.slice(tapFrom), direction)) : undefined;
     const ltfEntries = resolveLtfEntryLevels({
@@ -1103,7 +1088,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "choch",
-      label: `CHoCH+FVG / 4-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
+      label: `LTF CHoCH / Engulfing (@ ${poiOrigin} POI · ${mode})`,
       passed: ltfConfirmed,
       detail: ltfTrigger === "SCOB"
         ? `4-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
