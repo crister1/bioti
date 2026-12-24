@@ -1037,7 +1037,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : input.requireHtfAlignment === true && bias.htfBias !== direction
         ? "HTF " + matrix.htf + " alignment is enabled: " + bias.htfBias + " does not agree with " + direction
         : "Direction " + direction + " · HTF " + bias.htfBias + " (" + (input.requireHtfAlignment === true ? "required" : "optional") + ") · MTF " + (bias.mtfBias ?? "RANGING") + " (" + (input.requireMtfAlignment === true ? "required" : "optional") + ")",
-
+    },
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
