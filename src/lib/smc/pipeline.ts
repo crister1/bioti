@@ -981,14 +981,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
   const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
-  const externalTargetIsValid = externalTp2 != null;
   const fallbackTp2 = direction === "LONG"
     ? entryB + Math.max(riskAmount * 2, atr14 * 3)
     : entryB - Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = externalTargetIsValid ? externalTp2 : fallbackTp2;
-  const tp2Source = externalTargetIsValid ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
-  const selectedTarget = externalTargetIsValid
-    ? { price: externalTp2!, source: "DEALING_RANGE" as const }
+  const tp2 = externalTp2 ?? fallbackTp2;
+  const tp2Source = externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
+  const selectedTarget = externalTp2 != null
+    ? { price: externalTp2, source: "DEALING_RANGE" as const }
     : null;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
