@@ -28,6 +28,18 @@ import { classifySetupQuality } from "./setup-quality";
 import { classifyMarketRegime } from "./market-regime";
 import { passesMtfAlignment } from "./mtf-alignment";
 
+function timeframeDurationMs(timeframe: TimeframeMatrix["ltf"]): number {
+  switch (timeframe) {
+    case "M1": return 60_000;
+    case "M5": return 5 * 60_000;
+    case "M15": return 15 * 60_000;
+    case "M30": return 30 * 60_000;
+    case "1H": return 60 * 60_000;
+    case "4H": return 4 * 60 * 60_000;
+    case "1D": return 24 * 60 * 60_000;
+  }
+}
+
 export function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -991,7 +1003,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
 
-  const killzone = detectKillzone(last.ts);
+  // Provider candle timestamps are candle-open times. Authorize using the close
+  // timestamp because a signal is not actionable until the candle has closed.
+  const killzone = detectKillzone(last.ts + timeframeDurationMs(matrix.ltf));
 
     // Keep distance as a diagnostic only; it does not qualify or reject a setup.
   const strikingLevel = tapped ? entryB : poi.ob.mid;
