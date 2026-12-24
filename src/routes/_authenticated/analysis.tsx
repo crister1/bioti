@@ -278,8 +278,8 @@ function AnalysisPage() {
         <div className="mt-4 rounded-xl border border-border/70 bg-muted/20 p-3">
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Live structural evidence · engine source values</div>
           <dl className="mt-2 divide-y divide-border/60 text-[11px]">
-            <Row label="External dealing range"><span className="tabular-nums">{fmt(analysis.dealingRange.low)} — {fmt(analysis.dealingRange.high)}</span></Row>
-            <Row label="Equilibrium · 50%"><span className="tabular-nums">{fmt(analysis.dealingRange.equilibrium)}</span></Row>
+            <Row label="External dealing range"><span className="tabular-nums">{analysis.dealingRange ? `${fmt(analysis.dealingRange.low)} — ${fmt(analysis.dealingRange.high)}` : "not confirmed"}</span></Row>
+            <Row label="Equilibrium · 50%"><span className="tabular-nums">{analysis.dealingRange ? fmt(analysis.dealingRange.equilibrium) : "not confirmed"}</span></Row>
             <Row label="Protected HTF low / high"><span className="tabular-nums">{analysis.protectedLow != null ? fmt(analysis.protectedLow) : "not confirmed"} / {analysis.protectedHigh != null ? fmt(analysis.protectedHigh) : "not confirmed"}</span></Row>
             <Row label={`Selected POI · ${analysis.poiOrigin ?? "—"}`}><span className="tabular-nums">{fmt(analysis.poi.ob.low)} — {fmt(analysis.poi.ob.high)} · {analysis.poi.status}</span></Row>
             <Row label="POI midpoint"><span className="tabular-nums">{fmt(analysis.poi.ob.mid)}</span></Row>
