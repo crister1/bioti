@@ -1,5 +1,4 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
-import { detectCHoCH } from "./choch";
 import { findSwings } from "./liquidity";
 
 export interface BiasResult {
@@ -169,19 +168,6 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   };
 }
 
-/** Major HTF liquidity raid: wick past the prior extreme, body closes back inside. */
-function majorHtfSweep(candles: Candle[], side: "HIGH" | "LOW"): boolean {
-  if (candles.length < 12) return false;
-  const lookback = 5;
-  const recent = candles.slice(-lookback);
-  const prior = candles.slice(0, -lookback);
-  if (!prior.length) return false;
-  const extreme = side === "HIGH" ? Math.max(...prior.map((c) => c.high)) : Math.min(...prior.map((c) => c.low));
-  return recent.some((c) =>
-    side === "HIGH" ? c.high > extreme && c.close <= extreme : c.low < extreme && c.close >= extreme,
-  );
-}
-
 /**
  * Resolve the tradable bias.
  * Default: trade WITH the HTF bias only (long-only if HTF bullish, short-only if bearish).
@@ -192,7 +178,7 @@ function majorHtfSweep(candles: Candle[], side: "HIGH" | "LOW"): boolean {
 export function resolveBias(
   htfCandles: Candle[],
   mtfCandles: Candle[],
-  mode: Mode,
+  _mode: Mode,
   tfs?: { mtf: Timeframe; htf: Timeframe },
 ): BiasResult {
   const htfTf = tfs?.htf;
@@ -201,40 +187,18 @@ export function resolveBias(
   const { dir: htfBias, reason: htfReason } = htfRead;
   const mtfRead = structuralBias(mtfCandles, mtfTf);
 
-  // Counter-trend unlock only makes sense against a directional HTF.
-  const counterDir: Direction | null = htfBias === "LONG" ? "SHORT" : htfBias === "SHORT" ? "LONG" : null;
-  const sweptSide = htfBias === "LONG" ? "HIGH" : "LOW";
-
-  let counterTrendAllowed = false;
-  let counterTrendReason = "";
-  if (counterDir && mtfCandles.length >= 20 && majorHtfSweep(htfCandles, sweptSide)) {
-    const mtfChoch = detectCHoCH(mtfCandles, counterDir, mode);
-    if (mtfChoch.valid) {
-      counterTrendAllowed = true;
-      counterTrendReason = `HTF (${htfTf ?? "HTF"}) swept a major ${sweptSide.toLowerCase()} and the MTF (${mtfTf ?? "MTF"}) confirmed a ${counterDir === "SHORT" ? "bearish" : "bullish"} CHoCH — bias source switched to the ${mtfTf ?? "MTF"} structure.`;
-    }
-  }
-
-  // When counter-trend is unlocked the tradable direction is read from the MTF (1H) structure.
-  let direction: Direction;
-  let directionalMandate = htfBias !== "RANGING" || mtfRead.dir !== "RANGING";
-  let biasTimeframe: Timeframe = htfTf ?? "1D";
-  let biasBosTs: number | undefined = htfRead.ts;
-  if (counterTrendAllowed && counterDir) {
-    direction = mtfRead.dir === "RANGING" ? counterDir : (mtfRead.dir as Direction);
-    biasTimeframe = mtfTf ?? "1H";
-    biasBosTs = mtfRead.ts;
-  } else if (htfBias !== "RANGING") {
-    direction = htfBias;
-  } else {
-    // HTF ranging — use confirmed MTF structure only. If both are ranging,
-    // retain LONG solely as a type-compatible internal placeholder; the explicit
-    // directionalMandate=false blocks qualification and must never be presented
-    // as a confirmed bullish bias.
-    direction = mtfRead.dir === "RANGING" ? "LONG" : mtfRead.dir;
-    biasTimeframe = mtfTf ?? "1H";
-    biasBosTs = mtfRead.ts;
-  }
+  // Direction follows the explicit HTF BOS/CHoCH state machine. If HTF is
+  // ranging, use the confirmed MTF state; no separate countertrend unlock.
+  const counterTrendAllowed = false;
+  const counterTrendReason = "Countertrend unlock is not part of the specified execution rules.";
+  const direction: Direction = htfBias !== "RANGING"
+    ? htfBias
+    : mtfRead.dir === "RANGING" ? "LONG" : mtfRead.dir;
+  const directionalMandate = htfBias !== "RANGING" || mtfRead.dir !== "RANGING";
+  const biasTimeframe: Timeframe = htfBias !== "RANGING"
+    ? htfTf ?? "1D"
+    : mtfTf ?? "1H";
+  const biasBosTs = htfBias !== "RANGING" ? htfRead.ts : mtfRead.ts;
 
   return {
     direction,
