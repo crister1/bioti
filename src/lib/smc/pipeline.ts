@@ -237,19 +237,22 @@ export interface PipelineStructuralSnapshot {
   extLevels: ProtectedLevels;
 }
 
+const MAX_PIPELINE_CACHE_ENTRIES = 256;
+
 export interface PipelineStructureCache {
   structures: Map<string, PipelineStructuralSnapshot>;
   pdArrays: Map<string, PDEngineResult | null>;
+  /** Cache capacity can be raised for one bounded multi-pass backtest snapshot. */
+  maxEntries?: number;
 }
 
-export function createPipelineStructureCache(): PipelineStructureCache {
-  return { structures: new Map(), pdArrays: new Map() };
+export function createPipelineStructureCache(maxEntries = MAX_PIPELINE_CACHE_ENTRIES): PipelineStructureCache {
+  return { structures: new Map(), pdArrays: new Map(), maxEntries: Math.max(MAX_PIPELINE_CACHE_ENTRIES, Math.floor(maxEntries)) };
 }
 
-const MAX_PIPELINE_CACHE_ENTRIES = 256;
-function setBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries = MAX_PIPELINE_CACHE_ENTRIES): void {
   cache.set(key, value);
-  if (cache.size > MAX_PIPELINE_CACHE_ENTRIES) {
+  if (cache.size > maxEntries) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
   }
@@ -547,7 +550,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         )),
       },
     };
-    if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure);
+    if (input.structureCache) setBounded(input.structureCache.structures, structureKey, structure, input.structureCache.maxEntries);
   }
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
@@ -571,7 +574,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     const key = `${structureKey}|${timeframe}`;
     if (input.structureCache?.pdArrays.has(key)) return input.structureCache.pdArrays.get(key) ?? null;
     const result = profileStage(input, "pdArrayEngine", () => runPDArrayEngine(candles));
-    if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result);
+    if (input.structureCache) setBounded(input.structureCache.pdArrays, key, result, input.structureCache.maxEntries);
     return result;
   };
   const matrixPd = profileStage(input, "matrixPDResolution", () => resolveMatrixPD(matrix.name, last.close, tfMap, pdArrayFor));
