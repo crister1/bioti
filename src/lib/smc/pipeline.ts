@@ -20,7 +20,7 @@ import {
 import { detectInstitutionalOBs } from "./institutional-zones";
 import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
+import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
 import { evaluateLTFExecution } from "./institutional-execution";
 import { idmTrackingTimeframes } from "./matrix";
 import type { SMCZone } from "./zones";
@@ -813,14 +813,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // dealing-range anchors. Pair them only in directional chronological order;
   // the full-history HTF extrema remain an explicitly labelled macro fallback.
   // Internal BOS legs and Trade 2 re-entry legs never replace the external range.
-  const externalRange = resolveDealingRangeBounds(
+  // A tradable dealing range exists only when BOTH active protected boundaries
+  // are confirmed. Do not replace missing protected structure with a macro or
+  // observed-candle range; that would manufacture a different equilibrium.
+  const activeRange = resolveDealingRangeBounds(
     direction, last.close,
     levels.protectedHigh, levels.protectedLow,
-    macroHigh, macroLow,
+    NaN, NaN,
   );
-  const observedRange = externalRange ??
-    resolveObservedDealingRangeBounds(last.close, fibSource, NaN, NaN);
-  const activeRange = observedRange;
   if (!activeRange) {
     throw new DealingRangeUnavailableError();
   }
