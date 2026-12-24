@@ -88,8 +88,8 @@ function isFiniteCandle(c: Candle): boolean {
     c.low <= Math.min(c.open, c.close, c.high);
 }
 
-function pivotAt(candles: Candle[], index: number, radius: number): "HIGH" | "LOW" | null {
-  if (index - radius < 0 || index + radius >= candles.length) return null;
+function pivotAt(candles: Candle[], index: number, radius: number, availableThrough = candles.length - 1): "HIGH" | "LOW" | null {
+  if (index - radius < 0 || index + radius > availableThrough || index + radius >= candles.length) return null;
   const candidate = candles[index];
   let isHigh = true;
   let isLow = true;
@@ -138,7 +138,7 @@ function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Directi
       : c.close < c.open && previous.close > previous.open && c.close < previous.open && c.open >= previous.close;
     let structureBreak = false;
     for (let p = Math.max(start + radius, i - 2 * radius - 2); p < i - radius; p++) {
-      const kind = pivotAt(candles.slice(0, i), p, radius);
+      const kind = pivotAt(candles, p, radius, i - 1);
       if (direction === "LONG" && kind === "HIGH" && c.close > candles[p].high) structureBreak = true;
       if (direction === "SHORT" && kind === "LOW" && c.close < candles[p].low) structureBreak = true;
     }
@@ -189,7 +189,7 @@ export function evaluateInstitutionalSMC(
       const current = candles[i];
       const confirmedIndex = i - radius;
       if (confirmedIndex >= radius) {
-        const kind = pivotAt(candles.slice(0, i + 1), confirmedIndex, radius);
+        const kind = pivotAt(candles, confirmedIndex, radius, i);
         if (kind) {
           const pivot: ConfirmedPivot = {
             index: confirmedIndex,
