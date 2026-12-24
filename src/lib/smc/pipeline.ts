@@ -638,7 +638,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiTrack: POITrack = "EXTREME";
   const poi: POI = { ...setup1Poi, ob: { ...setup1Poi.ob } };
   const poiOrigin = extremeOrigin;
-  const poiTolerance = atr14 * 0.5;
+  const poiTolerance = 0;
   const setup1 = extS1;
   const setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION"
     ? "SETUP_1_INDUCED_OB"
