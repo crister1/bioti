@@ -330,7 +330,7 @@ function AnalysisPage() {
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC AUTHORIZED" : "CORE SMC BLOCKED"}</span></span>
+             <span>Core authorization: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC AUTHORIZED" : "CORE SMC BLOCKED"}</span></span>
         </div>
       </div>
 
