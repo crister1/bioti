@@ -384,10 +384,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
-  const tp1ScaleOutPct = Math.min(0.9, Math.max(0.1, opts.tp1ScaleOutPct ?? 0.5));
-  // Matrix A/B execute on M5: the fast tier banks the full position at TP1.
-  // M15 matrices retain the configured TP1 partial and manage the runner to TP2/SL.
-  const bankAtTp1 = matrix.ltf === "M5";
+  const tp1ScaleOutPct = 0.5;
+  // All matrices use one exit model: bank 50% at TP1, move the remainder
+  // to breakeven, and manage the runner to TP2/SL.
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
    * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
@@ -594,17 +593,17 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    // M5 fast tier exits the full position at TP1; validate the target it actually
-    // trades, not the unreachable TP2 runner level. Other tiers validate TP2.
-    const executionTarget = bankAtTp1 ? tp1 : tp;
-    const grossTargetR = Math.abs(executionTarget - entry) / risk;
+    // The minimum 3R qualification is always measured to the TP2 runner target.
+    const grossTargetR = Math.abs(tp - entry) / risk;
     const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(executionTarget - entry) / atrAtSignal : Infinity;
     const netTargetR = grossTargetR - fric;
     diagnostic.grossTargetR = grossTargetR;
     diagnostic.targetDistanceAtr = targetDistanceAtr;
-    if (netTargetR < minNetTargetR) {
+    if (grossTargetR < 3 || netTargetR < minNetTargetR) {
       diagnostic.status = "REJECTED_TARGET_REWARD";
-      diagnostic.detail = `Net target ${netTargetR.toFixed(2)}R (minimum ${minNetTargetR}R) / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
+      diagnostic.detail = grossTargetR < 3
+        ? `TP2 is ${grossTargetR.toFixed(2)}R; institutional minimum is 3.00R`
+        : `Net target ${netTargetR.toFixed(2)}R (minimum ${minNetTargetR}R) / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
       rejectedTargetReward++;
       continue;
     }
@@ -733,15 +732,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       if (tp1Print && !tp1Touched) {
         tp1Touched = true;
         tp1Ts = c.ts;
-        if (bankAtTp1) {
-          // Fast M5 tier closes the entire remaining position at TP1.
-          exitReason = "TP1";
-          exit = tp1;
-          realizedGrossR += realize(tp1, remainingPct);
-          remainingPct = 0;
-          exitTs = c.ts;
-          return true;
-        }
         const partial = Math.min(remainingPct, tp1ScaleOutPct);
         tp1PartialR = realize(tp1, partial);
         realizedGrossR += tp1PartialR;
