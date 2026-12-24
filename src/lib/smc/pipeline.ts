@@ -1139,6 +1139,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: premiumDiscountAligned,
       detail: `Market ${(marketFib * 100).toFixed(0)}% (${marketZone}) · Entry ${(entryFib * 100).toFixed(0)}% · ${poiTrack} ${pdSource}${dealingRange.inOTE ? " · OTE (61.8%–78.6%)" : ""}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
+    {
+      key: "tp2_pullback_origin",
+      label: "TP2 protected pullback-origin swing (minimum 1:3 RR)",
+      passed: pullbackTargetIsDirectional && tp2RR >= 3,
+      detail: pullbackTargetIsDirectional
+        ? `Confirmed ${direction === "LONG" ? "HH" : "LL"} at ${tp2.toPrecision(7)} · ${tp2RR.toFixed(2)}R${tp2RR >= 3 ? "" : " · below 3.00R minimum"}`
+        : "No confirmed protected pullback-origin swing before the selected OB retest; trade blocked",
+    },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
 
@@ -1246,6 +1254,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
+  if (!pullbackTargetIsDirectional || tp2RR < 3) failureReasons.push("No confirmed protected pullback-origin TP2 with at least 1:3 reward-to-risk");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
