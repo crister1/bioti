@@ -718,18 +718,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     choch.valid ? choch.preRaidLevel : undefined
   ));
 
-  // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
-
-    // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
-  const conservativeObTappedForChoch = lastPoiTapBeforeChoch != null &&
-    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
+  // The POI tap must occur after the IDM sweep and before the actual LTF
+  // confirmation candle. CHoCH uses its body-close timestamp; engulfing uses
+  // the latest closed LTF candle timestamp.
+  const triggerConfirmationTs = ltfExec.model === "CHOCH_BODY"
+    ? (choch.ts ?? last.ts)
+    : last.ts;
+  const lastPoiTapBeforeTrigger = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
+    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, triggerConfirmationTs)
+    : undefined;
+  const postSweepPoiTap = lastPoiTapBeforeTrigger != null &&
+    Number.isFinite(direction === "LONG" ? lastPoiTapBeforeTrigger.low : lastPoiTapBeforeTrigger.high);
 
   // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
-  // SCOB is retained only as a legacy diagnostic and cannot authorize a trade.
   let ltfTrigger: "CHOCH" | "NONE" = "NONE";
-  if (setupReady && conservativeObTappedForChoch &&
-      ltfExec.triggered && ltfExec.model === "CHOCH_ENGULFING" && htfPoiValid && priceAtPOI) {
+  if (setupReady && postSweepPoiTap &&
+      ltfExec.triggered && (ltfExec.model === "CHOCH_BODY" || ltfExec.model === "ENGULFING") &&
+      htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
