@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_authenticated/analysis")({
       { title: "Analysis — BIÓTI" },
       { name: "description", content: "Real-time SMC setup analysis with matrix confluence scoring." },
       { property: "og:title", content: "Analysis — BIÓTI" },
-      { property: "og:description", content: "Live SMC engine with 6-rule verification and 100-pt confluence matrix." },
+      { property: "og:description", content: "Live institutional SMC engine with shared six-rule checklist and four independent confluence checks." },
     ],
   }),
   component: AnalysisPage,
