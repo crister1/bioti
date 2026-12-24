@@ -72,6 +72,8 @@ function ChartPage() {
   const [chartCandles, setChartCandles] = useState<Candle[]>([]);
   const [chartSource, setChartSource] = useState<string>("");
   const [mode, setMode] = useState<Mode>("strict");
+  const [requireMtfAlignment, setRequireMtfAlignment] = useState(false);
+  const [requireHtfAlignment, setRequireHtfAlignment] = useState(false);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
@@ -163,8 +165,10 @@ function ChartPage() {
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
+      requireMtfAlignment,
+      requireHtfAlignment,
     });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx, requireMtfAlignment, requireHtfAlignment]);
 
   // Render lightweight-chart. Dealing-range bands are kept in price-coordinate
   // space and refreshed whenever the chart's visible scale or dimensions change.
@@ -460,7 +464,7 @@ function ChartPage() {
       // This is deliberately one exclusive operation; no second backtest or provider poll overlaps it.
       setBacktestPhase("Running Strict baseline on the shared snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
-      const strict = runBacktest({
+      const strict = runBacktest({ requireMtfAlignment, requireHtfAlignment,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
@@ -472,7 +476,7 @@ function ChartPage() {
       // This experimental pass is isolated from Strict/Frequency production ledgers.
       setBacktestPhase("Running Core SMC-only 35-point pass");
       await new Promise((resolve) => setTimeout(resolve, 25));
-      const coreOnly = runBacktest({
+      const coreOnly = runBacktest({ requireMtfAlignment, requireHtfAlignment,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "strict",
@@ -493,7 +497,7 @@ function ChartPage() {
       };
       setBacktestPhase("Running Frequency comparison on the same snapshot");
       await new Promise((resolve) => setTimeout(resolve, 25));
-      const frequency = runBacktest({
+      const frequency = runBacktest({ requireMtfAlignment, requireHtfAlignment,
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode: "frequency",
@@ -594,6 +598,16 @@ function ChartPage() {
             <button onClick={load} disabled={loading || btRunning} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-2">
+              <input type="checkbox" checked={requireMtfAlignment} onChange={(e) => setRequireMtfAlignment(e.target.checked)} className="h-4 w-4 accent-primary" />
+              <span>Require MTF alignment</span>
+            </label>
+            <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-2">
+              <input type="checkbox" checked={requireHtfAlignment} onChange={(e) => setRequireHtfAlignment(e.target.checked)} className="h-4 w-4 accent-primary" />
+              <span>Require HTF alignment</span>
+            </label>
           </div>
           <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase tracking-widest">
             <span>{formatMatrix(matrix)} · strategy matrix</span>
