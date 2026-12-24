@@ -1147,6 +1147,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? `Confirmed ${direction === "LONG" ? "HH" : "LL"} at ${tp2.toPrecision(7)} · ${tp2RR.toFixed(2)}R${tp2RR >= 3 ? "" : " · below 3.00R minimum"}`
         : "No confirmed protected pullback-origin swing before the selected OB retest; trade blocked",
     },
+    {
+      key: "killzone",
+      label: "Institutional UTC killzone",
+      passed: killzone.active,
+      detail: killzone.active
+        ? `${killzone.name} active · London 07:00–10:00 / New York 12:00–15:00 UTC`
+        : "New entries are blocked outside London 07:00–10:00 and New York 12:00–15:00 UTC",
+    },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "HTF clear" : `HTF: ${unsweptBeyond.length} pool(s) — protective close if hit after entry` },
   ];
 
@@ -1255,6 +1263,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!premiumDiscountAligned) failureReasons.push(direction === "LONG" ? "Entry and live market must align with discount" : "Entry and live market must align with premium");
   if (!pullbackTargetIsDirectional || tp2RR < 3) failureReasons.push("No confirmed protected pullback-origin TP2 with at least 1:3 reward-to-risk");
+  if (!killzone.active) failureReasons.push("Outside institutional UTC killzones");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
