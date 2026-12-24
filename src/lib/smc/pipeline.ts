@@ -973,11 +973,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // objective. Each matrix supplies its own HTF protected range.
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
-  const targetTimeframe = matrix.htf;
+  // A POI selected from MTF must be evaluated against its own native candle stream;
+  // its timestamp cannot be looked up in the unrelated HTF stream.
+  const poiTargetStructure = poiOrigin === "MTF" ? views.mtf : views.htf;
+  const targetTimeframe = poiOrigin === "MTF" ? matrix.mtf : matrix.htf;
   const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
   // Prefer the confirmed HH/LL that initiated the pullback into this OB.
   // This avoids targeting a distant external range extreme for the runner.
-  const pullbackOrigin = pullbackOriginTarget(targetStructure, poi.ob, direction);
+  const pullbackOrigin = pullbackOriginTarget(poiTargetStructure, poi.ob, direction);
   const tp2 = pullbackOrigin?.price ?? externalTp2 ?? entryB;
   const tp2Source = pullbackOrigin ? "PULLBACK_ORIGIN_SWING" as const
     : externalTp2 != null ? "DEALING_RANGE" as const : "NO_VALID_TARGET" as const;
