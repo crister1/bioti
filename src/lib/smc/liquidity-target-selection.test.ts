@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, pullbackOriginTarget, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
+import { processSMCStream, detectKillzone, pullbackOriginTarget, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -56,6 +56,18 @@ function analysis(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
     ...overrides,
   };
 }
+
+describe("UTC institutional killzones", () => {
+  it("allows only London 07:00–10:00 and New York 12:00–15:00 UTC", () => {
+    const at = (hour: number, minute = 0) => Date.UTC(2026, 0, 1, hour, minute);
+    expect(detectKillzone(at(7)).active).toBe(true);
+    expect(detectKillzone(at(9, 59)).active).toBe(true);
+    expect(detectKillzone(at(10)).active).toBe(false);
+    expect(detectKillzone(at(12)).active).toBe(true);
+    expect(detectKillzone(at(14, 59)).active).toBe(true);
+    expect(detectKillzone(at(15)).active).toBe(false);
+  });
+});
 
 describe("liquidity-based take-profit selection", () => {
   it("sets LONG TP2 to the confirmed HH that preceded the bullish OB tap", () => {
