@@ -156,133 +156,138 @@ export function evaluateInstitutionalSMC(
   structureCandles: Candle[],
   executionCandles: Candle[] = structureCandles,
   overrides: Partial<InstitutionalSMCConfig> = {},
+  precomputedStructure?: InstitutionalSMCResult,
 ): InstitutionalSMCResult {
   const config = { ...DEFAULT_CONFIG, ...overrides };
   const candles = structureCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
   const execution = executionCandles.filter(isFiniteCandle).slice().sort((a, b) => a.ts - b.ts);
   const radius = Math.max(1, Math.floor(config.pivotLookback));
-  const pivots: ConfirmedPivot[] = [];
-  const weakHighs: ConfirmedPivot[] = [];
-  const weakLows: ConfirmedPivot[] = [];
-  const events: InstitutionalStructureEvent[] = [];
-  const sweeps: InstitutionalSweep[] = [];
-  const orderBlocks: InstitutionalOrderBlock[] = [];
-  let protectedHigh: ConfirmedPivot | null = null;
-  let protectedLow: ConfirmedPivot | null = null;
-  let trend: -1 | 0 | 1 = 0;
-  let pendingLow: { pivot: ConfirmedPivot; interveningHigh: ConfirmedPivot } | null = null;
-  let pendingHigh: { pivot: ConfirmedPivot; interveningLow: ConfirmedPivot } | null = null;
-  let lastSwingHigh: ConfirmedPivot | null = null;
-  let lastSwingLow: ConfirmedPivot | null = null;
-  let lastBreakIndex = 0;
-  let lastBrokenHighIndex = -1;
-  let lastBrokenLowIndex = -1;
+  const pivots: ConfirmedPivot[] = precomputedStructure ? [...precomputedStructure.pivots] : [];
+  const weakHighs: ConfirmedPivot[] = precomputedStructure ? [...precomputedStructure.weakHighs] : [];
+  const weakLows: ConfirmedPivot[] = precomputedStructure ? [...precomputedStructure.weakLows] : [];
+  const events: InstitutionalStructureEvent[] = precomputedStructure ? [...precomputedStructure.events] : [];
+  const sweeps: InstitutionalSweep[] = precomputedStructure ? [...precomputedStructure.sweeps] : [];
+  const orderBlocks: InstitutionalOrderBlock[] = precomputedStructure
+    ? precomputedStructure.orderBlocks.map((ob) => ({ ...ob }))
+    : [];
+  let protectedHigh: ConfirmedPivot | null = precomputedStructure?.protectedHigh ?? null;
+  let protectedLow: ConfirmedPivot | null = precomputedStructure?.protectedLow ?? null;
+  let trend: -1 | 0 | 1 = precomputedStructure?.trend ?? 0;
+  let lastSwingHigh: ConfirmedPivot | null = [...pivots].reverse().find((pivot) => pivot.kind === "HIGH") ?? null;
+  let lastSwingLow: ConfirmedPivot | null = [...pivots].reverse().find((pivot) => pivot.kind === "LOW") ?? null;
 
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    const confirmedIndex = i - radius;
-    if (confirmedIndex >= radius) {
-      const kind = pivotAt(candles.slice(0, i + 1), confirmedIndex, radius);
-      if (kind) {
-        const pivot: ConfirmedPivot = {
-          index: confirmedIndex,
-          ts: candles[confirmedIndex].ts,
-          price: kind === "HIGH" ? candles[confirmedIndex].high : candles[confirmedIndex].low,
-          kind,
-        };
-        pivots.push(pivot);
-        if (kind === "HIGH") {
-          if (lastSwingHigh) {
-            if (pivot.price > lastSwingHigh.price) {
-              const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
-              if (intervening) {
-                sweeps.push({ side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
-                pendingHigh = { pivot, interveningLow: intervening };
-              }
-            } else weakHighs.push(pivot);
+  // When the matrix HTF stream has not advanced, reuse its confirmed structure
+  // snapshot and process only the execution stream below.
+  if (!precomputedStructure) {
+    let pendingLow: { pivot: ConfirmedPivot; interveningHigh: ConfirmedPivot } | null = null;
+    let pendingHigh: { pivot: ConfirmedPivot; interveningLow: ConfirmedPivot } | null = null;
+    let lastBreakIndex = 0;
+    let lastBrokenHighIndex = -1;
+    let lastBrokenLowIndex = -1;
+
+    for (let i = 0; i < candles.length; i++) {
+      const current = candles[i];
+      const confirmedIndex = i - radius;
+      if (confirmedIndex >= radius) {
+        const kind = pivotAt(candles.slice(0, i + 1), confirmedIndex, radius);
+        if (kind) {
+          const pivot: ConfirmedPivot = {
+            index: confirmedIndex,
+            ts: candles[confirmedIndex].ts,
+            price: kind === "HIGH" ? candles[confirmedIndex].high : candles[confirmedIndex].low,
+            kind,
+          };
+          pivots.push(pivot);
+          if (kind === "HIGH") {
+            if (lastSwingHigh) {
+              if (pivot.price > lastSwingHigh.price) {
+                const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
+                if (intervening) {
+                  sweeps.push({ side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
+                  pendingHigh = { pivot, interveningLow: intervening };
+                }
+              } else weakHighs.push(pivot);
+            }
+            lastSwingHigh = pivot;
+          } else {
+            if (lastSwingLow) {
+              if (pivot.price < lastSwingLow.price) {
+                const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
+                if (intervening) {
+                  sweeps.push({ side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
+                  pendingLow = { pivot, interveningHigh: intervening };
+                }
+              } else weakLows.push(pivot);
+            }
+            lastSwingLow = pivot;
           }
-          lastSwingHigh = pivot;
-        } else {
-          if (lastSwingLow) {
-            if (pivot.price < lastSwingLow.price) {
-              const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
-              if (intervening) {
-                sweeps.push({ side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
-                pendingLow = { pivot, interveningHigh: intervening };
-              }
-            } else weakLows.push(pivot);
-          }
-          lastSwingLow = pivot;
         }
       }
-    }
 
-    // A swept low is protected only after a later candle BODY closes above its intervening high.
-    if (pendingLow && i > pendingLow.pivot.index && c.close > pendingLow.interveningHigh.price) {
-      protectedLow = pendingLow.pivot;
-      pendingLow = null;
-    }
-    // A swept high is protected only after a later candle BODY closes below its intervening low.
-    if (pendingHigh && i > pendingHigh.pivot.index && c.close < pendingHigh.interveningLow.price) {
-      protectedHigh = pendingHigh.pivot;
-      pendingHigh = null;
-    }
+      if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
+        protectedLow = pendingLow.pivot;
+        pendingLow = null;
+      }
+      if (pendingHigh && i > pendingHigh.pivot.index && current.close < pendingHigh.interveningLow.price) {
+        protectedHigh = pendingHigh.pivot;
+        pendingHigh = null;
+      }
 
-    const priorBreakIndex = lastBreakIndex;
-    let event: InstitutionalStructureEvent | null = null;
-    if (trend === 1 && protectedLow && c.close < protectedLow.price) {
-      event = { kind: "CHoCH", direction: "SHORT", index: i, ts: c.ts, level: protectedLow.price, close: c.close };
-      trend = -1;
-    } else if (trend === -1 && protectedHigh && c.close > protectedHigh.price) {
-      event = { kind: "CHoCH", direction: "LONG", index: i, ts: c.ts, level: protectedHigh.price, close: c.close };
-      trend = 1;
-    } else if ((trend >= 0) && lastSwingHigh && lastSwingHigh.index > lastBrokenHighIndex && c.close > lastSwingHigh.price && i > lastSwingHigh.index) {
-      event = { kind: "BOS", direction: "LONG", index: i, ts: c.ts, level: lastSwingHigh.price, close: c.close };
-      trend = 1;
-      const interveningLow = pivots.filter((p) => p.kind === "LOW" && p.index > lastBreakIndex && p.index < i).sort((a, b) => a.price - b.price)[0];
-      if (interveningLow) protectedLow = interveningLow;
-      lastBreakIndex = i;
-      lastBrokenHighIndex = lastSwingHigh.index;
-    } else if ((trend <= 0) && lastSwingLow && lastSwingLow.index > lastBrokenLowIndex && c.close < lastSwingLow.price && i > lastSwingLow.index) {
-      event = { kind: "BOS", direction: "SHORT", index: i, ts: c.ts, level: lastSwingLow.price, close: c.close };
-      trend = -1;
-      const interveningHigh = pivots.filter((p) => p.kind === "HIGH" && p.index > lastBreakIndex && p.index < i).sort((a, b) => b.price - a.price)[0];
-      if (interveningHigh) protectedHigh = interveningHigh;
-      lastBreakIndex = i;
-      lastBrokenLowIndex = lastSwingLow.index;
-    }
+      const priorBreakIndex = lastBreakIndex;
+      let event: InstitutionalStructureEvent | null = null;
+      if (trend === 1 && protectedLow && current.close < protectedLow.price) {
+        event = { kind: "CHoCH", direction: "SHORT", index: i, ts: current.ts, level: protectedLow.price, close: current.close };
+        trend = -1;
+      } else if (trend === -1 && protectedHigh && current.close > protectedHigh.price) {
+        event = { kind: "CHoCH", direction: "LONG", index: i, ts: current.ts, level: protectedHigh.price, close: current.close };
+        trend = 1;
+      } else if (trend >= 0 && lastSwingHigh && lastSwingHigh.index > lastBrokenHighIndex && current.close > lastSwingHigh.price && i > lastSwingHigh.index) {
+        event = { kind: "BOS", direction: "LONG", index: i, ts: current.ts, level: lastSwingHigh.price, close: current.close };
+        trend = 1;
+        const interveningLow = pivots.filter((p) => p.kind === "LOW" && p.index > lastBreakIndex && p.index < i).sort((a, b) => a.price - b.price)[0];
+        if (interveningLow) protectedLow = interveningLow;
+        lastBreakIndex = i;
+        lastBrokenHighIndex = lastSwingHigh.index;
+      } else if (trend <= 0 && lastSwingLow && lastSwingLow.index > lastBrokenLowIndex && current.close < lastSwingLow.price && i > lastSwingLow.index) {
+        event = { kind: "BOS", direction: "SHORT", index: i, ts: current.ts, level: lastSwingLow.price, close: current.close };
+        trend = -1;
+        const interveningHigh = pivots.filter((p) => p.kind === "HIGH" && p.index > lastBreakIndex && p.index < i).sort((a, b) => b.price - a.price)[0];
+        if (interveningHigh) protectedHigh = interveningHigh;
+        lastBreakIndex = i;
+        lastBrokenLowIndex = lastSwingLow.index;
+      }
 
-    if (event) {
-      events.push(event);
-      const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
-      const sweepForDirection = sweeps.some((s) => s.index < i && s.index > priorBreakIndex &&
-        (event!.direction === "LONG" ? s.side === "SSL" : s.side === "BSL"));
-      if (hasDirectionalFvg && sweepForDirection) {
-        const obIndex = lastOpposingCandle(candles, i, event.direction, priorBreakIndex + 1);
-        if (obIndex >= 0) {
-          const origin = candles[obIndex];
-          orderBlocks.push({
-            direction: event.direction,
-            high: origin.high,
-            low: origin.low,
-            ts: origin.ts,
-            index: obIndex,
-            mitigated: false,
-            invalidated: false,
-            displacementTs: c.ts,
-          });
+      if (event) {
+        events.push(event);
+        const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
+        const sweepForDirection = sweeps.some((s) => s.index < i && s.index > priorBreakIndex &&
+          (event!.direction === "LONG" ? s.side === "SSL" : s.side === "BSL"));
+        if (hasDirectionalFvg && sweepForDirection) {
+          const obIndex = lastOpposingCandle(candles, i, event.direction, priorBreakIndex + 1);
+          if (obIndex >= 0) {
+            const origin = candles[obIndex];
+            orderBlocks.push({
+              direction: event.direction,
+              high: origin.high,
+              low: origin.low,
+              ts: origin.ts,
+              index: obIndex,
+              mitigated: false,
+              invalidated: false,
+              displacementTs: current.ts,
+            });
+          }
         }
       }
-    }
 
-    for (const ob of orderBlocks) {
-      if (ob.invalidated) continue;
-      if (ob.direction === "LONG" && c.close < ob.low) ob.invalidated = true;
-      if (ob.direction === "SHORT" && c.close > ob.high) ob.invalidated = true;
-      if (i > ob.index && c.low <= ob.high && c.high >= ob.low) ob.mitigated = true;
+      for (const ob of orderBlocks) {
+        if (ob.invalidated) continue;
+        if (ob.direction === "LONG" && current.close < ob.low) ob.invalidated = true;
+        if (ob.direction === "SHORT" && current.close > ob.high) ob.invalidated = true;
+        if (i > ob.index && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
+      }
     }
   }
-
   const direction: Direction | null = trend === 1 ? "LONG" : trend === -1 ? "SHORT" : null;
   const activeOb = direction
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
