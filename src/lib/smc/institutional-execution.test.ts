@@ -18,6 +18,16 @@ describe("LTF execution confirmation", () => {
     expect(result.detail).toContain("engulfing");
   });
 
+  it("accepts a CHoCH body close beyond the swing even when the candle itself is opposite-colored", () => {
+    const candles = [
+      candle(0), candle(1), candle(2), candle(3, 100, 106, 95, 101),
+      candle(4, 110, 112, 99, 106),
+    ];
+    const result = evaluateLTFExecution(candles, "LONG", 110, 90, 1, 105);
+    expect(result.triggered).toBe(true);
+    expect(result.model).toBe("CHOCH_BODY");
+  });
+
   it("rejects a wick-only break without a body close", () => {
     const candles = [
       candle(0), candle(1), candle(2), candle(3, 100, 106, 95, 100),
