@@ -1,4 +1,5 @@
-import type { AnalysisResult, Candle, Direction, ProcessInput } from "./types";
+import type { AnalysisResult, Candle, Direction } from "./types";
+import type { ProcessInput } from "./pipeline";
 import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institutional-engine-v2";
 import { hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick, scoreConfluence } from "./confluence";
 
