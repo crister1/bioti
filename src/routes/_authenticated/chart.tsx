@@ -703,7 +703,7 @@ function ChartPage() {
                 disabled={btRunning || loading}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
-                {btRunning ? "Exclusive run…" : backtest ? "Re-run 30d" : "Run 30d"}
+                {btRunning ? "Exclusive run…" : backtest ? "Re-run up to 30d" : "Run up to 30d"}
               </button>
             </div>
           </div>
@@ -862,7 +862,7 @@ function ChartPage() {
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              "Press Run 30d to fetch native provider candles and run an exclusive historical backtest."
+              "Press Run up to 30d to fetch all available native provider candles and run an exclusive historical backtest."
             </p>
           )}
           {backtestProviders ? (
