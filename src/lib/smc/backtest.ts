@@ -342,7 +342,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window ?? 200;
   const step = opts.step ?? 1;
-  const fillWindow = opts.fillWindow ?? 30;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
   const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
@@ -487,7 +486,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const tp1 = res.tp1;
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
-    const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
     const setupKey = setupLifecycleKey({
       direction: res.direction,
       setup2: setup2Active,
