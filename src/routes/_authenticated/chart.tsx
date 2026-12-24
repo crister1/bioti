@@ -381,9 +381,11 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
-      const ltfRes = await timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) });
-      const mtfRes = await timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) });
-      const htfRes = await timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) });
+      const [ltfRes, mtfRes, htfRes] = await Promise.all([
+        timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) }),
+        timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) }),
+        timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) }),
+      ]);
       // Timestamp overlap cannot make candles from different exchanges equivalent.
       const providerCheck = validateBacktestProviderStreams([
         { timeframe: matrix.ltf, source: ltfRes.source, candleCount: ltfRes.candles.length, requestedCount: historyLimit(matrix.ltf) },
