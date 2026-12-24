@@ -464,7 +464,6 @@ export function evaluateSetup1(
   for (const feed of idmFeeds) {
     const c = feed.candles;
     if (c.length < 5) continue;
-    const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
 
@@ -560,14 +559,14 @@ export function evaluateSetup1(
       const invalidationIdx = firstIndex(pivotIdx + 1, c.length - 1, "invalidate",
         direction === "LONG" ? poi.ob.low : poi.ob.high);
       const validEnd = invalidationIdx >= 0 ? invalidationIdx - 1 : c.length - 1;
-      const sweepTolerance = 0.1 * pip;
-      const sweepEpsilon = Number.EPSILON * Math.max(1, Math.abs(idm), sweepTolerance) * 4;
-      const sweepLevel = direction === "LONG"
-        ? idm - sweepTolerance + sweepEpsilon
-        : idm + sweepTolerance - sweepEpsilon;
+      // Strict wick-through semantics: any finite amount beyond the IDM level
+      // is a sweep; epsilon only protects strict comparison from float equality.
+      const sweepEpsilon = Number.EPSILON * Math.max(1, Math.abs(idm)) * 4;
+      const sweepLevel = direction === "LONG" ? idm - sweepEpsilon : idm + sweepEpsilon;
       const sweepIdx = firstIndex(pivotIdx + 1, validEnd, "sweep", sweepLevel);
       const sweepTs = sweepIdx >= 0 ? c[sweepIdx].ts : undefined;
-      const tapLevel = direction === "LONG" ? poi.ob.high + pip * 0.5 : poi.ob.low - pip * 0.5;
+      // The OB tap is an actual zone intersection, not an ATR/pip proximity touch.
+      const tapLevel = direction === "LONG" ? poi.ob.high : poi.ob.low;
       const tapIdx = sweepIdx >= 0 ? firstIndex(sweepIdx + 1, validEnd, "tap", tapLevel) : -1;
       const poiTapTs = tapIdx >= 0 ? c[tapIdx].ts : undefined;
 
