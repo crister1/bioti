@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { structuralBias } from "./bias";
+import { resolveBias, structuralBias } from "./bias";
 
 function bullishProtectedLowWithInternalBearishNoise(): Candle[] {
   const candles: Candle[] = Array.from({ length: 30 }, (_, i) => ({
@@ -34,6 +34,14 @@ function bullishProtectedLowWithInternalBearishNoise(): Candle[] {
 }
 
 describe("matrix structural bias", () => {
+  it("does not grant a directional mandate when both HTF and MTF are ranging", () => {
+    const ranging = Array.from({ length: 40 }, (_, i) => ({ ts: i * 60_000, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+    const result = resolveBias(ranging, ranging, "strict", { mtf: "M15", htf: "1H" });
+    expect(result.htfBias).toBe("RANGING");
+    expect(result.mtfBias).toBe("RANGING");
+    expect(result.directionalMandate).toBe(false);
+  });
+
   it("keeps bullish bias when only an internal swing is broken and the external protected low holds", () => {
     const result = structuralBias(bullishProtectedLowWithInternalBearishNoise(), "1H");
     expect(result.dir).toBe("LONG");
