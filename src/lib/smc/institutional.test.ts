@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, Direction, POI } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, pipSize,
+  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isConfirmedIdmPivot, pipSize,
   riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { runBacktest } from "./backtest";
@@ -94,6 +94,14 @@ describe("Model 1 + Matrix D hierarchy", () => {
 });
 
 describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
+  it("requires a radius-2 confirmed swing and rejects a one-bar local fluctuation", () => {
+    const candles = [mk(0, 100, 101, 99, 100), mk(1, 100, 101, 98, 100), mk(2, 100, 101, 97, 100), mk(3, 100, 101, 98, 100), mk(4, 100, 101, 96, 100)];
+    // Index 2 is lower than its immediate neighbors but not the second prior bar.
+    expect(isConfirmedIdmPivot(candles, 2, "LONG", 95, 105)).toBe(false);
+    candles[0] = mk(0, 100, 101, 100, 100);
+    expect(isConfirmedIdmPivot(candles, 2, "LONG", 95, 105)).toBe(true);
+    expect(isConfirmedIdmPivot(candles, 2, "SHORT", 95, 105)).toBe(false);
+  });
   it("rejects equal-level touches and accepts wick-through", () => {
     const pip = pipSize(2400); // XAUUSD → 0.1
     expect(pip).toBe(0.1);
