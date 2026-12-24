@@ -308,19 +308,26 @@ export function evaluateInstitutionalSMC(
         }
       }
     }
-    const idm = idmCandidates.at(-1);
-    if (!idm) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
-    else {
-      // A pivot is eligible only after its right-hand confirmation candles have closed.
-      const pivotConfirmedTs = execution[idm.index + radius]?.ts ?? Infinity;
+    let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
+    for (const candidate of [...idmCandidates].reverse()) {
+      // The pivot must be confirmed by its right-hand candles before its sweep.
+      const pivotConfirmedTs = execution[candidate.index + radius]?.ts ?? Infinity;
       const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
-        (direction === "LONG" ? c.low < idm.price : c.high > idm.price));
-      const tap = swept
-        ? postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low)
-        : undefined;
-      if (!swept) blockedReasons.push("Inducement has not been swept after pivot confirmation and before the Order Block tap.");
-      else if (!tap) blockedReasons.push("No Order Block tap occurred after the confirmed inducement sweep.");
-      else {
+        (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
+      if (!swept) continue;
+      const touchedBeforeSweep = postOb.some((c) =>
+        c.ts > activeOb.ts && c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+      if (touchedBeforeSweep) continue; // OB must still be unmitigated when IDM is raided.
+      const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+      if (tap) {
+        selectedLifecycle = { idm: candidate, swept, tap };
+        break;
+      }
+    }
+    if (!idmCandidates.length) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
+    else if (!selectedLifecycle) blockedReasons.push("No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.");
+    else {
+      const { idm, swept, tap } = selectedLifecycle;
         inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
         poiTapTs = tap.ts;
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
