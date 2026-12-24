@@ -56,6 +56,8 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   let trend: -1 | 0 | 1 = 0;
   let protectedLow: number | undefined;
   let protectedHigh: number | undefined;
+  let protectedLowIndex: number | undefined;
+  let protectedHighIndex: number | undefined;
   let previousBosIndex = 0;
   let lastEvent: "BOS" | "CHoCH" | undefined;
   let lastEventIndex = -1;
@@ -121,6 +123,7 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
         protectedHighIndex = extremeIndexBetween(previousBosIndex, i, "HIGH");
         protectedHigh = candles[protectedHighIndex].high;
         protectedLow = undefined;
+        protectedLowIndex = undefined;
         previousBosIndex = i;
         currentSwingHigh = undefined;
         currentSwingLow = undefined;
@@ -148,6 +151,7 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
       protectedLowIndex = extremeIndexBetween(previousBosIndex, i, "LOW");
       protectedLow = candles[protectedLowIndex].low;
       protectedHigh = undefined;
+      protectedHighIndex = undefined;
       previousBosIndex = i;
       currentSwingHigh = undefined;
       currentSwingLow = undefined;
