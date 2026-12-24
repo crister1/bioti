@@ -1255,7 +1255,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     stopLoss,
     tp1,
     tp2,
-    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
+    rr: tp2RR,
   };
 
   const failureReasons: string[] = [];
