@@ -136,16 +136,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const candleAfter = candles[i + 2];
       if (candleAfter.low <= obCandle.high) continue;
-      // The bullish FVG is the gap between C1 high and C3 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, candleAfter.low, obCandle.high)) continue;
-
-      // BOS must body-close beyond the last confirmed opposing swing high.
+      // A single CLOSED candle body beyond the last confirmed opposing swing
+      // high confirms BOS. No extra consecutive-close or fixed-bar deadline.
       let bosIdx = -1;
       const bosLevel = candles[confirmedHigh].high;
-      for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close > candles[k].open && candles[k].close > bosLevel &&
-            candles[k + 1]?.close > bosLevel) {
+      for (let k = i + 1; k < candles.length; k++) {
+        if (candles[k].close > bosLevel) {
           bosIdx = k;
           break;
         }
@@ -200,16 +196,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
 
       const candleAfter = candles[i + 2];
       if (candleAfter.high >= obCandle.low) continue;
-      // The bearish FVG is the gap between C3 high and C1 low. Any later
-      // trade back into that interval spends the FVG and disqualifies this OB.
-      if (isFvgMitigated(candles, i + 3, obCandle.low, candleAfter.high)) continue;
-
-      // BOS must body-close beyond the last confirmed opposing swing low.
+      // A single CLOSED candle body beyond the last confirmed opposing swing
+      // low confirms BOS. No extra consecutive-close or fixed-bar deadline.
       let bosIdx = -1;
       const bosLevel = candles[confirmedLow].low;
-      for (let k = i + 1; k < Math.min(i + 8, candles.length); k++) {
-        if (candles[k].close < candles[k].open && candles[k].close < bosLevel &&
-            candles[k + 1]?.close < bosLevel) {
+      for (let k = i + 1; k < candles.length; k++) {
+        if (candles[k].close < bosLevel) {
           bosIdx = k;
           break;
         }
