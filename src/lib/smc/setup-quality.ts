@@ -46,7 +46,7 @@ export function classifySetupQuality(input: {
   if (!coreValid) reasons.push("Core SMC validation has not passed.");
   if (!poiValid) reasons.push("The selected POI is not valid and protected.");
   if (invalidated) reasons.push("The setup lifecycle is invalidated.");
-  if (!ltfConfirmed) reasons.push("LTF CHoCH or SCOB confirmation is still missing.");
+  if (!ltfConfirmed) reasons.push("LTF CHoCH or engulfing confirmation is still missing.");
   if (!confluenceQualified) reasons.push(`Confluence is below the existing ${input.threshold}-point qualification threshold.`);
   for (const module of input.modules) {
     if (!module.passed && module.key !== "CORE_SMC") reasons.push(`${module.label} is not confirmed.`);
