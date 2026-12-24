@@ -99,6 +99,7 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
     // Index 2 is lower than its immediate neighbors but not the second prior bar.
     expect(isConfirmedIdmPivot(candles, 2, "LONG", 95, 105)).toBe(false);
     candles[0] = mk(0, 100, 101, 100, 100);
+    candles[4] = mk(4, 100, 101, 99, 100);
     expect(isConfirmedIdmPivot(candles, 2, "LONG", 95, 105)).toBe(true);
     expect(isConfirmedIdmPivot(candles, 2, "SHORT", 95, 105)).toBe(false);
   });
