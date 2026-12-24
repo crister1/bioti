@@ -339,10 +339,10 @@ export function isPremiumDiscountAligned(
   fibValid: boolean,
   marketZone?: ReturnType<typeof fibZone>,
 ): boolean {
-  if (!fibValid) return false;
-  if (!marketZone) return fibValid;
-  // Rule 5: Cannot buy if live market is in PREMIUM, cannot sell if live market is in DISCOUNT
-  return direction === "LONG" ? marketZone !== "PREMIUM" : marketZone !== "DISCOUNT";
+  // The specification defines PD from the CLOSED market candle relative to
+  // the 50% equilibrium: equality is neutral and does not qualify either side.
+  if (!marketZone) return false;
+  return direction === "LONG" ? marketZone === "DISCOUNT" : marketZone === "PREMIUM";
 }
 
 export interface LtfEntryLevelsInput {
@@ -1150,8 +1150,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
-  const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+  const requiredRules = new Set([
+    "choch", "loading_zone", "premium_discount", "tp2_external_liquidity", "killzone",
+  ]);
+  const coreSMCValid = ltfConfirmed &&
+    checklist.filter((rule) => requiredRules.has(rule.key)).every((rule) => rule.passed);
 
   const crtActive = htfPoiValid && poiTapIndex >= 0 &&
     profileStage(input, "crtRecovery", () => hasPostTapCRTRecovery(ltfCandles, direction, poiTapIndex, 5));
@@ -1324,7 +1327,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: 0,
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: coreSMCValid ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     poiTrack,
