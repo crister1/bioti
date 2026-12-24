@@ -418,6 +418,7 @@ function buildInstitutionalPOI(candles: Candle[], direction: Direction, protecte
       mid: validOB.midpoint,
       direction,
       ts: validOB.candle.ts,
+      confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
     };
     const fvg: FairValueGap = {
       high: validOB.fvg.top,
@@ -455,6 +456,7 @@ function buildContinuationInstitutionalPOI(
       mid: validOB.midpoint,
       direction,
       ts: validOB.candle.ts,
+      confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
     },
     fvg: {
       high: validOB.fvg.top,
