@@ -83,7 +83,7 @@ const DEFAULT_CONFIG: InstitutionalSMCConfig = {
 };
 
 function isFiniteCandle(c: Candle): boolean {
-  return [c.ts, c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) &&
+  return [c.ts, c.open, c.high, c.low, c.close].every(Number.isFinite) &&
     c.high >= Math.max(c.open, c.close, c.low) &&
     c.low <= Math.min(c.open, c.close, c.high);
 }
