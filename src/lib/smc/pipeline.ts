@@ -1,32 +1,12 @@
-import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule, OrderBlock, FairValueGap, LiquidityPool } from "./types";
-import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptHtfPoolsBeyondSL } from "./liquidity";
-import { detectCHoCH, detectLatestCHoCH } from "./choch";
-import { buildPOI } from "./pois";
-import { fibLevel, fibZone, validFibEntry } from "./fib";
-import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
-import { resolveMatrixPD } from "./pdMatrixResolver";
-import { scoreConfluence, hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick } from "./confluence";
-import { calculateRR } from "./rr";
-import { buildTimeframeViews } from "./matrix";
-import { resolveBias, structuralBias, type BiasResult } from "./bias";
-import { detectLiquiditySweep } from "./sweep";
-import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
-import type { BTCCandles } from "./btc-context";
-import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
-  setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
-} from "./institutional";
+import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, OrderBlock, LiquidityPool } from "./types";
+import { findSwings } from "./liquidity";
 import { detectInstitutionalOBs } from "./institutional-zones";
-import { detectStructuralPOICandidates, type StructuralPOICandidate } from "./pois";
-import { validateExternalProtectedLevels } from "./external-liquidity";
-import { calculateDealingRange, DealingRangeUnavailableError, resolveContinuationReentryDealingRangeBounds, resolveDealingRangeBounds, resolveObservedDealingRangeBounds, validateInducementBridge } from "./institutional-dealing-range";
-import { evaluateLTFExecution } from "./institutional-execution";
-import { idmTrackingTimeframes } from "./matrix";
+import type { PDEngineResult } from "./pdArrayEngine";
+import type { BiasResult } from "./bias";
+import type { BTCCandles } from "./btc-context";
+import type { ProtectedLevels } from "./institutional";
+import type { StructuralPOICandidate } from "./pois";
 import type { SMCZone } from "./zones";
-import { classifySetupQuality } from "./setup-quality";
-import { classifyMarketRegime } from "./market-regime";
-import { passesMtfAlignment } from "./mtf-alignment";
 import { processInstitutionalSMCAnalysis } from "./institutional-analysis-v2";
 import type { InstitutionalSMCResult } from "./institutional-engine-v2";
 
