@@ -76,7 +76,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   };
   const structureTail = structure.at(-1);
   const structureKey = `${input.symbol}|${input.matrix.name}|${structure.length}|${structure[0]?.ts ?? 0}|${structureTail?.ts ?? 0}`;
-  let confirmedStructure = input.structureCache?.institutionalStructures.get(structureKey);
+  let confirmedStructure = input.structureCache?.institutionalStructures?.get(structureKey);
   if (!confirmedStructure) {
     confirmedStructure = evaluateInstitutionalSMC(structure, [], engineConfig);
     const cache = input.structureCache?.institutionalStructures;
