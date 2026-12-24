@@ -125,7 +125,7 @@ function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Dire
 function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Direction, radius: number): Candle | null {
   const start = candles.findIndex((c) => c.ts >= fromTs);
   if (start < 0) return null;
-  for (let i = Math.max(start + radius * 2 + 1, 2); i < candles.length; i++) {
+  for (let i = Math.max(start + 1, 1); i < candles.length; i++) {
     const c = candles[i];
     const previous = candles[i - 1];
     const engulfing = direction === "LONG"
@@ -300,9 +300,9 @@ export function evaluateInstitutionalSMC(
     if (!idm) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
     else {
       // A pivot is eligible only after its right-hand confirmation candles have closed.
-      const pivotConfirmedAt = idm.index + radius;
-      const swept = postOb.slice(pivotConfirmedAt + 1).find((c) =>
-        direction === "LONG" ? c.low < idm.price : c.high > idm.price);
+      const pivotConfirmedTs = execution[idm.index + radius]?.ts ?? Infinity;
+      const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
+        (direction === "LONG" ? c.low < idm.price : c.high > idm.price));
       const tap = swept
         ? postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low)
         : undefined;
