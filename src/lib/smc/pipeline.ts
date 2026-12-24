@@ -752,7 +752,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // corresponding OB boundary. The existing matrix-routed buffer is applied outside it.
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  const hasProtectedStop = protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0;
+  const hasProtectedStop = protectedStopLevel != null && Number.isFinite(protectedStopLevel) &&
+    protectedStopLevel > 0 &&
+    (direction === "LONG" ? protectedStopLevel < entryB : protectedStopLevel > entryB);
   const safeAnchor = hasProtectedStop
     ? protectedStopLevel!
     : direction === "LONG" ? poi.ob.low : poi.ob.high;
@@ -767,10 +769,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     atrBuffer: rb.atrBuffer,
     spreadBuffer: Math.max(0, rb.total - rb.atrBuffer),
     totalBuffer: rb.total,
-    protectedLevel: protectedStopLevel != null && Number.isFinite(protectedStopLevel) && protectedStopLevel > 0
-      ? protectedStopLevel
-      : undefined,
-    protectedLevelTs: protectedStopRecord?.ts,
+    protectedLevel: hasProtectedStop ? protectedStopLevel : undefined,
+    protectedLevelTs: hasProtectedStop ? protectedStopRecord?.ts : undefined,
     protectedLevelIndex: protectedStopRecord?.index,
     protectedLevelAgeBars: protectedStopRecord && Number.isInteger(protectedStopRecord.index)
       ? Math.max(0, views.htf.length - 1 - protectedStopRecord.index)
