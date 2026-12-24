@@ -34,6 +34,31 @@ describe("institutional SMC engine v2", () => {
     expect(result.events.some((event) => event.kind === "BOS" && event.ts === 5)).toBe(true);
   });
 
+
+  it("uses the outermost confirmed HTF swing for external BOS, not an internal pivot", () => {
+    const candles = [
+      candle(1, 6, 7, 5, 6),
+      candle(2, 8, 10, 6, 8),
+      candle(3, 6, 8, 5, 6),
+      candle(4, 7, 9, 6, 8),
+      candle(5, 7, 8.5, 6.5, 8),
+      // Closes above the smaller internal swing high (9), but below the
+      // external HTF swing high (10): this must not be an external BOS.
+      candle(6, 8, 9.6, 7, 9.5),
+      candle(7, 9.5, 10.2, 8, 10.1),
+    ];
+    const result = evaluateInstitutionalSMC(candles, candles, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+    });
+
+    expect(result.events.some((event) => event.kind === "BOS" && event.ts === 6)).toBe(false);
+    expect(result.events.some((event) => event.kind === "BOS" && event.direction === "LONG" && event.ts === 7)).toBe(true);
+    // An external BOS must not manufacture a protected level from an arbitrary
+    // candle low. A confirmed external SSL sweep + intervening swing close is required.
+    expect(result.protectedLow).toBeNull();
+  });
+
   it("rejects duplicate or out-of-order websocket candles", () => {
     const engine = new SMCInstitutionalEngine({ pivotLookback: 1 });
     engine.onCandleClose(candle(10, 5, 6, 4, 5));

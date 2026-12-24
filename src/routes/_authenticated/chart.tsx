@@ -383,13 +383,16 @@ function ChartPage() {
     if (engine) {
       // Keep only a small, readable set of named horizontal levels on the price
       // scale. Event/sweep labels belong beside their actual candles instead.
-      if (engine.protectedHigh) addLine({
-        price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1,
-        lineStyle: 2, title: "Protected High",
-      });
-      if (engine.protectedLow) addLine({
+      // Protected structure is directional: bullish HTF bias needs only the
+      // external Protected Low; bearish HTF bias needs only the external Protected High.
+      // Never display the opposite/stale protected level as an active chart anchor.
+      if (engine.trend === 1 && engine.protectedLow) addLine({
         price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1,
         lineStyle: 2, title: "Protected Low",
+      });
+      if (engine.trend === -1 && engine.protectedHigh) addLine({
+        price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1,
+        lineStyle: 2, title: "Protected High",
       });
 
       for (const event of engine.events) {

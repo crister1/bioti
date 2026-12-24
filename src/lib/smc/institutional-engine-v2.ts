@@ -187,9 +187,11 @@ export function evaluateInstitutionalSMC(
   if (!precomputedStructure) {
     let pendingLow: { pivot: ConfirmedPivot; interveningHigh: ConfirmedPivot } | null = null;
     let pendingHigh: { pivot: ConfirmedPivot; interveningLow: ConfirmedPivot } | null = null;
+    // External structure is measured from confirmed HTF pivots inside the active
+    // dealing-range leg (since the previous external BOS). Internal pivots may
+    // still be recorded as liquidity, but cannot independently define protected
+    // levels or trigger an external structure break.
     let lastBreakIndex = 0;
-    let lastBrokenHighIndex = -1;
-    let lastBrokenLowIndex = -1;
 
     for (let i = 0; i < candles.length; i++) {
       const current = candles[i];
@@ -204,28 +206,39 @@ export function evaluateInstitutionalSMC(
             price: kind === "HIGH" ? candles[confirmedIndex].high : candles[confirmedIndex].low,
             kind,
           };
+          // Capture the prior external boundary BEFORE adding this new pivot.
+          // The boundary is the highest/lowest confirmed HTF swing in the current
+          // external leg, not the immediately preceding internal pivot.
+          const activeLegPivots = pivots.filter((p) => p.index > lastBreakIndex);
+          const priorExternalHigh = activeLegPivots
+            .filter((p) => p.kind === "HIGH")
+            .sort((a, b) => b.price - a.price)[0];
+          const priorExternalLow = activeLegPivots
+            .filter((p) => p.kind === "LOW")
+            .sort((a, b) => a.price - b.price)[0];
+
           pivots.push(pivot);
           if (kind === "HIGH") {
-            if (lastSwingHigh) {
-              weakHighs.push(pivot); // Until a later body close protects it, this swing remains targetable liquidity.
-              if (pivot.price > lastSwingHigh.price) {
-                const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
-                if (intervening) {
-                  sweeps.push({ side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
-                  pendingHigh = { pivot, interveningLow: intervening };
-                }
+            if (lastSwingHigh) weakHighs.push(pivot);
+            if (priorExternalHigh && pivot.price > priorExternalHigh.price) {
+              const intervening = [...pivots].reverse().find((p) =>
+                p.kind === "LOW" && p.index > priorExternalHigh.index && p.index < pivot.index
+              );
+              if (intervening) {
+                sweeps.push({ side: "BSL", level: priorExternalHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
+                pendingHigh = { pivot, interveningLow: intervening };
               }
             }
             lastSwingHigh = pivot;
           } else {
-            if (lastSwingLow) {
-              weakLows.push(pivot); // Until a later body close protects it, this swing remains targetable liquidity.
-              if (pivot.price < lastSwingLow.price) {
-                const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
-                if (intervening) {
-                  sweeps.push({ side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
-                  pendingLow = { pivot, interveningHigh: intervening };
-                }
+            if (lastSwingLow) weakLows.push(pivot);
+            if (priorExternalLow && pivot.price < priorExternalLow.price) {
+              const intervening = [...pivots].reverse().find((p) =>
+                p.kind === "HIGH" && p.index > priorExternalLow.index && p.index < pivot.index
+              );
+              if (intervening) {
+                sweeps.push({ side: "SSL", level: priorExternalLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
+                pendingLow = { pivot, interveningHigh: intervening };
               }
             }
             lastSwingLow = pivot;
@@ -265,34 +278,35 @@ export function evaluateInstitutionalSMC(
       } else if (trend === -1 && protectedHigh && current.close > protectedHigh.price) {
         event = { kind: "CHoCH", direction: "LONG", index: i, ts: current.ts, level: protectedHigh.price, close: current.close };
         trend = 1;
-      } else if (trend >= 0 && lastSwingHigh && lastSwingHigh.index > lastBrokenHighIndex && current.close > lastSwingHigh.price && i > lastSwingHigh.index) {
-        event = { kind: "BOS", direction: "LONG", index: i, ts: current.ts, level: lastSwingHigh.price, close: current.close };
-        trend = 1;
-        let lowestIndex = -1;
-        for (let j = lastBreakIndex + 1; j < i; j++) {
-          if (lowestIndex < 0 || candles[j].low < candles[lowestIndex].low) lowestIndex = j;
+      } else {
+        // A BOS must close beyond the outermost confirmed HTF swing of the active
+        // external leg. Smaller internal pivots inside that leg are not BOS levels.
+        const legPivots = pivots.filter((pivot) => pivot.index > lastBreakIndex && pivot.index < i);
+        const externalHigh = legPivots
+          .filter((pivot) => pivot.kind === "HIGH")
+          .sort((a, b) => b.price - a.price)[0];
+        const externalLow = legPivots
+          .filter((pivot) => pivot.kind === "LOW")
+          .sort((a, b) => a.price - b.price)[0];
+
+        if (trend >= 0 && externalHigh && current.close > externalHigh.price) {
+          event = { kind: "BOS", direction: "LONG", index: i, ts: current.ts, level: externalHigh.price, close: current.close };
+          trend = 1;
+          // Protected Low is only established by the external SSL-sweep +
+          // intervening-swing body-close sequence above. Never substitute the
+          // lowest raw candle in the leg: that can be a one-bar/internal extreme.
+          const brokenWeakIndex = weakHighs.findIndex((pivot) => pivot.index === externalHigh.index);
+          if (brokenWeakIndex >= 0) weakHighs.splice(brokenWeakIndex, 1);
+          lastBreakIndex = i;
+        } else if (trend <= 0 && externalLow && current.close < externalLow.price) {
+          event = { kind: "BOS", direction: "SHORT", index: i, ts: current.ts, level: externalLow.price, close: current.close };
+          trend = -1;
+          // Protected High follows the mirrored external BSL-sweep sequence;
+          // never derive it from a single candle's high.
+          const brokenWeakIndex = weakLows.findIndex((pivot) => pivot.index === externalLow.index);
+          if (brokenWeakIndex >= 0) weakLows.splice(brokenWeakIndex, 1);
+          lastBreakIndex = i;
         }
-        if (lowestIndex >= 0) {
-          protectedLow = { index: lowestIndex, ts: candles[lowestIndex].ts, confirmedTs: current.ts + config.structureCandleDurationMs, price: candles[lowestIndex].low, kind: "LOW" };
-        }
-        const brokenWeakIndex = weakHighs.findIndex((pivot) => pivot.index === lastSwingHigh!.index);
-        if (brokenWeakIndex >= 0) weakHighs.splice(brokenWeakIndex, 1);
-        lastBreakIndex = i;
-        lastBrokenHighIndex = lastSwingHigh.index;
-      } else if (trend <= 0 && lastSwingLow && lastSwingLow.index > lastBrokenLowIndex && current.close < lastSwingLow.price && i > lastSwingLow.index) {
-        event = { kind: "BOS", direction: "SHORT", index: i, ts: current.ts, level: lastSwingLow.price, close: current.close };
-        trend = -1;
-        let highestIndex = -1;
-        for (let j = lastBreakIndex + 1; j < i; j++) {
-          if (highestIndex < 0 || candles[j].high > candles[highestIndex].high) highestIndex = j;
-        }
-        if (highestIndex >= 0) {
-          protectedHigh = { index: highestIndex, ts: candles[highestIndex].ts, confirmedTs: current.ts + config.structureCandleDurationMs, price: candles[highestIndex].high, kind: "HIGH" };
-        }
-        const brokenWeakIndex = weakLows.findIndex((pivot) => pivot.index === lastSwingLow!.index);
-        if (brokenWeakIndex >= 0) weakLows.splice(brokenWeakIndex, 1);
-        lastBreakIndex = i;
-        lastBrokenLowIndex = lastSwingLow.index;
       }
 
       if (event) {
