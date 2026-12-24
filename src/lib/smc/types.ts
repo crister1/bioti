@@ -237,7 +237,7 @@ export interface AnalysisResult {
   setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
   setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
-  ltfTrigger?: "CHOCH" | "NONE";
+  ltfTrigger?: "CHOCH" | "ENGULFING" | "NONE";
   /** Exact selected POI source used for this signal. */
   poiOrigin?: "HTF" | "MTF";
   /** Actual directional liquidity sweep used by the pipeline. */
