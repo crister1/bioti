@@ -418,7 +418,9 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     setupQuality: classifySetupQuality({ modules: res.confluence.modules, poiStatus: res.poi.status, ltfTrigger: res.ltfTrigger ?? "NONE", setupState: res.setupState, score: total, threshold: res.confluence.threshold, confluenceQualified: res.confluence.triggered }),
     winRateProjection: 0,
     criticalFilterFailed: !res.confluence.triggered,
-    tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
+    // BTC is score context only; it must never bypass killzone, structural TP2,
+    // the 3R floor, or any other base-engine execution authorization.
+    tradeStatus: res.tradeStatus,
     btcConfluence: out,
   };
 }
@@ -888,17 +890,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ltfSr = nearestRespectedLtfSr(ltfCandles, entryB, direction, atr14 * 0.25);
   const protectedStopRecord = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   const protectedStopLevel = protectedStopRecord?.price;
-  const protectedSweepMatchesLevel = sweep.swept &&
-    sweep.price != null && Number.isFinite(sweep.price) &&
-    sweep.level != null && Number.isFinite(sweep.level) &&
-    protectedStopRecord != null &&
-    Math.abs(sweep.level - protectedStopRecord.price) <= Math.max(1e-8, Math.abs(protectedStopRecord.price) * 1e-8);
-  const sweepWickIsBeyondOb = sweep.swept && sweep.price != null && Number.isFinite(sweep.price) &&
-    (direction === "LONG" ? sweep.price < poi.ob.low : sweep.price > poi.ob.high);
-  const useSweepWickAsStopAnchor = protectedSweepMatchesLevel || sweepWickIsBeyondOb;
-  const safeAnchorSource = useSweepWickAsStopAnchor
-    ? "OB_RELATIVE_LIQUIDITY_SWEEP" as const
-    : ltfSr ? "LTF_RESPECTED_SR" as const : "NO_QUALIFIED_LTF_SR" as const;
+  const safeAnchorSource = protectedStopLevel != null && Number.isFinite(protectedStopLevel)
+    ? "PROTECTED_SWING" as const
+    : "POI_BOUNDARY" as const;
   // A raid of the matrix's protected external level is authoritative even when
   // its wick lands inside the OB zone. The SL must clear that exact wick price.
   // Keep the existing matrix ATR + spread buffer beyond the swept wick.
