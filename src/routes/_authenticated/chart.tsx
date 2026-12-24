@@ -24,6 +24,7 @@ import {
   type Candle,
   type Mode,
   type TimeframeMatrix,
+  type BacktestOptions,
 } from "@/lib/smc";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 
@@ -49,6 +50,24 @@ const CHART_TIMEFRAMES: { value: ChartTimeframe; label: string }[] = [
   { value: "4H", label: "4h" },
   { value: "1D", label: "1D" },
 ];
+
+function executeBacktestInWorker(options: BacktestOptions): { worker: Worker; result: Promise<ReturnType<typeof runBacktest>> } {
+  const worker = new Worker(new URL("../../lib/smc/backtest.worker.ts", import.meta.url), { type: "module" });
+  const result = new Promise<ReturnType<typeof runBacktest>>((resolve, reject) => {
+    worker.onmessage = (event: MessageEvent<{ result?: ReturnType<typeof runBacktest>; error?: string }>) => {
+      worker.terminate();
+      if (event.data.error) reject(new Error(event.data.error));
+      else if (event.data.result) resolve(event.data.result);
+      else reject(new Error("Backtest worker returned an empty response."));
+    };
+    worker.onerror = (event) => {
+      worker.terminate();
+      reject(new Error(event.message || "Backtest worker failed."));
+    };
+    worker.postMessage({ options });
+  });
+  return { worker, result };
+}
 
 function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
   if (a === b) return true;
@@ -78,11 +97,17 @@ function ChartPage() {
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
   const [btRunning, setBtRunning] = useState(false);
+  const backtestWorkerRef = useRef<Worker | null>(null);
   const exclusiveRef = useRef(false);
   const liveLoadingRef = useRef(false);
   const btcLoadPromiseRef = useRef<Promise<BTCCandles | undefined> | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
+
+  useEffect(() => () => {
+    backtestWorkerRef.current?.terminate();
+    backtestWorkerRef.current = null;
+  }, []);
 
   const load = async () => {
     // Backtest owns the provider while it is active; suppress live/manual refreshes.
@@ -280,14 +305,9 @@ function ChartPage() {
           frame = requestAnimationFrame(updateRangePosition);
         };
 
+        // Range geometry changes with the visible scale and container size, not pointer position.
         c.timeScale().subscribeVisibleLogicalRangeChange(scheduleRangeUpdate);
-        c.subscribeCrosshairMove(scheduleRangeUpdate);
         cleanups.push(() => c.timeScale().unsubscribeVisibleLogicalRangeChange(scheduleRangeUpdate));
-        cleanups.push(() => c.unsubscribeCrosshairMove(scheduleRangeUpdate));
-        container.addEventListener("pointermove", scheduleRangeUpdate, { passive: true });
-        container.addEventListener("wheel", scheduleRangeUpdate, { passive: true });
-        cleanups.push(() => container.removeEventListener("pointermove", scheduleRangeUpdate));
-        cleanups.push(() => container.removeEventListener("wheel", scheduleRangeUpdate));
         resizeObserver = new ResizeObserver(scheduleRangeUpdate);
         resizeObserver.observe(container);
       }
@@ -446,11 +466,14 @@ function ChartPage() {
       // Execute only the selected mode. Strict and Frequency are independent runs.
       setBacktestPhase(`Running ${mode === "strict" ? "Strict" : "Frequency"} mode`);
       await new Promise((resolve) => setTimeout(resolve, 25));
-      const result = runBacktest({
+      const workerRun = executeBacktestInWorker({
         symbol, matrix, candles: slice,
         mtfCandles: mtfHistory, htfCandles: htfHistory,
         assetType: asset.type, btc: alignedBtc, mode,
       });
+      backtestWorkerRef.current = workerRun.worker;
+      const result = await workerRun.result;
+      backtestWorkerRef.current = null;
       computeMs = performance.now() - computeStarted;
       setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
       setBacktestPhase(`Saving ${mode} results`);
