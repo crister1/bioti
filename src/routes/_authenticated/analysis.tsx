@@ -144,8 +144,8 @@ function AnalysisPage() {
 
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
-    ? `Strategy Qualified — ${analysis.confluence.total}/100 (≥${analysis.confluence.threshold})`
-    : `Strategy Filtered — ${analysis.confluence.total}/100 (requires ≥${analysis.confluence.threshold} + independent confirmations)`;
+    ? `Core SMC Authorized · Confluence ${analysis.confluence.total}/100`
+    : `Core SMC Blocked · Confluence ${analysis.confluence.total}/100 (advisory)`;
     const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
     ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
     : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
@@ -244,7 +244,7 @@ function AnalysisPage() {
           </Chip>
           <Chip>{analysis.tradeStatus}</Chip>
           <Chip>POI: OB + IDM</Chip>
-          <Chip>SL buf 1.8× ATR</Chip>
+          <Chip>Structural SL buffer</Chip>
           <Chip className={analysis.fibZone === "PREMIUM" ? "text-bear border-bear/40" : "text-bull border-bull/40"}>
             {analysis.fibZone} {(analysis.fibLevel * 100).toFixed(0)}%
           </Chip>
@@ -264,13 +264,12 @@ function AnalysisPage() {
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
           <Row label={`Entry A · Aggressive (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " FVG" : " Level"})`}><span className="tabular-nums">{fmt(analysis.entryAggressive)}</span></Row>
           <Row label={`Entry B · Conservative (${entrySourceLabel}${analysis.ltfTrigger === "NONE" ? " Midpoint" : " Level"})`}><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
-          <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
+          <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
-          <Row label="Take Profit 2 (major swing)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
+          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
+          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
           <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
-          <Row label="ATR (14)"><span className="tabular-nums">{analysis.atr14.toFixed(4)}</span></Row>
           <Row label="Un-swept pools beyond SL"><span className="tabular-nums text-warn">{analysis.unsweptPools}</span></Row>
           <Row label="Trade Status"><span className={analysis.confluence.triggered ? "text-bull" : "text-warn"}>{analysis.tradeStatus}</span></Row>
         </dl>
@@ -307,7 +306,7 @@ function AnalysisPage() {
         </div>
 
         <p className="mt-3 text-[10px] text-muted-foreground">
-          Core checklist: {analysis.checklist.filter((r) => r.passed).length}/6 · Full strategy gate: {analysis.confluence.triggered ? "QUALIFIED" : "FILTERED"}. {analysis.failureReasons.slice(0, 1).join(" · ")}
+          Core checklist: {analysis.checklist.filter((r) => r.passed).length}/6 · Core SMC gate: {analysis.confluence.triggered ? "QUALIFIED" : "FILTERED"}. {analysis.failureReasons.slice(0, 1).join(" · ")}
         </p>
 
         <div className="mt-4">
@@ -331,7 +330,7 @@ function AnalysisPage() {
 
         <div className="mt-3 flex items-center justify-between text-[10px] uppercase tracking-widest text-muted-foreground">
           <span>Mode: <span className="text-foreground font-semibold">{mode.toUpperCase()}</span></span>
-             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "FULL STRATEGY QUALIFIED" : "FULL STRATEGY FILTERED"}</span></span>
+             <span>Confluence tier: <span className={analysis.confluence.triggered ? "text-bull" : "text-bear"}>{analysis.confluence.triggered ? "CORE SMC AUTHORIZED" : "CORE SMC BLOCKED"}</span></span>
         </div>
       </div>
 
