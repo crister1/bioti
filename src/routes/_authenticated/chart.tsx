@@ -218,12 +218,12 @@ function ChartPage() {
 
   const chartApiRef = useRef<ChartHandle | null>(null);
   const candleSeriesRef = useRef<ChartSeriesHandle | null>(null);
+  const chartCandlesRef = useRef(chartCandles);
   const analysisRef = useRef(analysis);
   const priceLinesRef = useRef<object[]>([]);
-  const rangeLayerRef = useRef<HTMLDivElement | null>(null);
-  const premiumBandRef = useRef<HTMLDivElement | null>(null);
-  const discountBandRef = useRef<HTMLDivElement | null>(null);
   const rangeUpdateRef = useRef<() => void>(() => {});
+  const [chartReady, setChartReady] = useState(false);
+  chartCandlesRef.current = chartCandles;
   analysisRef.current = analysis;
 
   // Create the chart once. Candle and strategy updates are applied to the existing
@@ -283,9 +283,6 @@ function ChartPage() {
       discount.style.borderBottom = "1px solid rgba(6, 182, 212, 0.75)";
       rangeLayer.append(premium, discount);
       container.appendChild(rangeLayer);
-      rangeLayerRef.current = rangeLayer;
-      premiumBandRef.current = premium;
-      discountBandRef.current = discount;
 
       const updateRangePosition = () => {
         if (disposed || !chart || !rangeLayer) return;
@@ -317,11 +314,12 @@ function ChartPage() {
       resizeObserver = new ResizeObserver(scheduleRangeUpdate);
       resizeObserver.observe(container);
 
-      series.setData(chartCandles.slice(-2000).map((k) => ({
+      series.setData(chartCandlesRef.current.slice(-2000).map((k) => ({
         time: Math.floor(k.ts / 1000),
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
       chart.timeScale().fitContent();
+      setChartReady(true);
       scheduleRangeUpdate();
     }).catch((error) => {
       console.error("[chart] failed to initialize Lightweight Charts", error);
@@ -339,9 +337,6 @@ function ChartPage() {
       candleSeriesRef.current = null;
       priceLinesRef.current = [];
       rangeLayer?.remove();
-      rangeLayerRef.current = null;
-      premiumBandRef.current = null;
-      discountBandRef.current = null;
     };
     // Chart lifetime is the component lifetime; data updates use the next effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -352,7 +347,7 @@ function ChartPage() {
   useEffect(() => {
     const chart = chartApiRef.current;
     const series = candleSeriesRef.current;
-    if (!chart || !series) return;
+    if (!chartReady || !chart || !series) return;
 
     series.setData(chartCandles.slice(-2000).map((k) => ({
       time: Math.floor(k.ts / 1000),
@@ -397,7 +392,7 @@ function ChartPage() {
     }
 
     rangeUpdateRef.current();
-  }, [chartCandles, analysis]);
+  }, [chartCandles, analysis, chartReady]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
