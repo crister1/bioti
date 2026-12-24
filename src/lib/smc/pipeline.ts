@@ -998,7 +998,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
   const requiredRules = new Set([
-    "choch", "loading_zone", "premium_discount", "stop_geometry", "tp2_external_liquidity", "killzone",
+    "htf_bias", "choch", "loading_zone", "premium_discount", "stop_geometry", "tp2_external_liquidity", "killzone",
   ]);
   const coreSMCValid = ltfConfirmed &&
     checklist.filter((rule) => requiredRules.has(rule.key)).every((rule) => rule.passed);
