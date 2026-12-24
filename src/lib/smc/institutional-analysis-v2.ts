@@ -67,13 +67,29 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const last = execution.at(-1) ?? structure.at(-1);
   if (!last) throw new Error("Institutional SMC requires at least one closed candle.");
 
-  const state = evaluateInstitutionalSMC(structure, execution, {
+  const engineConfig = {
     pivotLookback: 3,
     minRiskReward: 3,
     slBufferPercent: 0.0003,
     enforceKillzones: true,
     candleDurationMs: timeframeMs(input.matrix.ltf),
-  });
+  };
+  const structureTail = structure.at(-1);
+  const structureKey = `${input.symbol}|${input.matrix.name}|${structure.length}|${structure[0]?.ts ?? 0}|${structureTail?.ts ?? 0}`;
+  let confirmedStructure = input.structureCache?.institutionalStructures.get(structureKey);
+  if (!confirmedStructure) {
+    confirmedStructure = evaluateInstitutionalSMC(structure, [], engineConfig);
+    const cache = input.structureCache?.institutionalStructures;
+    if (cache) {
+      cache.set(structureKey, confirmedStructure);
+      const capacity = input.structureCache?.maxEntries ?? 256;
+      if (cache.size > capacity) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    }
+  }
+  const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
   const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
   const currentPrice = last.close;
   const activeOb = [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
