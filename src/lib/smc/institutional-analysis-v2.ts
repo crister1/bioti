@@ -93,7 +93,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
   const currentPrice = last.close;
   const activeOb = [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
-  const entry = state.plan?.entry ?? activeOb?.mid ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
+  const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
   const stopLoss = state.plan?.stopLoss ?? (direction === "LONG" ? (state.protectedLow?.price ?? activeOb?.low ?? currentPrice) : (state.protectedHigh?.price ?? activeOb?.high ?? currentPrice));
   const tp1 = state.plan?.tp1 ?? currentPrice;
   const tp2 = state.plan?.tp2 ?? currentPrice;
