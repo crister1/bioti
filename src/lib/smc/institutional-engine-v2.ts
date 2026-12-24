@@ -398,7 +398,7 @@ export function evaluateInstitutionalSMC(
             : "Market close is not in premium within the confirmed protected dealing range.");
           const tp2Candidates = direction === "LONG"
             ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs)
-            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts);
+            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs);
           const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
           if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
           else if (!inCorrectArray) {
