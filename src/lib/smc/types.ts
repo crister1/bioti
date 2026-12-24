@@ -175,6 +175,8 @@ export interface AnalysisResult {
   mode: Mode;
   direction: Direction;
   currentPrice: number;
+  /** Confirmed protected range used by the Premium/Discount calculation. */
+  dealingRange?: { high: number; low: number; equilibrium: number; inOTE?: boolean };
   atr14: number;
   /** ATR basis used by the matrix-routed stop buffer and stop-geometry validation. */
   stopAtr14?: number;
