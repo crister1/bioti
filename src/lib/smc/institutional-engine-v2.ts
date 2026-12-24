@@ -200,24 +200,26 @@ export function evaluateInstitutionalSMC(
           pivots.push(pivot);
           if (kind === "HIGH") {
             if (lastSwingHigh) {
+              weakHighs.push(pivot); // Until a later body close protects it, this swing remains targetable liquidity.
               if (pivot.price > lastSwingHigh.price) {
                 const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
                 if (intervening) {
                   sweeps.push({ side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
                   pendingHigh = { pivot, interveningLow: intervening };
                 }
-              } else weakHighs.push(pivot);
+              }
             }
             lastSwingHigh = pivot;
           } else {
             if (lastSwingLow) {
+              weakLows.push(pivot); // Until a later body close protects it, this swing remains targetable liquidity.
               if (pivot.price < lastSwingLow.price) {
                 const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
                 if (intervening) {
                   sweeps.push({ side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
                   pendingLow = { pivot, interveningHigh: intervening };
                 }
-              } else weakLows.push(pivot);
+              }
             }
             lastSwingLow = pivot;
           }
@@ -226,10 +228,14 @@ export function evaluateInstitutionalSMC(
 
       if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
         protectedLow = pendingLow.pivot;
+        const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
+        if (weakIndex >= 0) weakLows.splice(weakIndex, 1);
         pendingLow = null;
       }
       if (pendingHigh && i > pendingHigh.pivot.index && current.close < pendingHigh.interveningLow.price) {
         protectedHigh = pendingHigh.pivot;
+        const weakIndex = weakHighs.findIndex((pivot) => pivot.index === pendingHigh!.pivot.index);
+        if (weakIndex >= 0) weakHighs.splice(weakIndex, 1);
         pendingHigh = null;
       }
 
@@ -244,15 +250,25 @@ export function evaluateInstitutionalSMC(
       } else if (trend >= 0 && lastSwingHigh && lastSwingHigh.index > lastBrokenHighIndex && current.close > lastSwingHigh.price && i > lastSwingHigh.index) {
         event = { kind: "BOS", direction: "LONG", index: i, ts: current.ts, level: lastSwingHigh.price, close: current.close };
         trend = 1;
-        const interveningLow = pivots.filter((p) => p.kind === "LOW" && p.index > lastBreakIndex && p.index < i).sort((a, b) => a.price - b.price)[0];
-        if (interveningLow) protectedLow = interveningLow;
+        let lowestIndex = -1;
+        for (let j = lastBreakIndex + 1; j < i; j++) {
+          if (lowestIndex < 0 || candles[j].low < candles[lowestIndex].low) lowestIndex = j;
+        }
+        if (lowestIndex >= 0) {
+          protectedLow = { index: lowestIndex, ts: candles[lowestIndex].ts, price: candles[lowestIndex].low, kind: "LOW" };
+        }
         lastBreakIndex = i;
         lastBrokenHighIndex = lastSwingHigh.index;
       } else if (trend <= 0 && lastSwingLow && lastSwingLow.index > lastBrokenLowIndex && current.close < lastSwingLow.price && i > lastSwingLow.index) {
         event = { kind: "BOS", direction: "SHORT", index: i, ts: current.ts, level: lastSwingLow.price, close: current.close };
         trend = -1;
-        const interveningHigh = pivots.filter((p) => p.kind === "HIGH" && p.index > lastBreakIndex && p.index < i).sort((a, b) => b.price - a.price)[0];
-        if (interveningHigh) protectedHigh = interveningHigh;
+        let highestIndex = -1;
+        for (let j = lastBreakIndex + 1; j < i; j++) {
+          if (highestIndex < 0 || candles[j].high > candles[highestIndex].high) highestIndex = j;
+        }
+        if (highestIndex >= 0) {
+          protectedHigh = { index: highestIndex, ts: candles[highestIndex].ts, price: candles[highestIndex].high, kind: "HIGH" };
+        }
         lastBreakIndex = i;
         lastBrokenLowIndex = lastSwingLow.index;
       }
