@@ -24,7 +24,7 @@ export interface SetupQuality {
 export function classifySetupQuality(input: {
   modules: ConfluenceModule[];
   poiStatus: POIStatus;
-  ltfTrigger: "CHOCH" | "SCOB" | "NONE";
+  ltfTrigger: "CHOCH" | "NONE";
   setupState?: string;
   score: number;
   threshold: number;
