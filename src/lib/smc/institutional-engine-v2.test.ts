@@ -27,7 +27,7 @@ describe("institutional SMC engine v2", () => {
       candle(3, 7, 8, 5, 6),
       // This candle wicks above the swing high but closes below it.
       candle(4, 6, 11, 5.5, 9.5),
-      candle(5, 9.5, 10.5, 8, 10.1),
+      candle(5, 9.5, 11.5, 8, 11.1),
     ];
     const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
     expect(result.events.some((event) => event.kind === "BOS" && event.ts === 4)).toBe(false);
