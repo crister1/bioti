@@ -81,6 +81,21 @@ type ChartPriceLineOptions = {
   lineWidth: 1;
   lineStyle?: number;
   title: string;
+  axisLabelVisible?: boolean;
+};
+
+type ChartMarker = {
+  time: number;
+  position: "aboveBar" | "belowBar";
+  color: string;
+  shape: "circle" | "square" | "arrowUp" | "arrowDown";
+  text: string;
+  size?: number;
+};
+
+type ChartMarkersHandle = {
+  setMarkers(markers: ChartMarker[]): void;
+  detach(): void;
 };
 
 type ChartSeriesHandle = {
@@ -93,7 +108,7 @@ type ChartHandle = {
   remove(): void;
   addSeries(definition: unknown, options: Record<string, unknown>): ChartSeriesHandle;
   applyOptions(options: Record<string, unknown>): void;
-  timeScale(): { fitContent(): void };
+  timeScale(): { fitContent(): void; setVisibleLogicalRange(range: { from: number; to: number }): void };
 };
 
 function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
@@ -223,6 +238,7 @@ function ChartPage() {
   const renderedChartCandlesRef = useRef<Candle[]>([]);
   const initialChartFitDoneRef = useRef(false);
   const priceLinesRef = useRef<object[]>([]);
+  const markersPluginRef = useRef<ChartMarkersHandle | null>(null);
   const [chartReady, setChartReady] = useState(false);
   chartCandlesRef.current = chartCandles;
 
@@ -254,6 +270,9 @@ function ChartPage() {
       });
       chartApiRef.current = chart;
       candleSeriesRef.current = series;
+      // Structural events are time-anchored markers, not price lines. Price-line
+      // titles all render on the right axis and collide when several events exist.
+      markersPluginRef.current = lib.createSeriesMarkers(series, []) as unknown as ChartMarkersHandle;
 
       resizeObserver = new ResizeObserver(() => {
         if (!disposed && chart) chart.applyOptions({ width: container.clientWidth });
@@ -267,7 +286,14 @@ function ChartPage() {
       })));
       renderedChartCandlesRef.current = initialCandles;
       if (initialCandles.length) {
-        chart.timeScale().fitContent();
+        // Fitting thousands of candles into a phone-width canvas makes each body
+        // sub-pixel and the chart appears blank. Keep the full native history loaded,
+        // but open on a readable recent window; users can still zoom/pan to older bars.
+        const visibleBars = 120;
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, initialCandles.length - visibleBars),
+          to: initialCandles.length + 4,
+        });
         initialChartFitDoneRef.current = true;
       }
       setChartReady(true);
@@ -281,6 +307,8 @@ function ChartPage() {
       if (chart) {
         chart.remove();
       }
+      markersPluginRef.current?.detach();
+      markersPluginRef.current = null;
       chartApiRef.current = null;
       candleSeriesRef.current = null;
       priceLinesRef.current = [];
@@ -305,7 +333,11 @@ function ChartPage() {
       renderedChartCandlesRef.current = nextCandles;
     }
     if (!initialChartFitDoneRef.current && nextCandles.length) {
-      chart.timeScale().fitContent();
+      const visibleBars = 120;
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, nextCandles.length - visibleBars),
+        to: nextCandles.length + 4,
+      });
       initialChartFitDoneRef.current = true;
     }
 
@@ -320,20 +352,99 @@ function ChartPage() {
     const engine = analysis?.institutionalEngine;
     const visibleStart = nextCandles[0]?.ts ?? -Infinity;
     const visibleEnd = nextCandles.at(-1)?.ts ?? Infinity;
+    const markers: ChartMarker[] = [];
+    const markerKeys = new Set<string>();
+    const chartTimes = nextCandles.map((candle) => candle.ts);
+    const resolveChartBarTime = (ts: number): number | undefined => {
+      // Lightweight Charts v5 requires marker.time to match an existing data point.
+      // Map higher/lower-timeframe events to the latest chart candle at or before
+      // the event, without inventing a timestamp or moving it into the future.
+      let low = 0;
+      let high = chartTimes.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (chartTimes[mid] <= ts) low = mid + 1;
+        else high = mid;
+      }
+      const index = low - 1;
+      return index >= 0 ? chartTimes[index] : undefined;
+    };
+    const addMarker = (ts: number, marker: Omit<ChartMarker, "time">) => {
+      if (!Number.isFinite(ts) || ts < visibleStart || ts > visibleEnd) return;
+      const chartBarTs = resolveChartBarTime(ts);
+      if (chartBarTs == null) return;
+      const time = Math.floor(chartBarTs / 1000);
+      const key = `${time}|${marker.text}`;
+      if (markerKeys.has(key)) return;
+      markerKeys.add(key);
+      markers.push({ time, ...marker });
+    };
+
     if (engine) {
-      if (engine.protectedHigh) addLine({ price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1, lineStyle: 2, title: "Protected High" });
-      if (engine.protectedLow) addLine({ price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1, lineStyle: 2, title: "Protected Low" });
-      for (const event of engine.events.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
-        addLine({ price: event.level, color: event.kind === "BOS" ? "#38bdf8" : "#f472b6", lineWidth: 1, lineStyle: 0, title: event.kind });
+      // Keep only a small, readable set of named horizontal levels on the price
+      // scale. Event/sweep labels belong beside their actual candles instead.
+      if (engine.protectedHigh) addLine({
+        price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1,
+        lineStyle: 2, title: "Protected High",
+      });
+      if (engine.protectedLow) addLine({
+        price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1,
+        lineStyle: 2, title: "Protected Low",
+      });
+
+      for (const event of engine.events) {
+        const bullish = event.direction === "LONG";
+        addMarker(event.ts, {
+          position: bullish ? "belowBar" : "aboveBar",
+          color: event.kind === "BOS" ? "#38bdf8" : "#f472b6",
+          shape: event.kind === "BOS" ? (bullish ? "arrowUp" : "arrowDown") : "circle",
+          text: event.kind,
+          size: 2,
+        });
       }
-      for (const ob of engine.orderBlocks.filter((zone) => !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd)) {
-        addLine({ price: ob.high, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB High` });
-        addLine({ price: ob.low, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB Low` });
+
+      // OB boundaries remain visible as quiet zone guides without creating
+      // another stack of right-axis labels. The OB tag is anchored to its origin.
+      for (const ob of engine.orderBlocks.filter((zone) =>
+        !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd
+      ).slice(-8)) {
+        const color = ob.direction === "LONG" ? "#a78bfa" : "#fb7185";
+        addLine({
+          price: ob.high, color, lineWidth: 1, lineStyle: 2,
+          title: "", axisLabelVisible: false,
+        });
+        addLine({
+          price: ob.low, color, lineWidth: 1, lineStyle: 2,
+          title: "", axisLabelVisible: false,
+        });
+        addMarker(ob.ts, {
+          position: ob.direction === "LONG" ? "belowBar" : "aboveBar",
+          color, shape: "square", text: ob.direction === "LONG" ? "Bull OB" : "Bear OB",
+          size: 1,
+        });
       }
-      if (engine.inducement) addLine({ price: engine.inducement.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Inducement" });
-      for (const sweep of engine.sweeps.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
-        addLine({ price: sweep.level, color: "#facc15", lineWidth: 1, lineStyle: 3, title: `${sweep.side} Sweep` });
+
+      if (engine.inducement) {
+        addMarker(engine.inducement.pivotTs, {
+          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
+          color: "#eab308", shape: "circle", text: "IDM", size: 2,
+        });
+        addMarker(engine.inducement.sweptTs, {
+          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
+          color: "#facc15", shape: "arrowDown", text: "IDM swept", size: 2,
+        });
       }
+
+      for (const sweep of engine.sweeps) {
+        addMarker(sweep.ts, {
+          position: sweep.side === "BSL" ? "aboveBar" : "belowBar",
+          color: "#facc15",
+          shape: sweep.side === "BSL" ? "arrowDown" : "arrowUp",
+          text: sweep.side,
+          size: 2,
+        });
+      }
+
       if (engine.plan) {
         addLine({ price: engine.plan.entry, color: "#3b82f6", lineWidth: 1, title: "Entry" });
         addLine({ price: engine.plan.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
@@ -341,6 +452,9 @@ function ChartPage() {
         addLine({ price: engine.plan.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
       }
     }
+
+    markers.sort((a, b) => a.time - b.time);
+    markersPluginRef.current?.setMarkers(markers);
   }, [chartCandles, analysis, chartReady]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
@@ -397,7 +511,11 @@ function ChartPage() {
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
 
       const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
-      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((30 * 24 * 60) / minutes[tf]) + 205;
+      // Request up to 30 days plus structural warm-up. MEXC history is paginated
+      // server-side; if the provider has less history, use every available native
+      // candle rather than rejecting the run for missing a minimum-day threshold.
+      const BACKTEST_DAYS = 30;
+      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((BACKTEST_DAYS * 24 * 60) / minutes[tf]) + 205;
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
@@ -458,14 +576,14 @@ function ChartPage() {
       } : undefined;
       alignMs = performance.now() - alignStarted;
       const slice = closedUpTo(aligned.candles, Date.now()) ?? aligned.candles;
-      if (slice.length < 400) {
-        throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
+      if (slice.length < 2) {
+        throw new Error(`Only ${slice.length} closed native LTF candle(s) are available in the shared window; at least 2 are needed to evaluate price structure.`);
       }
       setLastBacktestCoverageDays(aligned.coverageDays);
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
-      setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
+      setBacktestPhase(`Evaluating ${slice.length} native candles across ${aligned.coverageDays.toFixed(1)} days (every eligible candle)`);
       const computeStarted = performance.now();
       // Execute only the selected mode. Strict and Frequency are independent runs.
       setBacktestPhase(`Running ${mode === "strict" ? "Strict" : "Frequency"} mode`);
@@ -575,7 +693,7 @@ function ChartPage() {
           <div className="flex items-center justify-between mb-2">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Backtest</div>
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-muted-foreground">30-day provider history</span>
+              <span className="text-muted-foreground">Up to 30 days · all available candles</span>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
@@ -585,7 +703,7 @@ function ChartPage() {
                 disabled={btRunning || loading}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
-                {btRunning ? "Exclusive run…" : backtest ? "Re-run 30d" : "Run 30d"}
+                {btRunning ? "Exclusive run…" : backtest ? "Re-run up to 30d" : "Run up to 30d"}
               </button>
             </div>
           </div>
@@ -744,7 +862,7 @@ function ChartPage() {
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              "Press Run 30d to fetch native provider candles and run an exclusive historical backtest."
+              "Press Run up to 30d to fetch all available native provider candles and run an exclusive historical backtest."
             </p>
           )}
           {backtestProviders ? (
