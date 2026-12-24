@@ -394,49 +394,32 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   return input.btc ? profileStage(input, "btcModifier", () => applyBtcModifier(res, input)) : res;
 }
 
-function buildInstitutionalPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
-  const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const instOBs = detectInstitutionalOBs(candles, direction);
-  // When external protection is confirmed, select the OB that actually contains
-  // that protected wick. Do not silently substitute a newer, unrelated internal OB.
-  const anchor = protectedLevel?.price;
-  const tolerance = anchor != null && anchor > 0
-    ? Math.pow(10, Math.floor(Math.log10(anchor)) - 4) * 2
-    : 0;
-  const validCandidates = instOBs.filter((o) => o.isValid && !o.isSpent);
-  const anchoredCandidates = anchor != null
-    ? validCandidates.filter((o) => o.low <= anchor + tolerance && o.high >= anchor - tolerance)
-    : validCandidates;
-  const validOB = anchoredCandidates.at(-1);
-  if (protectedLevel && !validOB) {
+function buildInstitutionalPOI(candles: Candle[], direction: Direction): POI {
+  const label = direction === "LONG" ? "Bullish Institutional OB" : "Bearish Institutional OB";
+  const validOB = detectInstitutionalOBs(candles, direction)
+    .filter((ob) => ob.isValid && !ob.isSpent)
+    .at(-1);
+  if (!validOB) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }
-  if (validOB) {
-    const ob: OrderBlock = {
-      high: validOB.high,
-      low: validOB.low,
-      mid: validOB.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-      confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
-    };
-    const fvg: FairValueGap = {
-      high: validOB.fvg.top,
-      low: validOB.fvg.bottom,
-      mid: validOB.fvg.midpoint,
-      direction,
-      ts: validOB.candle.ts,
-    };
-    // IDM is intentionally not precomputed on HTF. evaluateSetup1 derives
-    // the instructional internal pivot independently on each native MTF/LTF feed.
-    return {
-      ob,
-      fvg,
-      status: "VALID_PROTECTED",
-      label,
-    };
-  }
-  return buildPOI(candles, direction);
+
+  const ob: OrderBlock = {
+    high: validOB.high,
+    low: validOB.low,
+    mid: validOB.midpoint,
+    direction,
+    ts: validOB.candle.ts,
+    confirmedTs: candles[validOB.bosCandleIndex]?.ts ?? validOB.candle.ts,
+  };
+  const fvg: FairValueGap = {
+    high: validOB.fvg.top,
+    low: validOB.fvg.bottom,
+    mid: validOB.fvg.midpoint,
+    direction,
+    ts: validOB.candle.ts,
+  };
+  // IDM is derived independently on each native MTF/LTF feed after BOS.
+  return { ob, fvg, status: "VALID_PROTECTED", label };
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -478,8 +461,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       // One POI source for every matrix: its own native HTF, anchored to its
       // own protected external wick whenever that level is confirmed.
       extremePois: {
-        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG", extLevels.protectedLow)),
-        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT", extLevels.protectedHigh)),
+        LONG: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "LONG")),
+        SHORT: profileStage(input, "institutionalOBDetection", () => buildInstitutionalPOI(views.htf, "SHORT")),
       },
       extremeOrigin: "HTF",
       // Keep all five POI families in the same HTF structural snapshot. Failed
