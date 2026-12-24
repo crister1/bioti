@@ -26,7 +26,7 @@ export function evaluateLTFExecution(
   const last = ltfCandles[ltfCandles.length - 1];
   const previous = ltfCandles[ltfCandles.length - 2];
   const poiTapped = ltfCandles.some((c) =>
-    c.low <= htfPoiHigh && c.high >= htfPoiLow);
+    direction === "LONG" ? c.low <= htfPoiHigh : c.high >= htfPoiLow);
   if (!poiTapped) {
     return {
       triggered: false, model: "NONE", entryPrice: 0, refinedStopLoss: 0,
