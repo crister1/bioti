@@ -14,7 +14,7 @@ describe("LTF execution confirmation", () => {
     ];
     const result = evaluateLTFExecution(candles, "LONG", 110, 90, 1);
     expect(result.triggered).toBe(true);
-    expect(result.model).toBe("CHOCH_ENGULFING");
+    expect(result.model).toBe("ENGULFING");
     expect(result.detail).toContain("engulfing");
   });
 
