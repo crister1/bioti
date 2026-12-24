@@ -36,6 +36,18 @@ export const Route = createFileRoute("/_authenticated/analysis")({
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
 
+function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i];
+    const right = b[i];
+    if (left.ts !== right.ts || left.open !== right.open || left.high !== right.high ||
+      left.low !== right.low || left.close !== right.close || left.volume !== right.volume) return false;
+  }
+  return true;
+}
+
 function AnalysisPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
   const [favorites, setFavorites] = useState<MarketSymbol[]>([]);
@@ -76,9 +88,9 @@ function AnalysisPage() {
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } }),
       ]);
-      setCandles(res.candles);
-      setMtfCandles(mtfRes.candles);
-      setHtfCandles(htfRes.candles);
+      setCandles((previous) => sameCandleSeries(previous, res.candles) ? previous : res.candles);
+      setMtfCandles((previous) => sameCandleSeries(previous, mtfRes.candles) ? previous : mtfRes.candles);
+      setHtfCandles((previous) => sameCandleSeries(previous, htfRes.candles) ? previous : htfRes.candles);
       setSource(res.source);
       setLastUpdate(Date.now());
     } catch (e) {
@@ -100,7 +112,7 @@ function AnalysisPage() {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive && b) setBtcCtx((previous) => previous && sameCandleSeries(previous.micro, b.micro) && sameCandleSeries(previous.inter, b.inter) && sameCandleSeries(previous.macro, b.macro) && previous.source === b.source ? previous : b); }).catch(() => {});
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
