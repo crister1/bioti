@@ -81,6 +81,21 @@ type ChartPriceLineOptions = {
   lineWidth: 1;
   lineStyle?: number;
   title: string;
+  axisLabelVisible?: boolean;
+};
+
+type ChartMarker = {
+  time: number;
+  position: "aboveBar" | "belowBar";
+  color: string;
+  shape: "circle" | "square" | "arrowUp" | "arrowDown";
+  text: string;
+  size?: number;
+};
+
+type ChartMarkersHandle = {
+  setMarkers(markers: ChartMarker[]): void;
+  detach(): void;
 };
 
 type ChartSeriesHandle = {
@@ -223,6 +238,7 @@ function ChartPage() {
   const renderedChartCandlesRef = useRef<Candle[]>([]);
   const initialChartFitDoneRef = useRef(false);
   const priceLinesRef = useRef<object[]>([]);
+  const markersPluginRef = useRef<ChartMarkersHandle | null>(null);
   const [chartReady, setChartReady] = useState(false);
   chartCandlesRef.current = chartCandles;
 
@@ -254,6 +270,9 @@ function ChartPage() {
       });
       chartApiRef.current = chart;
       candleSeriesRef.current = series;
+      // Structural events are time-anchored markers, not price lines. Price-line
+      // titles all render on the right axis and collide when several events exist.
+      markersPluginRef.current = lib.createSeriesMarkers(series, []) as unknown as ChartMarkersHandle;
 
       resizeObserver = new ResizeObserver(() => {
         if (!disposed && chart) chart.applyOptions({ width: container.clientWidth });
@@ -281,6 +300,8 @@ function ChartPage() {
       if (chart) {
         chart.remove();
       }
+      markersPluginRef.current?.detach();
+      markersPluginRef.current = null;
       chartApiRef.current = null;
       candleSeriesRef.current = null;
       priceLinesRef.current = [];
@@ -320,20 +341,82 @@ function ChartPage() {
     const engine = analysis?.institutionalEngine;
     const visibleStart = nextCandles[0]?.ts ?? -Infinity;
     const visibleEnd = nextCandles.at(-1)?.ts ?? Infinity;
+    const markers: ChartMarker[] = [];
+    const markerKeys = new Set<string>();
+    const addMarker = (ts: number, marker: Omit<ChartMarker, "time">) => {
+      if (!Number.isFinite(ts) || ts < visibleStart || ts > visibleEnd) return;
+      const time = Math.floor(ts / 1000);
+      const key = `${time}|${marker.text}`;
+      if (markerKeys.has(key)) return;
+      markerKeys.add(key);
+      markers.push({ time, ...marker });
+    };
+
     if (engine) {
-      if (engine.protectedHigh) addLine({ price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1, lineStyle: 2, title: "Protected High" });
-      if (engine.protectedLow) addLine({ price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1, lineStyle: 2, title: "Protected Low" });
-      for (const event of engine.events.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
-        addLine({ price: event.level, color: event.kind === "BOS" ? "#38bdf8" : "#f472b6", lineWidth: 1, lineStyle: 0, title: event.kind });
+      // Keep only a small, readable set of named horizontal levels on the price
+      // scale. Event/sweep labels belong beside their actual candles instead.
+      if (engine.protectedHigh) addLine({
+        price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1,
+        lineStyle: 2, title: "Protected High",
+      });
+      if (engine.protectedLow) addLine({
+        price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1,
+        lineStyle: 2, title: "Protected Low",
+      });
+
+      for (const event of engine.events) {
+        const bullish = event.direction === "LONG";
+        addMarker(event.ts, {
+          position: bullish ? "belowBar" : "aboveBar",
+          color: event.kind === "BOS" ? "#38bdf8" : "#f472b6",
+          shape: event.kind === "BOS" ? (bullish ? "arrowUp" : "arrowDown") : "circle",
+          text: event.kind,
+          size: 2,
+        });
       }
-      for (const ob of engine.orderBlocks.filter((zone) => !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd)) {
-        addLine({ price: ob.high, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB High` });
-        addLine({ price: ob.low, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB Low` });
+
+      // OB boundaries remain visible as quiet zone guides without creating
+      // another stack of right-axis labels. The OB tag is anchored to its origin.
+      for (const ob of engine.orderBlocks.filter((zone) =>
+        !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd
+      ).slice(-8)) {
+        const color = ob.direction === "LONG" ? "#a78bfa" : "#fb7185";
+        addLine({
+          price: ob.high, color, lineWidth: 1, lineStyle: 2,
+          title: "", axisLabelVisible: false,
+        });
+        addLine({
+          price: ob.low, color, lineWidth: 1, lineStyle: 2,
+          title: "", axisLabelVisible: false,
+        });
+        addMarker(ob.ts, {
+          position: ob.direction === "LONG" ? "belowBar" : "aboveBar",
+          color, shape: "square", text: ob.direction === "LONG" ? "Bull OB" : "Bear OB",
+          size: 1,
+        });
       }
-      if (engine.inducement) addLine({ price: engine.inducement.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Inducement" });
-      for (const sweep of engine.sweeps.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
-        addLine({ price: sweep.level, color: "#facc15", lineWidth: 1, lineStyle: 3, title: `${sweep.side} Sweep` });
+
+      if (engine.inducement) {
+        addMarker(engine.inducement.pivotTs, {
+          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
+          color: "#eab308", shape: "circle", text: "IDM", size: 2,
+        });
+        addMarker(engine.inducement.sweptTs, {
+          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
+          color: "#facc15", shape: "arrowDown", text: "IDM swept", size: 2,
+        });
       }
+
+      for (const sweep of engine.sweeps) {
+        addMarker(sweep.ts, {
+          position: sweep.side === "BSL" ? "aboveBar" : "belowBar",
+          color: "#facc15",
+          shape: sweep.side === "BSL" ? "arrowDown" : "arrowUp",
+          text: sweep.side,
+          size: 2,
+        });
+      }
+
       if (engine.plan) {
         addLine({ price: engine.plan.entry, color: "#3b82f6", lineWidth: 1, title: "Entry" });
         addLine({ price: engine.plan.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
@@ -341,6 +424,9 @@ function ChartPage() {
         addLine({ price: engine.plan.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
       }
     }
+
+    markers.sort((a, b) => a.time - b.time);
+    markersPluginRef.current?.setMarkers(markers);
   }, [chartCandles, analysis, chartReady]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
@@ -397,7 +483,9 @@ function ChartPage() {
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
 
       const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
-      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((30 * 24 * 60) / minutes[tf]) + 205;
+      const BACKTEST_DAYS = 30;
+      const MIN_SHARED_COVERAGE_DAYS = 29.5;
+      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((BACKTEST_DAYS * 24 * 60) / minutes[tf]) + 205;
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
@@ -450,6 +538,14 @@ function ChartPage() {
       if (!aligned) {
         throw new Error("The providers returned no usable shared history window across the required native timeframes.");
       }
+      if (aligned.coverageDays < MIN_SHARED_COVERAGE_DAYS) {
+        throw new Error(
+          `Only ${aligned.coverageDays.toFixed(1)} days of shared native history are available. ` +
+          `A 30-day backtest requires at least ${MIN_SHARED_COVERAGE_DAYS} days across LTF, MTF, HTF` +
+          (btcRequired ? " and BTC confluence streams." : " streams.") +
+          " The engine will not silently report a shorter sample as a 30-day run.",
+        );
+      }
       const [mtfHistory, htfHistory] = aligned.supporting;
       const alignedBtc = btc ? {
         micro: aligned.supporting[btcOffset],
@@ -465,7 +561,7 @@ function ChartPage() {
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
-      setBacktestPhase(`Evaluating ${slice.length} candles (every eligible candle)`);
+      setBacktestPhase(`Evaluating ${slice.length} native candles across ${aligned.coverageDays.toFixed(1)} days (every eligible candle)`);
       const computeStarted = performance.now();
       // Execute only the selected mode. Strict and Frequency are independent runs.
       setBacktestPhase(`Running ${mode === "strict" ? "Strict" : "Frequency"} mode`);
