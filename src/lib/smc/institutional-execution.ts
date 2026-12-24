@@ -44,8 +44,8 @@ export function evaluateLTFExecution(
   const level = chochLevel ?? inferredLevel;
   const bodyChoch = level != null && Number.isFinite(level) && (
     direction === "LONG"
-      ? last.close > last.open && last.close > level
-      : last.close < last.open && last.close < level
+      ? last.close > level
+      : last.close < level
   );
 
   const engulfing = direction === "LONG"
