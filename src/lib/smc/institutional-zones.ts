@@ -2,11 +2,6 @@ import { Candle, Direction } from "./types";
 import { findSwings } from "./liquidity";
 import { InstitutionalOB, BreakerBlock, InversionFVG, UnicornZone } from "./institutional-types";
 
-function sweepTolerance(price: number): number {
-  if (!(price > 0) || !Number.isFinite(price)) return 0.00001;
-  const pipSize = Math.pow(10, Math.floor(Math.log10(price)) - 4);
-  return pipSize * 0.1;
-}
 
 export interface ObLifecycleAssessment {
   tapCount: number;
