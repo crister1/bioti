@@ -423,7 +423,6 @@ export function evaluateInstitutionalSMC(
           }
         }
       }
-    }
   } else if (activeOb) {
     blockedReasons.push("No execution-timeframe candles supplied.");
   }
