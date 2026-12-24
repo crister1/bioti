@@ -88,12 +88,12 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
     const previousCandle = candles[i - 1];
     if (confirmedHigh >= 0) {
       const highLevel = candles[confirmedHigh].high;
-      if (previousCandle.high >= highLevel + sweepTolerance(highLevel)) confirmedHighSwept = true;
+      if (previousCandle.high > highLevel) confirmedHighSwept = true;
       if (previousCandle.close > highLevel) confirmedHighBroken = true;
     }
     if (confirmedLow >= 0) {
       const lowLevel = candles[confirmedLow].low;
-      if (previousCandle.low <= lowLevel - sweepTolerance(lowLevel)) confirmedLowSwept = true;
+      if (previousCandle.low < lowLevel) confirmedLowSwept = true;
       if (previousCandle.close < lowLevel) confirmedLowBroken = true;
     }
 
