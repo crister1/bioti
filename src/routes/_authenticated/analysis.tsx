@@ -72,9 +72,9 @@ function AnalysisPage() {
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -100,7 +100,7 @@ function AnalysisPage() {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, {}).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
