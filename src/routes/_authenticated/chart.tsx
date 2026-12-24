@@ -233,7 +233,6 @@ function ChartPage() {
     if (!chartRef.current) return;
     let disposed = false;
     let resizeObserver: ResizeObserver | null = null;
-    let frame = 0;
     let chart: ChartHandle | null = null;
 
     void import("lightweight-charts").then((lib) => {
@@ -278,7 +277,6 @@ function ChartPage() {
 
     return () => {
       disposed = true;
-      if (frame) cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
       if (chart) {
         chart.remove();
