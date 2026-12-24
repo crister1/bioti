@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, pullbackOriginTarget, selectDirectionalTp2 } from "./pipeline";
+import { processSMCStream, pullbackOriginTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -112,10 +112,15 @@ describe("liquidity-based take-profit selection", () => {
   });
 
   it("uses the external high for LONG TP2 and external low for SHORT TP2", () => {
-    const longRange = { high: 49_588, low: 44_400 };
-    const shortRange = { high: 49_588, low: 44_400 };
-    expect(longRange.high).toBe(49_588);
-    expect(shortRange.low).toBe(44_400);
+    const range = { high: 49_588, low: 44_400 };
+    expect(externalDealingRangeTp2(range, 46_930, "LONG")).toBe(49_588);
+    expect(externalDealingRangeTp2(range, 46_930, "SHORT")).toBe(44_400);
+  });
+
+  it("rejects an external boundary that is not beyond the entry", () => {
+    const range = { high: 46_000, low: 47_000 };
+    expect(externalDealingRangeTp2(range, 46_500, "LONG")).toBeNull();
+    expect(externalDealingRangeTp2(range, 46_500, "SHORT")).toBeNull();
   });
 
   it("keeps TP2 at the external dealing-range boundary ahead of nearer internal pools", () => {
