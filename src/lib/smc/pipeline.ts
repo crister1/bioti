@@ -212,6 +212,8 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
+  /** MTF agreement is optional; false/omitted preserves directional structure without requiring MTF confirmation. */
+  requireMtfAlignment?: boolean;
   /** Legacy compatibility flag. POI distance no longer rejects setups. */
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
@@ -1025,18 +1027,19 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: bias.directionalMandate && bias.mtfBias === direction &&
+      passed: bias.directionalMandate &&
+        (input.requireMtfAlignment !== true || bias.mtfBias === direction) &&
         (bias.counterTrendAllowed ||
-          (bias.htfBias !== "RANGING" ? bias.htfBias === direction : bias.mtfBias === direction)),
+          (bias.htfBias !== "RANGING" ? bias.htfBias === direction : true)),
       detail: !bias.directionalMandate
         ? `No confirmed directional structure on ${matrix.htf} or ${matrix.mtf} — direction remains neutral; waiting for body-close BOS`
-        : bias.mtfBias !== direction
-        ? `MTF ${matrix.mtf} bias ${bias.mtfBias} does not align with ${direction}`
+        : input.requireMtfAlignment === true && bias.mtfBias !== direction
+        ? `MTF ${matrix.mtf} alignment is enabled: ${bias.mtfBias} does not agree with ${direction}`
         : bias.counterTrendAllowed
-        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from aligned ${matrix.mtf}`
+        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} permitted; MTF alignment ${input.requireMtfAlignment === true ? "required" : "optional"}`
         : bias.htfBias === "RANGING"
-        ? `${bias.htfReason} — trading aligned ${matrix.mtf} internal range ${direction}`
-        : `${bias.htfReason} → HTF ${direction} authorized with mandatory MTF alignment`,
+        ? `${bias.htfReason} — directional structure confirmed; MTF alignment ${input.requireMtfAlignment === true ? "required" : "optional"}`
+        : `${bias.htfReason} → HTF ${direction} authorized; MTF alignment ${input.requireMtfAlignment === true ? "required" : "optional"}`,
     },
     {
       key: "liq_sweep",
