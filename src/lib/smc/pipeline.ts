@@ -1011,30 +1011,44 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // skip the live-market half of the PD rule.
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-    // ---- TP2: external dealing-range extreme (LONG high / SHORT low) ----
-  // The external range is the protected structural range resolved above. TP2
-  // must reach its far boundary; the pullback-origin swing is not the runner
-  // objective. Each matrix supplies its own HTF protected range.
+    // ---- TP2: protected pullback-origin swing (matrix HTF) -------------------
+  // LONG TP2 is the confirmed HH that started the pullback into the selected OB;
+  // SHORT TP2 is the confirmed LL. The external range extreme is never substituted.
   const riskAmount = Math.abs(entryB - stopLoss);
   const targetStructure = views.htf;
   const targetTimeframe = matrix.htf;
-  const externalTp2 = externalDealingRangeTp2(activeRange, entryB, direction);
+  const pullbackTarget = pullbackOriginTarget(targetStructure, poi.ob, direction);
+  const pullbackTargetIsDirectional = pullbackTarget != null &&
+    (direction === "LONG" ? pullbackTarget.price > entryB : pullbackTarget.price < entryB);
   const fallbackTp2 = direction === "LONG"
-    ? entryB + Math.max(riskAmount * 2, atr14 * 3)
-    : entryB - Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = externalTp2 ?? fallbackTp2;
-  const tp2Source = externalTp2 != null ? "DEALING_RANGE" as const : "ATR_FALLBACK" as const;
-  const selectedTarget = externalTp2 != null
-    ? { price: externalTp2, source: "DEALING_RANGE" as const }
+    ? entryB + Math.max(riskAmount * 3, atr14 * 3)
+    : entryB - Math.max(riskAmount * 3, atr14 * 3);
+  // A fallback is diagnostic only. The hard checklist gate below prevents it
+  // from becoming an executable trade when no confirmed pullback-origin swing exists.
+  const tp2 = pullbackTargetIsDirectional ? pullbackTarget!.price : fallbackTp2;
+  const tp2Source = pullbackTargetIsDirectional
+    ? "PULLBACK_ORIGIN_SWING" as const
+    : "ATR_FALLBACK" as const;
+  const tp2RR = riskAmount > 0 && pullbackTargetIsDirectional
+    ? Math.abs(tp2 - entryB) / riskAmount
+    : 0;
+  const internalFvgTp1 = pullbackTargetIsDirectional
+    ? opposingInternalFvgTarget(ltfCandles, entryB, tp2, direction)
     : null;
+  const twoRTarget = direction === "LONG"
+    ? entryB + riskAmount * 2
+    : entryB - riskAmount * 2;
+  const tp1 = internalFvgTp1 ?? twoRTarget;
+  const tp1Source = internalFvgTp1 != null
+    ? "OPPOSING_INTERNAL_FVG" as const
+    : "TWO_R_FALLBACK" as const;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
-  // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
-    tp1Source: "INTERNAL_SCALE" as const,
+    tp1Source,
     tp2Source,
     targetTimeframe,
-    targetLiquidityPrice: selectedTarget?.price,
+    targetLiquidityTs: pullbackTargetIsDirectional ? pullbackTarget!.ts : undefined,
+    targetLiquidityPrice: pullbackTargetIsDirectional ? pullbackTarget!.price : undefined,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
       (direction === "LONG" ? pool.price > entryB : pool.price < entryB),
