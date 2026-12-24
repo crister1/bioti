@@ -7,6 +7,7 @@ export interface InstitutionalSMCConfig {
   enforceKillzones: boolean;
   /** Duration of the execution candle; UTC session checks use its close timestamp. */
   candleDurationMs: number;
+  structureCandleDurationMs: number;
 }
 
 export interface ConfirmedPivot {
@@ -84,6 +85,7 @@ const DEFAULT_CONFIG: InstitutionalSMCConfig = {
   slBufferPercent: 0.0003,
   enforceKillzones: true,
   candleDurationMs: 0,
+  structureCandleDurationMs: 0,
 };
 
 function isFiniteCandle(c: Candle): boolean {
@@ -198,7 +200,7 @@ export function evaluateInstitutionalSMC(
           const pivot: ConfirmedPivot = {
             index: confirmedIndex,
             ts: candles[confirmedIndex].ts,
-            confirmedTs: current.ts,
+            confirmedTs: current.ts + config.structureCandleDurationMs,
             price: kind === "HIGH" ? candles[confirmedIndex].high : candles[confirmedIndex].low,
             kind,
           };
@@ -271,7 +273,7 @@ export function evaluateInstitutionalSMC(
           if (lowestIndex < 0 || candles[j].low < candles[lowestIndex].low) lowestIndex = j;
         }
         if (lowestIndex >= 0) {
-          protectedLow = { index: lowestIndex, ts: candles[lowestIndex].ts, confirmedTs: current.ts, price: candles[lowestIndex].low, kind: "LOW" };
+          protectedLow = { index: lowestIndex, ts: candles[lowestIndex].ts, confirmedTs: current.ts + config.structureCandleDurationMs, price: candles[lowestIndex].low, kind: "LOW" };
         }
         const brokenWeakIndex = weakHighs.findIndex((pivot) => pivot.index === lastSwingHigh!.index);
         if (brokenWeakIndex >= 0) weakHighs.splice(brokenWeakIndex, 1);
@@ -345,7 +347,7 @@ export function evaluateInstitutionalSMC(
         const price = direction === "LONG" ? execution[i].high : execution[i].low;
         const liesOnRequiredSide = direction === "LONG" ? price > activeOb.high : price < activeOb.low;
         if (liesOnRequiredSide && execution[i].ts > activeOb.ts) {
-          idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts, price, kind });
+          idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
         }
       }
     }
@@ -395,7 +397,7 @@ export function evaluateInstitutionalSMC(
             ? "Market close is not in discount within the confirmed protected dealing range."
             : "Market close is not in premium within the confirmed protected dealing range.");
           const tp2Candidates = direction === "LONG"
-            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts)
+            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs)
             : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts);
           const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
           if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
