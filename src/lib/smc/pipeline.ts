@@ -266,7 +266,7 @@ export function isPremiumDiscountAligned(
 }
 
 export interface LtfEntryLevelsInput {
-  trigger: "CHOCH" | "NONE";
+  trigger: "CHOCH" | "ENGULFING" | "NONE";
   poi: POI;
   zone: SMCZone | null;
   chochPreRaidLevel?: number | undefined;
@@ -280,7 +280,7 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
   const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.low : input.poi.ob.high;
   
 
-        if (input.trigger === "CHOCH") {
+        if (input.trigger === "CHOCH" || input.trigger === "ENGULFING") {
     // Institutional FVG Consequent Encroachment / Breaker retest limit entry
     if (input.ltfExecEntry != null && Number.isFinite(input.ltfExecEntry) && input.ltfExecEntry > 0) {
       return {
@@ -653,11 +653,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     Number.isFinite(direction === "LONG" ? lastPoiTapBeforeTrigger.low : lastPoiTapBeforeTrigger.high);
 
   // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
-  let ltfTrigger: "CHOCH" | "NONE" = "NONE";
+  let ltfTrigger: "CHOCH" | "ENGULFING" | "NONE" = "NONE";
   if (setupReady && postSweepPoiTap &&
       ltfExec.triggered && (ltfExec.model === "CHOCH_BODY" || ltfExec.model === "ENGULFING") &&
       htfPoiValid && priceAtPOI) {
-    ltfTrigger = "CHOCH";
+    ltfTrigger = ltfExec.model === "ENGULFING" ? "ENGULFING" : "CHOCH";
   }
   const ltfConfirmed = ltfTrigger !== "NONE";
   markProfilePhase("phase.ltfConfirmation");
