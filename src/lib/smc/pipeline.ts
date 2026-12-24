@@ -31,11 +31,8 @@ import { passesMtfAlignment } from "./mtf-alignment";
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-  if (mins >= 7 * 60 && mins < 11 * 60) return { name: "LONDON", active: true };
-  if (mins >= 12 * 60 && mins < 16 * 60) {
-    if (mins >= 15 * 60) return { name: "SILVER BULLET", active: true };
-    return { name: "NEW YORK", active: true };
-  }
+  if (mins >= 7 * 60 && mins < 10 * 60) return { name: "LONDON", active: true };
+  if (mins >= 12 * 60 && mins < 15 * 60) return { name: "NEW YORK", active: true };
   return { name: "OFF", active: false };
 }
 
