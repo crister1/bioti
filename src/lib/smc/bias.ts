@@ -2,7 +2,7 @@ import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types"
 import { findSwings } from "./liquidity";
 
 export interface BiasResult {
-  /** The tradable direction after counter-trend resolution. */
+  /** The tradable direction from the HTF state machine (MTF only when HTF is ranging). */
   direction: Direction;
   /** False when neither HTF nor MTF has a confirmed directional mandate. */
   directionalMandate: boolean;
@@ -11,6 +11,7 @@ export interface BiasResult {
   htfReason: string;
   /** Which timeframe the tradable direction was actually read from. */
   biasTimeframe: Timeframe;
+  /** Retained for API compatibility; the specified strategy has no countertrend unlock. */
   counterTrendAllowed: boolean;
   counterTrendReason: string;
   /** Timestamp of the BOS candle that established the current directional bias. */
