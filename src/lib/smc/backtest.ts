@@ -455,6 +455,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       rejectedConfluence++;
       continue;
     }
+    // Standard backtests must honor the same complete live execution authorization.
+    // Diagnostic Core-SMC/shadow passes remain explicitly counterfactual.
+    if (!opts.coreSMCOnly && !opts.shadowCoreSMCOnly && res.tradeStatus !== "Execution Triggered") {
+      rejectedConfluence++;
+      continue;
+    }
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
