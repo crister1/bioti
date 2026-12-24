@@ -34,97 +34,90 @@ export function externalPoolWasAlreadySwept(
  * The raid must reject back inside within three HTF candles and then produce a body-close
  * BOS beyond the nearest opposing confirmed pivot. Unswept BOS origins are never promoted.
  */
+/**
+ * Protected swing state machine.
+ *
+ * A low is promoted only after it sweeps the immediately preceding confirmed
+ * swing low and a later CLOSED candle body closes above the highest intervening
+ * swing high. Highs use the exact inverse. Swings that do not complete this
+ * sequence remain engineered/weak liquidity targets.
+ */
 export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLevels {
   const out: ProtectedLevels = { engineered: [] };
-  // Let the structural evidence determine sufficiency; do not impose a fixed history window.
   if (candles.length < 5) return out;
+
   const { highs, lows } = findSwings(candles);
-  const lastClose = candles[candles.length - 1].close;
-  const tolerance = pipSize(lastClose) * 2;
-  const rejectBars = 3;
+  const protectedLowIndices = new Set<number>();
+  const protectedHighIndices = new Set<number>();
 
-  const validateSide = (side: "LOW" | "HIGH"): StructuralLevel | undefined => {
-    const pivots = side === "LOW" ? lows : highs;
-    const opposite = side === "LOW" ? highs : lows;
-    const priceAt = (index: number) => side === "LOW" ? candles[index].low : candles[index].high;
-    const externalExtreme = (from: number, to: number) => {
-      let value = side === "LOW" ? Infinity : -Infinity;
-      for (let i = from; i <= to; i++) value = side === "LOW"
-        ? Math.min(value, candles[i].low)
-        : Math.max(value, candles[i].high);
-      return value;
-    };
-    const candidates: StructuralLevel[] = [];
+  const resolveSide = (side: "LOW" | "HIGH", pivots: number[], opposing: number[]): StructuralLevel | undefined => {
+    let active: StructuralLevel | undefined;
+    for (let p = 1; p < pivots.length; p++) {
+      const previous = pivots[p - 1];
+      const candidate = pivots[p];
+      const previousPrice = side === "LOW" ? candles[previous].low : candles[previous].high;
+      const candidatePrice = side === "LOW" ? candles[candidate].low : candles[candidate].high;
+      const swept = side === "LOW" ? candidatePrice < previousPrice : candidatePrice > previousPrice;
+      if (!swept) continue;
 
-    for (let p = 0; p < pivots.length; p++) {
-      const index = pivots[p];
-      const tip = priceAt(index);
-      // External liquidity is evaluated against the complete supplied HTF history.
-      const start = 0;
-      if (index - start < 5) continue;
+      const between = opposing.filter((index) => index > previous && index < candidate);
+      if (!between.length) continue;
+      const interveningIndex = side === "LOW"
+        ? between.reduce((best, index) => candles[index].high > candles[best].high ? index : best, between[0])
+        : between.reduce((best, index) => candles[index].low < candles[best].low ? index : best, between[0]);
+      const interveningLevel = side === "LOW"
+        ? candles[interveningIndex].high
+        : candles[interveningIndex].low;
 
-      // Confirmed external swing: the prior pivot is the dealing-range extreme
-      // across all HTF candles available before the candidate.
-      let sweptExternal = false;
-      let sweptPoolPrice: number | undefined;
-      for (let q = 0; q < p; q++) {
-        const priorIndex = pivots[q];
-        if (priorIndex < start) continue;
-        const pool = priceAt(priorIndex);
-        if (externalPoolWasAlreadySwept(candles, side, pool, priorIndex, index, tolerance)) continue;
-        const isRangeExtreme = side === "LOW"
-          ? pool <= externalExtreme(start, index - 1) + tolerance
-          : pool >= externalExtreme(start, index - 1) - tolerance;
-        const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
-        if (isRangeExtreme && breached) { sweptExternal = true; sweptPoolPrice = pool; break; }
+      // Candidate pivot is not knowable until its two right-hand candles close.
+      let confirmationIndex = -1;
+      for (let i = candidate + 3; i < candles.length; i++) {
+        const closesBeyond = side === "LOW"
+          ? candles[i].close > interveningLevel
+          : candles[i].close < interveningLevel;
+        if (closesBeyond) { confirmationIndex = i; break; }
       }
+      if (confirmationIndex < 0) continue;
 
-      // Established EQH/EQL: at least two prior confirmed pivots form a tight pool,
-      // and the candidate wick runs that pool before rejecting back inside.
-      let sweptEqualPool = false;
-      for (let q = 1; q < p && !sweptEqualPool; q++) {
-        const poolA = priceAt(pivots[q]);
-        if (pivots[q] < start) continue;
-        for (let r = 0; r < q; r++) {
-          if (pivots[r] < start) continue;
-          const poolB = priceAt(pivots[r]);
-          if (Math.abs(poolA - poolB) > tolerance) continue;
-          const pool = (poolA + poolB) / 2;
-          // The pool becomes established at the later of its two pivots.
-          const poolFormedAt = Math.max(pivots[r], pivots[q]);
-          if (externalPoolWasAlreadySwept(candles, side, pool, poolFormedAt, index, tolerance)) continue;
-          const breached = sweepsLiquidityPool(side, tip, pool, tolerance);
-          if (breached) { sweptEqualPool = true; sweptPoolPrice = pool; break; }
-        }
-      }
-      if (!sweptExternal && !sweptEqualPool) continue;
-      if (sweptPoolPrice == null) continue;
-      // Rejection must reclaim the swept pool itself, not merely close away from the wick tip.
-      const rejectionIndex = findProtectedRejectionIndex(
-        candles, side, index, tip, sweptPoolPrice, tolerance, rejectBars
-      );
-      if (rejectionIndex < 0) continue;
+      // A later body close through the candidate invalidates this protected swing.
+      const invalidated = candles.slice(confirmationIndex + 1).some((c) =>
+        side === "LOW" ? c.close < candidatePrice : c.close > candidatePrice);
+      if (invalidated) continue;
 
-      const opposingIndex = [...opposite].reverse().find(i => i < index);
-      if (opposingIndex == null) continue;
-      const bosLevel = side === "LOW" ? candles[opposingIndex].high : candles[opposingIndex].low;
-      const bosIndex = findProtectedBosIndex(candles, side, index, tip, bosLevel, rejectionIndex, tolerance);
-      if (bosIndex < 0) continue;
-      // A later body close through the candidate invalidates the protected level.
-      const invalidatedAfterBos = candles.slice(bosIndex + 1)
-        .some(c => side === "LOW" ? c.close < tip : c.close > tip);
-      if (invalidatedAfterBos) continue;
-      candidates.push({
-        price: tip, index, ts: candles[index].ts, bosTs: candles[bosIndex].ts, side,
+      const level: StructuralLevel = {
+        price: candidatePrice,
+        index: candidate,
+        ts: candles[candidate].ts,
+        bosTs: candles[confirmationIndex].ts,
+        side,
         tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
         idmTarget: false,
-      });
+      };
+      active = level;
+      (side === "LOW" ? protectedLowIndices : protectedHighIndices).add(candidate);
     }
-
-    return candidates.at(-1);
+    return active;
   };
 
-  out.protectedLow = validateSide("LOW");
-  out.protectedHigh = validateSide("HIGH");
+  out.protectedLow = resolveSide("LOW", lows, highs);
+  out.protectedHigh = resolveSide("HIGH", highs, lows);
+
+  // Any confirmed swing not promoted by the sweep -> opposing body-close sequence
+  // remains weak/engineered liquidity and is available as a target.
+  for (const index of lows) {
+    if (protectedLowIndices.has(index)) continue;
+    out.engineered.push({
+      price: candles[index].low, index, ts: candles[index].ts, side: "LOW",
+      tag: "ENGINEERED_LIQUIDITY", idmTarget: true,
+    });
+  }
+  for (const index of highs) {
+    if (protectedHighIndices.has(index)) continue;
+    out.engineered.push({
+      price: candles[index].high, index, ts: candles[index].ts, side: "HIGH",
+      tag: "ENGINEERED_LIQUIDITY", idmTarget: true,
+    });
+  }
+  out.engineered.sort((a, b) => a.index - b.index);
   return out;
 }
