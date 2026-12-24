@@ -531,7 +531,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremeOrigin = "HTF" as const;
   // Trade 2 must use a fresh institutional OB formed inside its own re-entry leg.
   // If no such OB exists, keep the original Trade 1 POI/range path instead.
-  const extremePoi = useContinuationTrade2 ? continuationPoi! : structure.extremePois[direction];
+  const extremePoi = structure.extremePois[direction];
 
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
