@@ -936,12 +936,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "choch",
       label: `LTF CHoCH / Engulfing (@ ${poiOrigin} POI · ${mode})`,
       passed: ltfConfirmed,
-      detail: ltfTrigger === "SCOB"
-        ? `4-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
-        : ltfTrigger === "CHOCH"
+      detail: ltfTrigger === "CHOCH"
         ? ltfExec.detail
         : !setupReady
-        ? "Waiting for Inducement sweep before tracking LTF confirmation"
+        ? "Waiting for inducement sweep before tracking LTF confirmation"
         : wickBreakOnly
         ? ltfExec.detail
         : !choch.valid
@@ -949,11 +947,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : opposingChochLive
         ? `LTF CHoCH printed against the ${direction} bias — bias has not flipped yet`
         : !htfPoiValid
-        ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
+        ? "LTF confirmation printed, but no valid directional POI is available"
         : !tapped
-        ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
+        ? "LTF confirmation printed away from the OB — waiting for a tap"
         : !poiInReach
-        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
+        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away`
         : choch.message,
     },
         {
