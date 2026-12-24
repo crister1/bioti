@@ -119,7 +119,7 @@ export interface DiagramCheck {
   detail: string;
 }
 
-export type LtfModel = "NONE" | "CHOCH" | "CHOCH_FVG" | "SCOB" | "UNICORN" | "IFVG";
+export type LtfModel = "NONE" | "CHOCH" | "CHOCH_FVG" | "UNICORN" | "IFVG";
 
 /** Diagram-rule audit attached by the institutional upgrade layer (diagram-engine.ts). */
 export interface InstitutionalAudit {
@@ -234,7 +234,7 @@ export interface AnalysisResult {
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
-  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
+  setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
   setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
   ltfTrigger?: "CHOCH" | "ENGULFING" | "NONE";
@@ -263,19 +263,12 @@ export interface AnalysisResult {
     sweepTs?: number;
     poiTapTs?: number;
   };
-  setup2?: {
-    protectedLevel?: number;
-    protectedLevelTs?: number;
-    raidTs?: number;
-    raidExtreme?: number;
-    raidCandle?: { ts: number; open: number; high: number; low: number; close: number };
-  };
   protectedLow?: number;
   protectedHigh?: number;
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
+    anchorSource: "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;
