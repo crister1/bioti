@@ -46,27 +46,9 @@ export function assessObLifecycle(
 }
 
 /**
- * An FVG is mitigated once a later candle trades back into its price interval.
- * The formation candle itself is excluded; callers pass the first candle after C3.
- */
-export function isFvgMitigated(
-  candles: Candle[],
-  fromIndex: number,
-  top: number,
-  bottom: number,
-): boolean {
-  if (!Number.isFinite(top) || !Number.isFinite(bottom) || top <= bottom) return true;
-  for (let i = Math.max(0, fromIndex); i < candles.length; i++) {
-    // Any intersection with the FVG, including a boundary touch, counts as mitigation.
-    if (candles[i].low <= top && candles[i].high >= bottom) return true;
-  }
-  return false;
-}
-
-/**
  * Validates Order Blocks per institutional anatomy:
  * 1. Preceding Liquidity Sweep (≥ 0.1 pip)
- * 2. Unmitigated 3-Candle FVG (Displacement Imbalance)
+ * 2. 3-Candle FVG (Displacement Imbalance)
  * 3. Body-Close BOS
  * 4. Source-timeframe boundary invalidation; repeated taps remain active until execution consumption.
  */
