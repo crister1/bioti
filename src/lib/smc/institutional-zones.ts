@@ -125,7 +125,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       if (
         confirmedLow < 0 || confirmedHigh < 0 ||
         confirmedLowSwept || confirmedHighBroken ||
-        obCandle.low > candles[confirmedLow].low - sweepTolerance(candles[confirmedLow].low) ||
+        obCandle.low >= candles[confirmedLow].low ||
         obCandle.close > candles[confirmedHigh].high
       ) continue;
 
@@ -188,7 +188,7 @@ export function detectInstitutionalOBs(candles: Candle[], direction: Direction):
       if (
         confirmedHigh < 0 || confirmedLow < 0 ||
         confirmedHighSwept || confirmedLowBroken ||
-        obCandle.high < candles[confirmedHigh].high + sweepTolerance(candles[confirmedHigh].high) ||
+        obCandle.high <= candles[confirmedHigh].high ||
         obCandle.close < candles[confirmedLow].low
       ) continue;
 
