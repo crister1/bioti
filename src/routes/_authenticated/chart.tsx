@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_authenticated/chart")({
       { title: "Chart — BIÓTI" },
       { name: "description", content: "Live OHLCV with SMC overlays and 50k-candle backtest engine." },
       { property: "og:title", content: "Chart — BIÓTI" },
-      { property: "og:description", content: "Multi-timeframe charts with OB, FVG, entries and backtest engine." },
+      { property: "og:description", content: "Multi-timeframe charts with protected structure, BOS/CHoCH, Order Blocks and execution levels." },
     ],
   }),
   component: ChartPage,
