@@ -398,7 +398,8 @@ export function lastPoiTapCandle(
   for (let i = candles.length - 1; i >= 0; i--) {
     const candle = candles[i];
     if (candle.ts <= afterTs || candle.ts > throughTs) continue;
-    if (candle.high >= poi.ob.low && candle.low <= poi.ob.high) return candle;
+    const tapped = poi.ob.direction === "LONG" ? candle.low <= poi.ob.high : candle.high >= poi.ob.low;
+    if (tapped) return candle;
   }
   return undefined;
 }
