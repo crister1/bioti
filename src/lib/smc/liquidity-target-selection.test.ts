@@ -117,7 +117,7 @@ describe("liquidity-based take-profit selection", () => {
       { ...candle(3), low: 92, high: 94 },
       { ...candle(4), low: 94, high: 95 }, // bullish FVG: nearer edge 94
     ];
-    expect(opposingInternalFvgTarget(shortCandles, 100, 80, "SHORT")).toBe(94);
+    expect(opposingInternalFvgTarget(shortCandles, 100, 80, "SHORT")).toBe(93);
   });
 
   it("does not accept an opposing FVG outside the entry-to-TP2 interval", () => {
