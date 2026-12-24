@@ -169,7 +169,6 @@ export function evaluateInstitutionalSMC(
   let pendingHigh: { pivot: ConfirmedPivot; interveningLow: ConfirmedPivot } | null = null;
   let lastSwingHigh: ConfirmedPivot | null = null;
   let lastSwingLow: ConfirmedPivot | null = null;
-  let latestSweep: InstitutionalSweep | null = null;
   let lastBreakIndex = 0;
 
   for (let i = 0; i < candles.length; i++) {
@@ -190,8 +189,7 @@ export function evaluateInstitutionalSMC(
             if (pivot.price > lastSwingHigh.price) {
               const intervening = [...pivots].reverse().find((p) => p.kind === "LOW" && p.index > lastSwingHigh!.index && p.index < pivot.index);
               if (intervening) {
-                latestSweep = { side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts };
-                sweeps.push(latestSweep);
+                sweeps.push({ side: "BSL", level: lastSwingHigh.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
                 pendingHigh = { pivot, interveningLow: intervening };
               }
             } else weakHighs.push(pivot);
@@ -202,8 +200,7 @@ export function evaluateInstitutionalSMC(
             if (pivot.price < lastSwingLow.price) {
               const intervening = [...pivots].reverse().find((p) => p.kind === "HIGH" && p.index > lastSwingLow!.index && p.index < pivot.index);
               if (intervening) {
-                latestSweep = { side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts };
-                sweeps.push(latestSweep);
+                sweeps.push({ side: "SSL", level: lastSwingLow.price, wick: pivot.price, index: pivot.index, ts: pivot.ts });
                 pendingLow = { pivot, interveningHigh: intervening };
               }
             } else weakLows.push(pivot);
@@ -302,10 +299,15 @@ export function evaluateInstitutionalSMC(
     const idm = idmCandidates.at(-1);
     if (!idm) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
     else {
-      const swept = postOb.find((c) => direction === "LONG" ? c.low < idm.price : c.high > idm.price);
-      const tap = postOb.find((c) => c.ts > idm.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (!swept) blockedReasons.push("Inducement has not been swept before the Order Block tap.");
-      else if (!tap || swept.ts >= tap.ts) blockedReasons.push("Order Block tap did not occur after the inducement sweep.");
+      // A pivot is eligible only after its right-hand confirmation candles have closed.
+      const pivotConfirmedAt = idm.index + radius;
+      const swept = postOb.slice(pivotConfirmedAt + 1).find((c) =>
+        direction === "LONG" ? c.low < idm.price : c.high > idm.price);
+      const tap = swept
+        ? postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low)
+        : undefined;
+      if (!swept) blockedReasons.push("Inducement has not been swept after pivot confirmation and before the Order Block tap.");
+      else if (!tap) blockedReasons.push("No Order Block tap occurred after the confirmed inducement sweep.");
       else {
         inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
@@ -319,8 +321,8 @@ export function evaluateInstitutionalSMC(
           const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
           const risk = Math.abs(entry - stopLoss);
           const tp2Candidates = direction === "LONG"
-            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry)
-            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry);
+            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.ts < confirmation.ts)
+            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.ts < confirmation.ts);
           const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
           if (!(risk > 0) || !tp2Pivot) blockedReasons.push("No valid structural stop or external liquidity TP2.");
           else {
