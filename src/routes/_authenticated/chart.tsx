@@ -324,7 +324,6 @@ function ChartPage() {
   const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
   const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
   const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
-  const [backtestSnapshot, setBacktestSnapshot] = useState<{ symbol: string; matrix: string; provider: string; streams: { timeframe: string; candles: Candle[] }[] } | null>(null);
   const [backtestPhase, setBacktestPhase] = useState<string>("");
   const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
   const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
@@ -439,17 +438,6 @@ function ChartPage() {
         throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
       }
       setLastBacktestCoverageDays(aligned.coverageDays);
-      // Retain the exact immutable native candles used by all backtest modes so
-      // forensic reviews can reproduce signals and stop/target touches offline.
-      setBacktestSnapshot({
-        symbol, matrix: matrix.name, provider: providerCheck.provider!,
-        streams: [
-          { timeframe: matrix.ltf, candles: slice },
-          { timeframe: matrix.mtf, candles: mtfHistory },
-          { timeframe: matrix.htf, candles: htfHistory },
-        ],
-      });
-
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
       await new Promise((resolve) => setTimeout(resolve, 50));
       setLastBacktestCandles(slice.length);
@@ -490,7 +478,7 @@ function ChartPage() {
   };
 
   // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); setBacktestSnapshot(null); }, [symbol, matrix]);
+  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
 
   const backtest = btResult[mode] ?? null;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
