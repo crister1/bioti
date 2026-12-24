@@ -198,8 +198,6 @@ export interface ProcessInput {
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
-  /** Still-forming LTF bar (Candle 4 live ticks for the 4-Candle SCOB). Never used for structure. */
-  formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
   /** Shared only within a backtest run; memoizes closed MTF/HTF structure calculations. */
@@ -265,10 +263,9 @@ export function isPremiumDiscountAligned(
 }
 
 export interface LtfEntryLevelsInput {
-  trigger: "CHOCH" | "SCOB" | "NONE";
+  trigger: "CHOCH" | "NONE";
   poi: POI;
   zone: SMCZone | null;
-  scobEntry?: number | undefined;
   chochPreRaidLevel?: number | undefined;
   ltfExecEntry?: number | undefined;
   lastClose: number;
@@ -279,12 +276,7 @@ export function resolveLtfEntryLevels(input: LtfEntryLevelsInput): { conservativ
   // LONG stops sit below demand (use OB low); SHORT stops sit above supply (use OB high).
   const obBoundary = input.poi.ob.direction === "LONG" ? input.poi.ob.low : input.poi.ob.high;
   
-  if (input.trigger === "SCOB") {
-    // 4-Candle SCOB: Entry anchored to Candle 2 boundary
-    const entry = input.scobEntry ?? obBoundary;
-    return { conservative: entry, aggressive: entry };
-  }
-  
+
         if (input.trigger === "CHOCH") {
     // Institutional FVG Consequent Encroachment / Breaker retest limit entry
     if (input.ltfExecEntry != null && Number.isFinite(input.ltfExecEntry) && input.ltfExecEntry > 0) {
@@ -674,7 +666,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
   const choch = profileStage(input, "chochDirectional", () =>
     detectCHoCH(ltfCandles, direction, mode, poiChochContext));
-  // SCOB is an entry trigger, never a substitute for POI-anchored CHoCH.
   // Every setup must complete the same directional, post-sweep POI confirmation.
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
@@ -1136,9 +1127,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       }
       const idmSweptForActiveLifecycle = setupModel === "SETUP_1_INDUCED_OB"
         ? setup1.sweepTs != null
-        : setupModel === "SETUP_2_LIQUIDITY_RAID"
-          ? sweep.swept
-          : false;
+        : false;
       return {
         price: idmPrice,
         state: idmSweptForActiveLifecycle ? "swept" as const : "pending" as const,
