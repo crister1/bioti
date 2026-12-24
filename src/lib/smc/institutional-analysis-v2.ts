@@ -141,9 +141,28 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     inducementTs: state.inducement?.pivotTs,
   };
   const latestChoch = [...state.events].reverse().find((event) => event.kind === "CHoCH");
-  const choch = latestChoch
-    ? { valid: true, validationType: "BODY_CHOCH_STRICT" as const, preRaidLevel: latestChoch.level, message: `Confirmed body-close CHoCH ${latestChoch.direction}`, index: latestChoch.index, ts: latestChoch.ts, direction: latestChoch.direction }
-    : { valid: false, validationType: "NONE" as const, message: "No confirmed CHoCH event" };
+  const confirmationIndex = state.ltfConfirmationTs == null
+    ? undefined
+    : execution.findIndex((candle) => candle.ts === state.ltfConfirmationTs);
+  const choch = state.ltfConfirmationTs != null
+    ? {
+        valid: true,
+        validationType: "BODY_CHOCH_STRICT" as const,
+        preRaidLevel: latestChoch?.level,
+        message: "Confirmed lower-timeframe CHoCH / engulfing after inducement sweep and first OB tap",
+        index: confirmationIndex,
+        ts: state.ltfConfirmationTs,
+        direction,
+      }
+    : {
+        valid: false,
+        validationType: "NONE" as const,
+        preRaidLevel: latestChoch?.level,
+        message: latestChoch ? `HTF CHoCH ${latestChoch.direction}; awaiting LTF confirmation` : "No confirmed CHoCH event",
+        index: latestChoch?.index,
+        ts: latestChoch?.ts,
+        direction: latestChoch?.direction,
+      };
   const reasons = [...state.blockedReasons];
   if (!inCorrectArray && !reasons.some((reason) => reason.includes("premium") || reason.includes("discount"))) reasons.push("Market is outside the required Premium/Discount array.");
   const setupQuality = {
@@ -224,6 +243,13 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     poiTrack: "EXTREME",
     setupModel: activeOb ? "SETUP_1_INDUCED_OB" : "NONE",
     setupState: state.authorized ? "VALID_LIQUIDITY_RAID" : "TRACKING",
+    setup1Lifecycle: state.inducement ? {
+      idm: state.inducement.level,
+      idmTf: input.matrix.ltf,
+      idmTs: state.inducement.pivotTs,
+      sweepTs: state.inducement.sweptTs,
+      poiTapTs: state.poiTapTs,
+    } : undefined,
     ltfTrigger: state.ltfConfirmationTs != null ? "CHOCH" : "NONE",
     poiOrigin: "HTF",
     liquiditySweep: {
