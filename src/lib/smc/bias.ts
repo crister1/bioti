@@ -1,6 +1,7 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
 import { detectCHoCH } from "./choch";
 import { validateExternalProtectedLevels } from "./external-liquidity";
+import { findSwings } from "./liquidity";
 import type { StructuralLevel } from "./institutional";
 
 export interface BiasResult {
@@ -26,6 +27,8 @@ export interface TrendRead {
   reason: string;
   /** Timestamp of the confirming BOS candle (undefined when RANGING). */
   ts?: number;
+  protectedHigh?: number;
+  protectedLow?: number;
 }
 
 function fmtPrice(p: number): string {
@@ -45,23 +48,126 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
   const tag = tf ? `${tf} ` : "";
   if (candles.length < 5) return { dir: "RANGING", reason: `Insufficient ${tag}data for a structural read` };
 
-  // Direction is established by a protected external swing: a real liquidity
-  // raid, reclaim, and confirmed body-close BOS. A lone close through an old
-  // internal pivot is not enough to reverse the matrix mandate.
-  const levels = validateExternalProtectedLevels(candles);
-  const candidates: Array<{ dir: Direction; level: StructuralLevel }> = [];
-  if (levels.protectedLow) candidates.push({ dir: "LONG", level: levels.protectedLow });
-  if (levels.protectedHigh) candidates.push({ dir: "SHORT", level: levels.protectedHigh });
-  candidates.sort((a, b) => (a.level.bosTs ?? a.level.ts) - (b.level.bosTs ?? b.level.ts));
+  const { highs, lows } = findSwings(candles);
+  let highCursor = 0;
+  let lowCursor = 0;
+  let currentSwingHigh: { index: number; price: number } | undefined;
+  let currentSwingLow: { index: number; price: number } | undefined;
+  let trend: -1 | 0 | 1 = 0;
+  let protectedLow: number | undefined;
+  let protectedHigh: number | undefined;
+  let previousBosIndex = 0;
+  let lastEvent: "BOS" | "CHoCH" | undefined;
+  let lastEventIndex = -1;
 
-  const latest = candidates.at(-1);
-  if (!latest) return { dir: "RANGING", reason: `${tag}ranging — no confirmed swept-and-protected external swing` };
-  const level = latest.level;
-  const directionLabel = latest.dir === "LONG" ? "bullish protected low" : "bearish protected high";
+  const extremeBetween = (from: number, to: number, side: "LOW" | "HIGH"): number => {
+    let value = side === "LOW" ? Infinity : -Infinity;
+    for (let i = Math.max(0, from); i <= to; i++) {
+      value = side === "LOW" ? Math.min(value, candles[i].low) : Math.max(value, candles[i].high);
+    }
+    return value;
+  };
+
+  // A swing becomes available only after its two right-hand candles have closed.
+  for (let i = 4; i < candles.length; i++) {
+    while (highCursor < highs.length && highs[highCursor] + 2 <= i) {
+      const index = highs[highCursor++];
+      if (index > previousBosIndex) currentSwingHigh = { index, price: candles[index].high };
+    }
+    while (lowCursor < lows.length && lows[lowCursor] + 2 <= i) {
+      const index = lows[lowCursor++];
+      if (index > previousBosIndex) currentSwingLow = { index, price: candles[index].low };
+    }
+
+    const previousClose = candles[i - 1].close;
+    const close = candles[i].close;
+
+    if (trend === 0) {
+      const bullishBreak = currentSwingHigh != null &&
+        previousClose <= currentSwingHigh.price && close > currentSwingHigh.price;
+      const bearishBreak = currentSwingLow != null &&
+        previousClose >= currentSwingLow.price && close < currentSwingLow.price;
+      if (bullishBreak) {
+        trend = 1;
+        protectedLow = extremeBetween(0, i, "LOW");
+        protectedHigh = undefined;
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      } else if (bearishBreak) {
+        trend = -1;
+        protectedHigh = extremeBetween(0, i, "HIGH");
+        protectedLow = undefined;
+        previousBosIndex = i;
+        currentSwingLow = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      }
+      continue;
+    }
+
+    if (trend === 1) {
+      // CHoCH: a closed candle below the active protected low flips the trend.
+      if (protectedLow != null && close < protectedLow) {
+        trend = -1;
+        protectedHigh = extremeBetween(previousBosIndex, i, "HIGH");
+        protectedLow = undefined;
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        currentSwingLow = undefined;
+        lastEvent = "CHoCH";
+        lastEventIndex = i;
+        continue;
+      }
+      // BOS continuation: close above the latest confirmed swing high. Refresh
+      // protected_low to the lowest low since the previous BOS.
+      if (currentSwingHigh && currentSwingHigh.index > previousBosIndex &&
+          previousClose <= currentSwingHigh.price && close > currentSwingHigh.price) {
+        protectedLow = extremeBetween(previousBosIndex, i, "LOW");
+        previousBosIndex = i;
+        currentSwingHigh = undefined;
+        lastEvent = "BOS";
+        lastEventIndex = i;
+      }
+      continue;
+    }
+
+    // trend === -1
+    if (protectedHigh != null && close > protectedHigh) {
+      trend = 1;
+      protectedLow = extremeBetween(previousBosIndex, i, "LOW");
+      protectedHigh = undefined;
+      previousBosIndex = i;
+      currentSwingHigh = undefined;
+      currentSwingLow = undefined;
+      lastEvent = "CHoCH";
+      lastEventIndex = i;
+      continue;
+    }
+    // Bearish BOS continuation: close below the latest confirmed swing low.
+    if (currentSwingLow && currentSwingLow.index > previousBosIndex &&
+        previousClose >= currentSwingLow.price && close < currentSwingLow.price) {
+      protectedHigh = extremeBetween(previousBosIndex, i, "HIGH");
+      previousBosIndex = i;
+      currentSwingLow = undefined;
+      lastEvent = "BOS";
+      lastEventIndex = i;
+    }
+  }
+
+  if (trend === 0 || lastEventIndex < 0) {
+    return { dir: "RANGING", reason: `${tag}ranging — no confirmed body-close BOS` };
+  }
+  const dir: Direction = trend === 1 ? "LONG" : "SHORT";
+  const activeLevel = trend === 1 ? protectedLow : protectedHigh;
+  const structureLabel = trend === 1 ? "protected low" : "protected high";
   return {
-    dir: latest.dir,
-    reason: `${directionLabel} @ ${fmtPrice(level.price)} confirmed by liquidity raid, reclaim and body-close BOS`,
-    ts: level.bosTs ?? level.ts,
+    dir,
+    reason: `${tag}${trend === 1 ? "bullish" : "bearish"} ${lastEvent} — active ${structureLabel} ${activeLevel == null ? "unavailable" : `@${fmtPrice(activeLevel)}`}`,
+    ts: candles[lastEventIndex].ts,
+    protectedLow,
+    protectedHigh,
   };
 }
 
