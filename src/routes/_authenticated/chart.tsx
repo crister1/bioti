@@ -108,7 +108,7 @@ type ChartHandle = {
   remove(): void;
   addSeries(definition: unknown, options: Record<string, unknown>): ChartSeriesHandle;
   applyOptions(options: Record<string, unknown>): void;
-  timeScale(): { fitContent(): void };
+  timeScale(): { fitContent(): void; setVisibleLogicalRange(range: { from: number; to: number }): void };
 };
 
 function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
@@ -286,7 +286,14 @@ function ChartPage() {
       })));
       renderedChartCandlesRef.current = initialCandles;
       if (initialCandles.length) {
-        chart.timeScale().fitContent();
+        // Fitting thousands of candles into a phone-width canvas makes each body
+        // sub-pixel and the chart appears blank. Keep the full native history loaded,
+        // but open on a readable recent window; users can still zoom/pan to older bars.
+        const visibleBars = 120;
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, initialCandles.length - visibleBars),
+          to: initialCandles.length + 4,
+        });
         initialChartFitDoneRef.current = true;
       }
       setChartReady(true);
@@ -326,7 +333,11 @@ function ChartPage() {
       renderedChartCandlesRef.current = nextCandles;
     }
     if (!initialChartFitDoneRef.current && nextCandles.length) {
-      chart.timeScale().fitContent();
+      const visibleBars = 120;
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, nextCandles.length - visibleBars),
+        to: nextCandles.length + 4,
+      });
       initialChartFitDoneRef.current = true;
     }
 
