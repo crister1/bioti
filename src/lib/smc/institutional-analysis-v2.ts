@@ -73,7 +73,8 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     pivotLookback: 3,
     minRiskReward: 3,
     slBufferPercent: 0.0003,
-    enforceKillzones: true,
+    // Killzone is contextual/advisory only; it must never block an otherwise valid setup.
+    enforceKillzones: false,
     candleDurationMs: timeframeMs(input.matrix.ltf),
     structureCandleDurationMs: timeframeMs(input.matrix.htf),
   };
