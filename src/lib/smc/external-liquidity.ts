@@ -1,5 +1,6 @@
 import type { Candle } from "./types";
 import { findSwings } from "./liquidity";
+import { structuralBias } from "./bias";
 import type { ProtectedLevels, StructuralLevel } from "./institutional";
 
 /** Utility retained for direct chronology tests; not part of protected-swing qualification. */
@@ -103,6 +104,40 @@ export function validateExternalProtectedLevels(candles: Candle[]): ProtectedLev
 
   out.protectedLow = resolveSide("LOW", lows, highs);
   out.protectedHigh = resolveSide("HIGH", highs, lows);
+
+  // BOS continuation refreshes the active protected boundary to the extreme
+  // formed since the previous BOS. Keep the opposite boundary from the sweep
+  // qualification above so the dealing range remains anchored to confirmed structure.
+  const trend = structuralBias(candles);
+  if (trend.dir === "LONG" && trend.protectedLow != null && trend.protectedLowIndex != null) {
+    const index = trend.protectedLowIndex;
+    if (!out.protectedLow || index >= out.protectedLow.index) {
+      out.protectedLow = {
+        price: trend.protectedLow,
+        index,
+        ts: candles[index].ts,
+        bosTs: trend.ts,
+        side: "LOW",
+        tag: "PROTECTED_LOW",
+        idmTarget: false,
+      };
+      out.engineered = out.engineered.filter((level) => level.index !== index);
+    }
+  } else if (trend.dir === "SHORT" && trend.protectedHigh != null && trend.protectedHighIndex != null) {
+    const index = trend.protectedHighIndex;
+    if (!out.protectedHigh || index >= out.protectedHigh.index) {
+      out.protectedHigh = {
+        price: trend.protectedHigh,
+        index,
+        ts: candles[index].ts,
+        bosTs: trend.ts,
+        side: "HIGH",
+        tag: "PROTECTED_HIGH",
+        idmTarget: false,
+      };
+      out.engineered = out.engineered.filter((level) => level.index !== index);
+    }
+  }
 
   for (const index of lows) {
     if (promotedLows.has(index)) continue;
