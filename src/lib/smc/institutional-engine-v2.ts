@@ -50,6 +50,8 @@ export interface InstitutionalTradePlan {
   stopLoss: number;
   tp1: number;
   tp2: number;
+  tp1Source: "OPPOSING_INTERNAL_FVG" | "TWO_R_FALLBACK";
+  tp2Ts: number;
   riskReward: number;
   entryTs: number;
   ob: InstitutionalOrderBlock;
@@ -405,7 +407,10 @@ export function evaluateInstitutionalSMC(
             if (rr < config.minRiskReward) blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
             else {
               plan = {
-                direction, entry, stopLoss, tp1, tp2, riskReward: rr,
+                direction, entry, stopLoss, tp1, tp2,
+                tp1Source: opposingFvg != null ? "OPPOSING_INTERNAL_FVG" : "TWO_R_FALLBACK",
+                tp2Ts: tp2Pivot.ts,
+                riskReward: rr,
                 entryTs: confirmation.ts, ob: activeOb,
                 inducement: { level: idm.price, sweptTs: swept!.ts, pivotTs: idm.ts },
               };
