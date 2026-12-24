@@ -354,9 +354,26 @@ function ChartPage() {
     const visibleEnd = nextCandles.at(-1)?.ts ?? Infinity;
     const markers: ChartMarker[] = [];
     const markerKeys = new Set<string>();
+    const chartTimes = nextCandles.map((candle) => candle.ts);
+    const resolveChartBarTime = (ts: number): number | undefined => {
+      // Lightweight Charts v5 requires marker.time to match an existing data point.
+      // Map higher/lower-timeframe events to the latest chart candle at or before
+      // the event, without inventing a timestamp or moving it into the future.
+      let low = 0;
+      let high = chartTimes.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (chartTimes[mid] <= ts) low = mid + 1;
+        else high = mid;
+      }
+      const index = low - 1;
+      return index >= 0 ? chartTimes[index] : undefined;
+    };
     const addMarker = (ts: number, marker: Omit<ChartMarker, "time">) => {
       if (!Number.isFinite(ts) || ts < visibleStart || ts > visibleEnd) return;
-      const time = Math.floor(ts / 1000);
+      const chartBarTs = resolveChartBarTime(ts);
+      if (chartBarTs == null) return;
+      const time = Math.floor(chartBarTs / 1000);
       const key = `${time}|${marker.text}`;
       if (markerKeys.has(key)) return;
       markerKeys.add(key);
