@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, detectKillzone, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2 } from "./pipeline";
+import { processSMCStream, detectKillzone, opposingInternalFvgTarget, selectDirectionalTp2, externalDealingRangeTp2, weakExternalRangeTarget } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -114,6 +114,25 @@ describe("liquidity-based take-profit selection", () => {
     const range = { high: 49_588, low: 44_400 };
     expect(externalDealingRangeTp2(range, 46_930, "LONG")).toBe(49_588);
     expect(externalDealingRangeTp2(range, 46_930, "SHORT")).toBe(44_400);
+  });
+
+  it("uses the far weak external swing inside the active range for TP2", () => {
+    const levels = [
+      { price: 47_500, index: 4, ts: 4, side: "HIGH" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 49_200, index: 8, ts: 8, side: "HIGH" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 49_800, index: 9, ts: 9, side: "HIGH" as const, tag: "PROTECTED_HIGH" as const, idmTarget: false },
+    ];
+    expect(weakExternalRangeTarget(levels, { high: 49_800, low: 44_000 }, 46_930, "LONG"))
+      .toEqual({ price: 49_200, ts: 8 });
+  });
+
+  it("mirrors weak external liquidity selection for SHORT", () => {
+    const levels = [
+      { price: 45_000, index: 4, ts: 4, side: "LOW" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+      { price: 44_200, index: 8, ts: 8, side: "LOW" as const, tag: "ENGINEERED_LIQUIDITY" as const, idmTarget: true },
+    ];
+    expect(weakExternalRangeTarget(levels, { high: 50_000, low: 44_000 }, 46_930, "SHORT"))
+      .toEqual({ price: 44_200, ts: 8 });
   });
 
   it("rejects an external boundary that is not beyond the entry", () => {
