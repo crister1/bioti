@@ -53,6 +53,40 @@ export function nearestDirectionalTarget(
   return direction === "LONG" ? Math.min(...valid) : Math.max(...valid);
 }
 
+/**
+ * TP2 is the confirmed swing that started the pullback into the selected OB:
+ * LONG -> last confirmed HH after bullish displacement and before first OB tap;
+ * SHORT -> last confirmed LL after bearish displacement and before first OB tap.
+ * The OB's own native HTF history is used; external dealing-range extremes are
+ * deliberately excluded from this target calculation.
+ */
+export function pullbackOriginTarget(
+  candles: Candle[],
+  ob: OrderBlock,
+  direction: Direction,
+): { price: number; ts: number } | null {
+  if (candles.length < 5 || !(ob.high > ob.low) || !Number.isFinite(ob.ts)) return null;
+  const obIndex = candles.findIndex((c) => c.ts === ob.ts);
+  if (obIndex < 0) return null;
+  const obModels = detectInstitutionalOBs(candles, direction);
+  const model = obModels.find((candidate) => candidate.candle.ts === ob.ts);
+  const displacementIndex = model?.bosCandleIndex ?? obIndex;
+  const tapIndex = candles.findIndex((c, i) =>
+    i > displacementIndex && c.low <= ob.high && c.high >= ob.low);
+  if (tapIndex < 0) return null;
+
+  const { highs, lows } = findSwings(candles);
+  const pivots = direction === "LONG" ? highs : lows;
+  const eligible = pivots.filter((index) =>
+    index > displacementIndex && index + 2 < tapIndex);
+  if (!eligible.length) return null;
+  const pivotIndex = eligible[eligible.length - 1];
+  const price = direction === "LONG" ? candles[pivotIndex].high : candles[pivotIndex].low;
+  return Number.isFinite(price) && price > 0
+    ? { price, ts: candles[pivotIndex].ts }
+    : null;
+}
+
 /** Prefer the nearest unswept opposing liquidity pool; only use structural levels when no pool exists. */
 export function selectDirectionalTp2(
   pools: LiquidityPool[],
@@ -927,43 +961,28 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // skip the live-market half of the PD rule.
   const premiumDiscountAligned = isPremiumDiscountAligned(direction, fibValid, marketZone);
 
-    // ---- Targets: Decisional → MTF swing / local leg · Extreme → External Dealing Range / Pools -----
-  const tpSource = views.htf;
+    // ---- TP2: the confirmed swing that initiated the pullback into this OB ----
   const riskAmount = Math.abs(entryB - stopLoss);
-  const hasNativeTargetHistory = tpSource.length >= 30;
-  const targetStructure = hasNativeTargetHistory ? tpSource : views.mtf;
-  const targetTimeframe = hasNativeTargetHistory ? matrix.htf : matrix.mtf;
-  const swingTarget = profileStage(input, "majorSwingTarget", () =>
-    majorSwingTarget(targetStructure, entryB, direction));
-  // Build target liquidity pools on the HTF external structure timeframe.
+  const targetStructure = views.htf;
+  const targetTimeframe = matrix.htf;
+  const pullbackOrigin = profileStage(input, "pullbackOriginTarget", () =>
+    pullbackOriginTarget(targetStructure, poi.ob, direction));
+  const tp2 = pullbackOrigin?.price ??
+    (direction === "LONG" ? entryB + Math.max(riskAmount * 2, atr14 * 3) : entryB - Math.max(riskAmount * 2, atr14 * 3));
+  const tp2Source = pullbackOrigin ? "PULLBACK_ORIGIN_SWING" as const : "ATR_FALLBACK" as const;
+  const selectedTarget = pullbackOrigin ? {
+    price: pullbackOrigin.price,
+    source: "STRUCTURAL_SWING" as const,
+  } : null;
   const targetPools = profileStage(input, "targetLiquidityPools", () => buildLiquidityPools(targetStructure));
-  const structuralCandidates = direction === "LONG"
-    ? [
-        { price: macroHigh, source: "DEALING_RANGE" as const },
-        { price: swingHigh, source: "STRUCTURAL_SWING" as const },
-        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
-      ]
-    : [
-        { price: macroLow, source: "DEALING_RANGE" as const },
-        { price: swingLow, source: "STRUCTURAL_SWING" as const },
-        { price: swingTarget ?? NaN, source: "STRUCTURAL_SWING" as const },
-      ];
-  // Never skip a nearer unswept opposing pool just because it is closer than a
-  // reward threshold. The backtester should reject inadequate reward, not reach
-  // through real liquidity to manufacture a larger R multiple.
-  const selectedTarget = selectDirectionalTp2(targetPools, structuralCandidates, entryB, direction);
-  const fallbackDistance = Math.max(riskAmount * 2, atr14 * 3);
-  const tp2 = selectedTarget?.price ??
-    (direction === "LONG" ? entryB + fallbackDistance : entryB - fallbackDistance);
-  const tp2Source = selectedTarget?.source ?? "ATR_FALLBACK";
   // TP1 is fixed at 60% of the entry-to-TP2 price distance, with no R-based cap.
   const tp1 = entryB + (tp2 - entryB) * 0.6;
   const targetAudit = {
     tp1Source: "INTERNAL_SCALE" as const,
     tp2Source,
     targetTimeframe,
-    targetLiquidityTs: selectedTarget?.liquidityTs,
-    targetLiquidityPrice: selectedTarget?.source === "UNSWEPT_LIQUIDITY" ? selectedTarget.price : undefined,
+    targetLiquidityTs: pullbackOrigin?.ts,
+    targetLiquidityPrice: pullbackOrigin?.price,
     availableOpposingPools: targetPools.filter((pool) =>
       pool.side === (direction === "LONG" ? "BSL" : "SSL") && !pool.swept &&
       (direction === "LONG" ? pool.price > entryB : pool.price < entryB),

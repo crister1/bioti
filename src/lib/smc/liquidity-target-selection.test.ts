@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AnalysisResult, Candle, LiquidityPool } from "./types";
 import { MATRIX_B } from "./matrix";
 import { runBacktest } from "./backtest";
-import { processSMCStream, selectDirectionalTp2 } from "./pipeline";
+import { processSMCStream, pullbackOriginTarget, selectDirectionalTp2 } from "./pipeline";
 
 vi.mock("./pipeline", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./pipeline")>();
@@ -58,6 +58,48 @@ function analysis(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
 }
 
 describe("liquidity-based take-profit selection", () => {
+  it("sets LONG TP2 to the confirmed HH that preceded the bullish OB tap", () => {
+    const candles: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+      ts: i, open: 100, high: 106, low: 99, close: 101, volume: 100,
+    }));
+    candles[0] = { ...candles[0], high: 102, low: 98 };
+    candles[1] = { ...candles[1], high: 103, low: 95 };
+    candles[2] = { ...candles[2], high: 108, low: 100 };
+    candles[3] = { ...candles[3], high: 110, low: 104 };
+    candles[4] = { ...candles[4], high: 112, low: 106 };
+    candles[5] = { ...candles[5], high: 115, low: 108 };
+    candles[6] = { ...candles[6], high: 120, low: 110 };
+    candles[7] = { ...candles[7], high: 114, low: 107 };
+    candles[8] = { ...candles[8], high: 112, low: 105 };
+    candles[9] = { ...candles[9], high: 108, low: 101 };
+    candles[10] = { ...candles[10], high: 102, low: 97 };
+    candles[11] = { ...candles[11], high: 104, low: 99 };
+    expect(pullbackOriginTarget(candles, {
+      high: 98, low: 95, mid: 96.5, direction: "LONG", ts: 1,
+    }, "LONG")).toEqual({ price: 120, ts: 6 });
+  });
+
+  it("sets SHORT TP2 to the confirmed LL that preceded the bearish OB tap", () => {
+    const candles: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+      ts: i, open: 100, high: 101, low: 94, close: 99, volume: 100,
+    }));
+    candles[0] = { ...candles[0], high: 105, low: 98 };
+    candles[1] = { ...candles[1], high: 105, low: 102 };
+    candles[2] = { ...candles[2], high: 100, low: 92 };
+    candles[3] = { ...candles[3], high: 96, low: 90 };
+    candles[4] = { ...candles[4], high: 94, low: 88 };
+    candles[5] = { ...candles[5], high: 92, low: 85 };
+    candles[6] = { ...candles[6], high: 90, low: 80 };
+    candles[7] = { ...candles[7], high: 93, low: 86 };
+    candles[8] = { ...candles[8], high: 95, low: 88 };
+    candles[9] = { ...candles[9], high: 99, low: 92 };
+    candles[10] = { ...candles[10], high: 103, low: 98 };
+    candles[11] = { ...candles[11], high: 101, low: 96 };
+    expect(pullbackOriginTarget(candles, {
+      high: 105, low: 102, mid: 103.5, direction: "SHORT", ts: 1,
+    }, "SHORT")).toEqual({ price: 80, ts: 6 });
+  });
+
   it("selects the nearest unswept opposing pool before farther pools", () => {
     const pools: LiquidityPool[] = [
       { price: 112, side: "BSL", swept: false, ts: 2 },
