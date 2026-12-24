@@ -1,67 +1,155 @@
 import type { Candle, ConfluenceModule, Direction } from "./types";
 
-export const CONFLUENCE_THRESHOLD = 70;
-/** Legacy diagnostic constant; Core SMC alone is no longer an execution qualification. */
-export const CORE_SMC_THRESHOLD = 35;
+export const CONFLUENCE_THRESHOLD = 60;
+export const CORE_SMC_THRESHOLD = 60;
 
-export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
+export interface ConfluenceInput {
+  coreSMCValid: boolean;
+  sdVolumeBacked: boolean;
+  crtVelocity: boolean;
+  breakoutRetest: boolean;
+  horizontalSR: boolean;
+}
+
+/**
+ * The Core SMC engine is the hard authorization gate.
+ * The four independent confluence modules add evidence and diagnostics only;
+ * they cannot create a trade when Core SMC fails or veto a valid Core SMC setup.
+ */
+export function scoreConfluence(params: ConfluenceInput): {
+  modules: ConfluenceModule[];
+  total: number;
+  triggered: boolean;
+  threshold: number;
+} {
   const modules: ConfluenceModule[] = [
-    { key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: params.coreSMCValid, points: params.coreSMCValid ? 35 : 0, detail: params.coreSMCValid ? "6/6 rules passing" : "6-rule verification failed" },
-    { key: "SUPPLY_DEMAND", label: "Volume-Backed S&D Wick Zone", max: 20, passed: params.sdVolumeBacked, points: params.sdVolumeBacked ? 20 : 0, detail: params.sdVolumeBacked ? "Zone aligns with HVN / positive delta" : "Not aligned with HVN" },
-    { key: "CRT", label: "CRT Volatility Recovery", max: 15, passed: params.crtVelocity, points: params.crtVelocity ? 15 : 0, detail: params.crtVelocity ? "Recovery candle ≥1.5× 20MA volume" : "No velocity recovery" },
-    { key: "BREAKOUT_RETEST", label: "Structural Breakout & Retest", max: 15, passed: params.breakoutRetest, points: params.breakoutRetest ? 15 : 0, detail: params.breakoutRetest ? "CHoCH flip line retested" : "No confirmed retest" },
-    { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 15, passed: params.horizontalSR, points: params.horizontalSR ? 15 : 0, detail: params.horizontalSR ? "≥2 touches within ±0.25·ATR or validated protected level" : "No macro boundary confluence" },
+    { key: "CORE_SMC", label: "Core Institutional SMC", max: 60, passed: params.coreSMCValid, points: params.coreSMCValid ? 60 : 0, detail: params.coreSMCValid ? "Mandatory institutional state machine passed" : "Core SMC authorization failed" },
+    { key: "SUPPLY_DEMAND", label: "Volume-Backed S&D Wick Zone", max: 10, passed: params.sdVolumeBacked, points: params.sdVolumeBacked ? 10 : 0, detail: params.sdVolumeBacked ? "Rejection wick + relative volume + displacement confirmed" : "No qualified volume-backed rejection zone" },
+    { key: "CRT", label: "CRT Volatility Recovery", max: 10, passed: params.crtVelocity, points: params.crtVelocity ? 10 : 0, detail: params.crtVelocity ? "Range sweep recovered through candle equilibrium" : "No confirmed CRT range recovery" },
+    { key: "BREAKOUT_RETEST", label: "Structural Breakout & Retest", max: 10, passed: params.breakoutRetest, points: params.breakoutRetest ? 10 : 0, detail: params.breakoutRetest ? "Body-close breakout held on retest" : "No confirmed structural retest" },
+    { key: "HORIZONTAL_SR", label: "Macro Horizontal S&R", max: 10, passed: params.horizontalSR, points: params.horizontalSR ? 10 : 0, detail: params.horizontalSR ? "Two distinct OHLC touches or protected-level validation" : "No confirmed macro horizontal level" },
   ];
-  const total = modules.reduce((a, m) => a + m.points, 0);
-  const corroborators = modules.filter((module) => module.key !== "CORE_SMC" && module.passed);
-  // Require independent corroboration beyond the six-rule Core SMC anchor.
-  // At least one corroborator must be price/structure based; volume-only evidence
-  // (S&D + CRT) cannot qualify a trade by itself.
-  const hasStructuralCorroboration = params.breakoutRetest || params.horizontalSR;
-  const triggered = params.coreSMCValid &&
-    total >= CONFLUENCE_THRESHOLD &&
-    corroborators.length >= 2 &&
-    hasStructuralCorroboration;
-  return { modules, total, triggered, threshold: CONFLUENCE_THRESHOLD };
+  return {
+    modules,
+    total: modules.reduce((sum, module) => sum + module.points, 0),
+    // Confluences are independent advisory checks. Only Core SMC authorizes.
+    triggered: params.coreSMCValid,
+    threshold: CONFLUENCE_THRESHOLD,
+  };
 }
 
+function candleRange(candle: Candle): number {
+  return Math.max(0, candle.high - candle.low);
+}
+
+/**
+ * CRT: a completed candle sweeps a preceding candle's range boundary, then
+ * closes back through that candle's midpoint with directional body recovery.
+ * Its range must also exceed the mean range of the preceding five candles.
+ */
 export function detectCRT(candles: Candle[], direction: Direction): boolean {
-  if (candles.length < 22) return false;
-  const recent = candles.slice(-3);
-  const volMA = candles.slice(-23, -3).reduce((a, c) => a + c.volume, 0) / 20;
-  const recovery = recent[2];
-  const bodyRecover = direction === "LONG"
-    ? recovery.close > recovery.open && recovery.close > recent[1].open
-    : recovery.close < recovery.open && recovery.close < recent[1].open;
-  return bodyRecover && recovery.volume >= volMA * 1.5;
+  if (candles.length < 7) return false;
+  const i = candles.length - 1;
+  const current = candles[i];
+  const reference = candles[i - 1];
+  const meanRange = candles.slice(i - 6, i - 1).reduce((sum, c) => sum + candleRange(c), 0) / 5;
+  if (!(meanRange > 0) || candleRange(current) <= meanRange) return false;
+  const midpoint = (reference.high + reference.low) / 2;
+  return direction === "LONG"
+    ? current.low < reference.low && current.close > midpoint && current.close > current.open
+    : current.high > reference.high && current.close < midpoint && current.close < current.open;
 }
 
-/** Find a volume-backed reversal close within five bars after the latest POI tap. */
+/** CRT recovery must occur after the POI interaction and within the supplied window. */
 export function hasPostTapCRTRecovery(
   candles: Candle[],
   direction: Direction,
   tapIndex: number,
   windowSize = 8,
 ): boolean {
-  if (candles.length < 22 || tapIndex < 0 || tapIndex >= candles.length) return false;
-  const start = Math.max(tapIndex + 1, 2);
-  const end = Math.min(candles.length, tapIndex + 1 + windowSize);
-  for (let i = start; i < end; i++) {
-    if (i < 20) continue;
-    const previous = candles[i - 1];
-    const previousPrevious = candles[i - 2];
-    const recovery = candles[i];
-    const bodyRecover = direction === "LONG"
-      ? recovery.close > recovery.open && recovery.close > previous.open && previous.close <= previousPrevious.close
-      : recovery.close < recovery.open && recovery.close < previous.open && previous.close >= previousPrevious.close;
-    if (!bodyRecover) continue;
-    const volMA = candles.slice(i - 20, i).reduce((a, c) => a + c.volume, 0) / 20;
-    if (recovery.volume >= volMA * 1.5) return true;
+  if (tapIndex < 0 || tapIndex >= candles.length) return false;
+  const end = Math.min(candles.length, tapIndex + 1 + Math.max(1, windowSize));
+  for (let i = tapIndex + 1; i < end; i++) {
+    const current = candles[i];
+    const reference = candles[i - 1];
+    const rangeStart = Math.max(0, i - 5);
+    const history = candles.slice(rangeStart, i);
+    if (history.length < 3) continue;
+    const meanRange = history.reduce((sum, c) => sum + candleRange(c), 0) / history.length;
+    if (!(meanRange > 0) || candleRange(current) <= meanRange) continue;
+    const midpoint = (reference.high + reference.low) / 2;
+    const recovered = direction === "LONG"
+      ? current.low < reference.low && current.close > midpoint && current.close > current.open
+      : current.high > reference.high && current.close < midpoint && current.close < current.open;
+    if (recovered) return true;
   }
   return false;
 }
 
-/** S&R qualifies from two historical touches or a nearby validated protected boundary. */
+/**
+ * Volume-backed S&D qualification: a completed origin candle has a dominant
+ * rejection wick, closes in the directional 30% of its range, has relative
+ * volume expansion versus the preceding 20 candles, and is followed by
+ * directional displacement through its opposite boundary.
+ */
+export function isVolumeBackedSupplyDemandWick(
+  candles: Candle[],
+  index: number,
+  direction: Direction,
+  volumeMultiplier = 1.5,
+): boolean {
+  if (index < 20 || index + 1 >= candles.length) return false;
+  const origin = candles[index];
+  const range = candleRange(origin);
+  if (!(range > 0)) return false;
+  const body = Math.abs(origin.close - origin.open);
+  const upperWick = origin.high - Math.max(origin.open, origin.close);
+  const lowerWick = Math.min(origin.open, origin.close) - origin.low;
+  const rejectionWick = direction === "LONG" ? lowerWick : upperWick;
+  const closeLocation = direction === "LONG"
+    ? (origin.close - origin.low) / range
+    : (origin.high - origin.close) / range;
+  const averageVolume = candles.slice(index - 20, index).reduce((sum, c) => sum + Math.max(0, c.volume), 0) / 20;
+  if (!(averageVolume > 0) || origin.volume < averageVolume * Math.max(1, volumeMultiplier)) return false;
+  if (rejectionWick < Math.max(body, range * 0.4) || closeLocation < 0.7) return false;
+  const displacementEnd = Math.min(candles.length, index + 4);
+  return candles.slice(index + 1, displacementEnd).some((c) =>
+    direction === "LONG" ? c.close > origin.high : c.close < origin.low);
+}
+
+/**
+ * Structural breakout & retest: a confirmed candle body closes beyond a level;
+ * a later candle trades back to the level within a caller-supplied absolute
+ * price tolerance and closes on the breakout side.
+ */
+export function hasStructuralBreakoutRetest(
+  candles: Candle[],
+  direction: Direction,
+  level: number,
+  afterIndex = 0,
+  tolerance = 0,
+): boolean {
+  if (!Number.isFinite(level) || tolerance < 0) return false;
+  for (let breakout = Math.max(0, afterIndex); breakout < candles.length - 1; breakout++) {
+    const b = candles[breakout];
+    const broke = direction === "LONG" ? b.close > level : b.close < level;
+    if (!broke) continue;
+    for (let retest = breakout + 1; retest < candles.length; retest++) {
+      const c = candles[retest];
+      const touched = direction === "LONG"
+        ? c.low <= level + tolerance && c.low >= level - tolerance
+        : c.high >= level - tolerance && c.high <= level + tolerance;
+      const held = direction === "LONG" ? c.close > level : c.close < level;
+      if (touched && held) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Macro S&R is price-only: count distinct rejection episodes around a supplied
+ * structural level. The tolerance is an absolute price amount, never ATR-derived.
+ */
 export function hasHorizontalSR(
   candles: Candle[],
   levels: number[],
@@ -69,13 +157,19 @@ export function hasHorizontalSR(
   tolerance: number,
 ): boolean {
   if (!(tolerance >= 0) || !Number.isFinite(tolerance)) return false;
-  const validLevels = levels.filter((level) => Number.isFinite(level));
+  const validLevels = levels.filter((level) => Number.isFinite(level) && level > 0);
   if (protectedLevel != null && Number.isFinite(protectedLevel) &&
       validLevels.some((level) => Math.abs(level - protectedLevel) <= tolerance)) return true;
   return validLevels.some((level) => {
     let touches = 0;
-    for (const candle of candles) {
-      if (candle.high >= level - tolerance && candle.low <= level + tolerance) touches++;
+    let lastTouch = -Infinity;
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const touched = c.high >= level - tolerance && c.low <= level + tolerance;
+      if (touched && i - lastTouch >= 2) {
+        touches++;
+        lastTouch = i;
+      }
       if (touches >= 2) return true;
     }
     return false;
