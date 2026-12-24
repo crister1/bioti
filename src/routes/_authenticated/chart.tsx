@@ -511,8 +511,10 @@ function ChartPage() {
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
 
       const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
+      // Request up to 30 days plus structural warm-up. MEXC history is paginated
+      // server-side; if the provider has less history, use every available native
+      // candle rather than rejecting the run for missing a minimum-day threshold.
       const BACKTEST_DAYS = 30;
-      const MIN_SHARED_COVERAGE_DAYS = 29.5;
       const historyLimit = (tf: keyof typeof minutes) => Math.ceil((BACKTEST_DAYS * 24 * 60) / minutes[tf]) + 205;
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
@@ -566,14 +568,6 @@ function ChartPage() {
       if (!aligned) {
         throw new Error("The providers returned no usable shared history window across the required native timeframes.");
       }
-      if (aligned.coverageDays < MIN_SHARED_COVERAGE_DAYS) {
-        throw new Error(
-          `Only ${aligned.coverageDays.toFixed(1)} days of shared native history are available. ` +
-          `A 30-day backtest requires at least ${MIN_SHARED_COVERAGE_DAYS} days across LTF, MTF, HTF` +
-          (btcRequired ? " and BTC confluence streams." : " streams.") +
-          " The engine will not silently report a shorter sample as a 30-day run.",
-        );
-      }
       const [mtfHistory, htfHistory] = aligned.supporting;
       const alignedBtc = btc ? {
         micro: aligned.supporting[btcOffset],
@@ -582,8 +576,8 @@ function ChartPage() {
       } : undefined;
       alignMs = performance.now() - alignStarted;
       const slice = closedUpTo(aligned.candles, Date.now()) ?? aligned.candles;
-      if (slice.length < 400) {
-        throw new Error(`Only ${slice.length} native LTF candles are available in the shared window; at least 400 are required (including warm-up).`);
+      if (slice.length < 2) {
+        throw new Error(`Only ${slice.length} closed native LTF candle(s) are available in the shared window; at least 2 are needed to evaluate price structure.`);
       }
       setLastBacktestCoverageDays(aligned.coverageDays);
       // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
@@ -699,7 +693,7 @@ function ChartPage() {
           <div className="flex items-center justify-between mb-2">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Backtest</div>
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-muted-foreground">30-day provider history</span>
+              <span className="text-muted-foreground">Up to 30 days · all available candles</span>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
