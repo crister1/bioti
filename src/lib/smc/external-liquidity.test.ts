@@ -35,6 +35,21 @@ describe("protected swing state machine", () => {
     });
   });
 
+  it("refreshes the active protected low to the lowest low between consecutive bullish BOS events", () => {
+    const candles = Array.from({ length: 20 }, (_, i) => base(i));
+    candles[3] = { ...candles[3], high: 110 };
+    candles[6] = { ...candles[6], open: 109, high: 112, low: 100, close: 111 };
+    candles[10] = { ...candles[10], low: 90, high: 102 };
+    candles[13] = { ...candles[13], high: 115 };
+    candles[16] = { ...candles[16], open: 114, high: 117, low: 100, close: 116 };
+
+    const levels = validateExternalProtectedLevels(candles);
+    expect(levels.protectedLow).toMatchObject({
+      price: 90, index: 10, side: "LOW", tag: "PROTECTED_LOW", bosTs: 16,
+    });
+    expect(levels.engineered.some((level) => level.index === 10)).toBe(false);
+  });
+
   it("keeps an unsatisfied sweep as weak liquidity instead of protected structure", () => {
     const candles = Array.from({ length: 14 }, (_, i) => base(i));
     candles[2] = { ...candles[2], low: 95, high: 103 };
