@@ -115,7 +115,7 @@ describe("liquidity-based take-profit selection", () => {
       { ...candle(1), low: 89, high: 92 },
       { ...candle(2), low: 91, high: 93 }, // bullish FVG: near edge 90
       { ...candle(3), low: 92, high: 94 },
-      { ...candle(4), low: 94, high: 95 }, // bullish FVG: nearer edge 94
+      { ...candle(4), low: 94, high: 95 }, // bullish FVG: nearer edge 93
     ];
     expect(opposingInternalFvgTarget(shortCandles, 100, 80, "SHORT")).toBe(93);
   });
