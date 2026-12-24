@@ -73,7 +73,7 @@ export function evaluateLTFExecution(
     : Math.max(last.high, previous.high);
   return {
     triggered: true,
-    model: "CHOCH_ENGULFING",
+    model: bodyChoch ? "CHOCH_BODY" : "ENGULFING",
     entryPrice: last.close,
     refinedStopLoss: reactionExtreme,
     structuralStopLoss: direction === "LONG" ? htfPoiLow : htfPoiHigh,
