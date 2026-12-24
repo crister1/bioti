@@ -321,18 +321,20 @@ function ChartPage() {
     };
 
     const engine = analysis?.institutionalEngine;
+    const visibleStart = nextCandles[0]?.ts ?? -Infinity;
+    const visibleEnd = nextCandles.at(-1)?.ts ?? Infinity;
     if (engine) {
       if (engine.protectedHigh) addLine({ price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1, lineStyle: 2, title: "Protected High" });
       if (engine.protectedLow) addLine({ price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1, lineStyle: 2, title: "Protected Low" });
-      for (const event of engine.events) {
+      for (const event of engine.events.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
         addLine({ price: event.level, color: event.kind === "BOS" ? "#38bdf8" : "#f472b6", lineWidth: 1, lineStyle: 0, title: event.kind });
       }
-      for (const ob of engine.orderBlocks.filter((zone) => !zone.invalidated)) {
+      for (const ob of engine.orderBlocks.filter((zone) => !zone.invalidated && zone.ts >= visibleStart && zone.ts <= visibleEnd)) {
         addLine({ price: ob.high, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB High` });
         addLine({ price: ob.low, color: ob.direction === "LONG" ? "#a78bfa" : "#fb7185", lineWidth: 1, lineStyle: 2, title: `${ob.direction} OB Low` });
       }
       if (engine.inducement) addLine({ price: engine.inducement.level, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "Inducement" });
-      for (const sweep of engine.sweeps) {
+      for (const sweep of engine.sweeps.filter((item) => item.ts >= visibleStart && item.ts <= visibleEnd)) {
         addLine({ price: sweep.level, color: "#facc15", lineWidth: 1, lineStyle: 3, title: `${sweep.side} Sweep` });
       }
       if (engine.plan) {
