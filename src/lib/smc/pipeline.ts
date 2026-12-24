@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
+  evaluateSetup1, evaluateSetup2, lastPoiTapCandle, estimatedSpread, isStopBeyondProtectedLevel, latestZone, latestZoneBefore, pushedThrough, riskBuffer,
   setup2ConfirmationFollowsRaid, setup2PoiWasInvalidated, type POITrack, type ProtectedLevels, type StructuralLevel, type SetupModel, type SetupState,
 } from "./institutional";
 import { detectInstitutionalOBs } from "./institutional-zones";
@@ -713,7 +713,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Only a real LTF candle overlapping this exact POI after the IDM sweep / raid
   // can authorize execution; a stale HTF protected swing is never a substitute.
   // POI interaction may precede the confirming CHoCH; only retain recent taps within 30 bars.
-  const tapFrom = Math.max(0, ltfCandles.length - 30);
+  const tapFrom = 0;
   const poiTapIndex = profileStage(input, "poiTapSearch", () => tappedPOIIndex(ltfCandles, poi, poiTolerance, tapFrom));
   const tapped = poiTapIndex >= 0;
   // Executable reach: price must still be within striking distance of the limit entry,
@@ -726,7 +726,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? ltfCandles.filter((c) => c.ts > raidTs && (choch.ts == null || c.ts <= choch.ts))
     : ltfCandles;
   const setup2PoiTapIndex = tappedPOIIndex(
-    setup2PoiCandles, poi, poiTolerance, Math.max(0, setup2PoiCandles.length - 30),
+    setup2PoiCandles, poi, poiTolerance, 0,
   );
   const setup2PoiTapTs = setup2PoiTapIndex >= 0 ? setup2PoiCandles[setup2PoiTapIndex].ts : undefined;
   const setup2ChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
@@ -751,34 +751,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Trap filters: reject Fake SCOBs (no sweep) and weak Wick Breaks (no body close)
   const wickBreakOnly = ltfExec.trapDetected === "WICK_BREAK_ONLY";
 
-    // ---- Dual-confirmation LTF race: Body-Closed CHoCH + Displacement FVG || Strict 4-Bar SCOB ----
-  const scob = profileStage(input, "scobEvaluation", () => evaluateScob(
-    ltfCandles, direction, input.formingCandle, { high: poi.ob.high, low: poi.ob.low },
-  ));
-  // Bound the tap candle to the actual confirmation event; a later POI revisit
-  // must never be used retroactively as the stop anchor for an earlier trigger.
-  const lastPoiTapBeforeChoch = htfPoiValid && Number.isFinite(poiLifecycleStartTs)
-    ? lastPoiTapCandle(ltfCandles, poi, poiLifecycleStartTs, choch.ts ?? Infinity)
-    : undefined;
-  const scobPoiCandles = setupModel === "SETUP_2_LIQUIDITY_RAID" && raidTs != null
-    ? ltfCandles.filter((c) => c.ts > raidTs && (scob.candle3 == null || c.ts <= scob.candle3.ts))
-    : ltfCandles;
-  const scobPoiFrom = Math.max(0, scobPoiCandles.length - 6);
-  const scobPoiTapIndex = tappedPOIIndex(scobPoiCandles, poi, poiTolerance, scobPoiFrom);
-  const scobPoiTapTs = scobPoiTapIndex >= 0 ? scobPoiCandles[scobPoiTapIndex].ts : undefined;
-  const scobChronologyValid = setupModel !== "SETUP_2_LIQUIDITY_RAID" ||
-    setup2ConfirmationFollowsRaid(raidTs, scob.candle3?.ts, scobPoiTapTs);
-  const scobAtPoi =
-    htfPoiValid && setupReady && scobChronologyValid && !setup2PoiInvalidated &&
-    scobPoiTapIndex >= 0;
-
-  // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
+    // A real, post-sweep/post-raid LTF overlap with the active POI is mandatory.
   const conservativeObTappedForChoch = !setup2PoiInvalidated && lastPoiTapBeforeChoch != null &&
     Number.isFinite(direction === "LONG" ? lastPoiTapBeforeChoch.low : lastPoiTapBeforeChoch.high);
 
   // Execution requires the requested LTF body-close CHoCH or engulfing confirmation.
   // SCOB is retained only as a legacy diagnostic and cannot authorize a trade.
-  let ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
+  let ltfTrigger: "CHOCH" | "NONE" = "NONE";
   if (setupReady && conservativeObTappedForChoch && setup2ChronologyValid && !setup2PoiInvalidated &&
       ltfExec.triggered && ltfExec.model === "CHOCH_ENGULFING" && htfPoiValid && priceAtPOI) {
     ltfTrigger = "CHOCH";
@@ -786,14 +765,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ltfConfirmed = ltfTrigger !== "NONE";
   markProfilePhase("phase.ltfConfirmation");
 
-  const scobEntry = undefined;
   // Only anchor to LTF displacement zone when inducement has been swept and confirmation fired
   const ltfDisplacementZone = (setupReady && ltfConfirmed) ? profileStage(input, "latestZone", () => latestZone(ltfCandles.slice(tapFrom), direction)) : undefined;
     const ltfEntries = resolveLtfEntryLevels({
     trigger: ltfTrigger,
     poi,
     zone: ltfDisplacementZone,
-    scobEntry,
     chochPreRaidLevel: choch.preRaidLevel,
     ltfExecEntry: ltfExec.triggered && ltfExec.entryPrice > 0 ? ltfExec.entryPrice : undefined,
     lastClose: last.close,
@@ -1245,16 +1222,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       poiTapTs: setup1.poiTapTs,
     } : undefined,
     ltfTrigger,
-    scob: {
-      phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE",
-      reason: scob.reason,
-      entry: scob.entry,
-      anchor: scob.anchor,
-      candle1Ts: scob.candle1?.ts,
-      candles: ([scob.candle1, scob.candle2, scob.candle3, scob.candle4].filter(Boolean) as Candle[]).map((c, i) => ({
-        label: (["C1", "C2", "C3", "C4"] as const)[i], ts: c.ts, open: c.open, high: c.high, low: c.low, close: c.close,
-      })),
-    },
     setup2: setupModel === "SETUP_2_LIQUIDITY_RAID" ? {
       protectedLevel: direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price,
       protectedLevelTs: direction === "LONG" ? levels.protectedLow?.ts : levels.protectedHigh?.ts,
