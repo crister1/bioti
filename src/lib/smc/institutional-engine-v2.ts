@@ -320,12 +320,25 @@ export function evaluateInstitutionalSMC(
           const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
           const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
           const risk = Math.abs(entry - stopLoss);
+          const rangeIsValid = protectedHigh != null && protectedLow != null && protectedHigh.price > protectedLow.price;
+          const equilibrium = rangeIsValid
+            ? protectedLow!.price + 0.5 * (protectedHigh!.price - protectedLow!.price)
+            : NaN;
+          const marketClose = execution.at(-1)?.close ?? entry;
+          const inCorrectArray = direction === "LONG"
+            ? rangeIsValid && marketClose < equilibrium
+            : rangeIsValid && marketClose > equilibrium;
+          if (!inCorrectArray) blockedReasons.push(direction === "LONG"
+            ? "Market close is not in discount within the confirmed protected dealing range."
+            : "Market close is not in premium within the confirmed protected dealing range.");
           const tp2Candidates = direction === "LONG"
             ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.ts < confirmation.ts)
             : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.ts < confirmation.ts);
           const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
-          if (!(risk > 0) || !tp2Pivot) blockedReasons.push("No valid structural stop or external liquidity TP2.");
-          else {
+          if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
+          else if (!inCorrectArray) {
+            // Premium/discount is a hard entry-authorization condition.
+          } else {
             const tp2 = tp2Pivot.price;
             const rr = Math.abs(tp2 - entry) / risk;
             const opposingFvg = findOpposingFvg(execution, entry, tp2, direction);
