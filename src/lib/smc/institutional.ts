@@ -415,6 +415,22 @@ export interface Setup1Result {
   detail: string;
 }
 
+/** A directional IDM pivot must be a confirmed radius-2 swing, not a one-bar fluctuation. */
+export function isConfirmedIdmPivot(
+  candles: Candle[],
+  index: number,
+  direction: Direction,
+  poiHigh: number,
+  poiLow: number,
+): boolean {
+  if (!Number.isInteger(index) || index < 2 || index + 2 >= candles.length) return false;
+  const pivot = candles[index];
+  const neighbors = [candles[index - 2], candles[index - 1], candles[index + 1], candles[index + 2]];
+  return direction === "LONG"
+    ? pivot.low < Math.min(...neighbors.map((c) => c.low)) && pivot.low > poiHigh
+    : pivot.high > Math.max(...neighbors.map((c) => c.high)) && pivot.high < poiLow;
+}
+
 /** Setup 1 qualifies once the strict IDM sweep and a wick interaction with the POI coincide. */
 export function evaluateSetup1(
   idmFeeds: { tf: string; candles: Candle[] }[],
@@ -447,7 +463,7 @@ export function evaluateSetup1(
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for IDM pullback sweep and POI tap" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
-    if (c.length < 3) continue;
+    if (c.length < 5) continue;
     const pip = pipSize(c[c.length - 1].close);
     const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
     if (startIdx < 0) continue;
@@ -456,12 +472,9 @@ export function evaluateSetup1(
     // cutoffs have no qualifying pivot for the active POI; those cutoffs should not
     // allocate or populate an index they will never query.
     const pivots: { index: number; idm: number }[] = [];
-    for (let pivotIdx = Math.max(startIdx + 1, 1); pivotIdx < c.length - 1; pivotIdx++) {
-      const prev = c[pivotIdx - 1], pivot = c[pivotIdx], next = c[pivotIdx + 1];
-      const isIdm = direction === "LONG"
-        ? pivot.low < prev.low && pivot.low <= next.low && pivot.low > poi.ob.high
-        : pivot.high > prev.high && pivot.high >= next.high && pivot.high < poi.ob.low;
-      if (!isIdm) continue;
+    for (let pivotIdx = Math.max(startIdx + 2, 2); pivotIdx < c.length - 2; pivotIdx++) {
+      if (!isConfirmedIdmPivot(c, pivotIdx, direction, poi.ob.high, poi.ob.low)) continue;
+      const pivot = c[pivotIdx];
       const idm = direction === "LONG" ? pivot.low : pivot.high;
       if (!Number.isFinite(idm)) continue;
       const inRequiredMacroZone = macroEquilibrium == null || (direction === "LONG"
