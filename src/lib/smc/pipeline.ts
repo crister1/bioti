@@ -173,7 +173,8 @@ function tappedPOIIndex(candles: Candle[], poi: POI, tolerance: number, fromInde
   let latestTap = -1;
   for (let i = start; i < candles.length; i++) {
     const c = candles[i];
-    if (c.high >= lo && c.low <= hi) latestTap = i;
+    const tapped = poi.ob.direction === "LONG" ? c.low <= hi : c.high >= lo;
+    if (tapped) latestTap = i;
   }
   return latestTap;
 }
