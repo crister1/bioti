@@ -65,6 +65,8 @@ export interface InstitutionalSMCResult {
   sweeps: InstitutionalSweep[];
   orderBlocks: InstitutionalOrderBlock[];
   inducement: { level: number; pivotTs: number; sweptTs: number } | null;
+  poiTapTs?: number;
+  ltfConfirmationTs?: number;
   plan: InstitutionalTradePlan | null;
   authorized: boolean;
   blockedReasons: string[];
@@ -278,6 +280,8 @@ export function evaluateInstitutionalSMC(
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
     : undefined;
   let inducement: InstitutionalSMCResult["inducement"] = null;
+  let poiTapTs: number | undefined;
+  let ltfConfirmationTs: number | undefined;
   let plan: InstitutionalTradePlan | null = null;
   const blockedReasons: string[] = [];
 
@@ -310,10 +314,12 @@ export function evaluateInstitutionalSMC(
       else if (!tap) blockedReasons.push("No Order Block tap occurred after the confirmed inducement sweep.");
       else {
         inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
+        poiTapTs = tap.ts;
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
         if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
         else if (config.enforceKillzones && !inKillzone(confirmation.ts)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
         else {
+          ltfConfirmationTs = confirmation.ts;
           const entry = confirmation.close;
           const protectedAnchor = direction === "LONG" ? protectedLow?.price : protectedHigh?.price;
           const stopAnchor = protectedAnchor ?? (direction === "LONG" ? activeOb.low : activeOb.high);
@@ -362,7 +368,7 @@ export function evaluateInstitutionalSMC(
 
   return {
     trend, protectedHigh, protectedLow, pivots, weakHighs, weakLows,
-    events, sweeps, orderBlocks, inducement, plan,
+    events, sweeps, orderBlocks, inducement, poiTapTs, ltfConfirmationTs, plan,
     authorized: plan !== null && blockedReasons.length === 0,
     blockedReasons,
   };
