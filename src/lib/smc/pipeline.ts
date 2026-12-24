@@ -198,6 +198,8 @@ export interface ProcessInput {
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
+  /** Legacy optional live-bar input; ignored so strategy confirmation remains closed-candle only. */
+  formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
   /** Shared only within a backtest run; memoizes closed MTF/HTF structure calculations. */
