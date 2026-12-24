@@ -18,6 +18,11 @@ describe("live-market and executable-entry premium/discount gate", () => {
     expect(isPremiumDiscountAligned("SHORT", true, "DISCOUNT")).toBe(false);
   });
 
+  it("does not classify exact equilibrium as either discount or premium", () => {
+    expect(isPremiumDiscountAligned("LONG", true, "EQUILIBRIUM")).toBe(false);
+    expect(isPremiumDiscountAligned("SHORT", true, "EQUILIBRIUM")).toBe(false);
+  });
+
   it("uses the closed market candle zone and ignores a separate entry-side restriction", () => {
     expect(isPremiumDiscountAligned("LONG", false, "DISCOUNT")).toBe(true);
     expect(isPremiumDiscountAligned("SHORT", false, "PREMIUM")).toBe(true);
