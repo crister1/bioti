@@ -73,6 +73,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     slBufferPercent: 0.0003,
     enforceKillzones: true,
     candleDurationMs: timeframeMs(input.matrix.ltf),
+    structureCandleDurationMs: timeframeMs(input.matrix.htf),
   };
   const structureTail = structure.at(-1);
   const structureKey = `${input.symbol}|${input.matrix.name}|${structure.length}|${structure[0]?.ts ?? 0}|${structureTail?.ts ?? 0}`;
