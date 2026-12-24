@@ -25,7 +25,7 @@ export function evaluateLTFExecution(
 
   const last = ltfCandles[ltfCandles.length - 1];
   const previous = ltfCandles[ltfCandles.length - 2];
-  const poiTapped = ltfCandles.slice(-30).some((c) =>
+  const poiTapped = ltfCandles.some((c) =>
     c.low <= htfPoiHigh && c.high >= htfPoiLow);
   if (!poiTapped) {
     return {
