@@ -32,19 +32,19 @@ describe("net backtest accounting", () => {
     expect(result.profitFactor).toBe(0);
   });
 
-  it("classifies grouped outcomes by realized net R while retaining TP1-touch diagnostics", () => {
+  it("classifies grouped outcomes by realized net R for the V2 CHoCH model", () => {
     const trades = [
       trade({ ltfModel: "CHOCH_FVG", r: -0.05, outcome: "LOSS", exitReason: "BE_AFTER_TP1", tp1Touched: true }),
-      trade({ ts: 2, ltfModel: "SCOB", r: -1, outcome: "LOSS", exitReason: "SL", tp1Touched: false }),
+      trade({ ts: 2, ltfModel: "CHOCH_FVG", r: -1, outcome: "LOSS", exitReason: "SL", tp1Touched: false }),
       trade({ ts: 3, ltfModel: "CHOCH_FVG", r: 0.4, outcome: "WIN", exitReason: "TP2" }),
     ];
     const diagnostics = diagnoseBacktestTrades(trades);
     const choch = diagnostics.byLtfModel.find((item) => item.key === "CHOCH_FVG");
-    expect(diagnostics.byLtfModel[0].key).toBe("CHOCH_FVG");
-    expect(choch?.wins).toBe(0);
-    expect(scob?.losses).toBe(2);
-    expect(scob?.netR).toBeCloseTo(-1.05);
-    expect(scob?.profitFactor).toBe(0);
+    expect(diagnostics.byLtfModel).toHaveLength(1);
+    expect(choch?.wins).toBe(1);
+    expect(choch?.losses).toBe(2);
+    expect(choch?.netR).toBeCloseTo(-0.65);
+    expect(choch?.profitFactor).toBeCloseTo(0.4 / 1.05);
     expect(diagnostics.byExitReason.find((item) => item.key === "SL")?.losses).toBe(1);
     expect(diagnostics.negativeNetTrades).toHaveLength(2);
   });
