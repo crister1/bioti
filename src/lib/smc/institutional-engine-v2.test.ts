@@ -199,7 +199,7 @@ describe("institutional SMC engine v2", () => {
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100),
-      candle(7, 99, 100.5, 98.8, 100),
+      candle(7, 100, 101, 99.2, 99.5), // later opposing candle above the protected low
       candle(8, 100, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
       // This later HTF candle taps the bullish OB without invalidating it.
