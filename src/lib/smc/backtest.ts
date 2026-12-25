@@ -238,20 +238,11 @@ export interface BacktestOptions {
   step?: number;
   /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
   btc?: import("./btc-context").BTCCandles;
-  /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
-  fillWindow?: number;
-  /** @deprecated Trades are no longer force-closed by a holding window. */
-  holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
-  maxEntryDistanceAtr?: number;
   minStopDistanceAtr?: number;
   minNetTargetR?: number;
   maxFrictionShareOfTarget?: number;
-  tp1ScaleOutPct?: number;
-  requirePoiReach?: boolean;
-  /** Optional strict MTF agreement filter; omitted means MTF mismatch does not block. */
-  requireMtfAlignment?: boolean;
   /** Shared structural cache for identical historical snapshots across comparison passes. */
   structureCache?: PipelineStructureCache;
   /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
@@ -334,9 +325,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // IDM pivots and the sweep→tap lifecycle during 30-day matrix validation.
   // An explicit window remains available only for deliberate diagnostic runs.
   const window = opts.window;
-  // Retain the established 200-bar structural warm-up when no diagnostic
-  // window is supplied, but never truncate the history passed at each cutoff.
-  const firstEvaluationIndex = window ?? 200;
+  // Begin at the first evaluable closed-candle prefix. The V2 engine determines
+  // when confirmed structure exists; no arbitrary 200-bar minimum is imposed.
+  const firstEvaluationIndex = Math.max(1, window ?? 1);
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
@@ -376,8 +367,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const seenSetups = new Set<string>();
   // An HTF POI/OB can authorize one completed setup lifecycle only.
   const consumedPoiKeys = new Set<string>();
-  // Entry distance remains reported, but does not reject historical fills.
-  const maxEntryDistanceAtr = opts.maxEntryDistanceAtr ?? Infinity;
   const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
   const minNetTargetR = opts.minNetTargetR ?? 1;
   const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
@@ -411,11 +400,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
                 : undefined;
             })()
           : undefined,
-        // Reachability is proven by the fill loop below, not by a screen-distance filter.
-        // Historical reachability is evaluated by the forward fill simulation below.
-        // Keep the live scanner's proximity gate intact; only this backtest input opts out.
-        requirePoiReach: opts.requirePoiReach ?? false,
-        requireMtfAlignment: opts.requireMtfAlignment,
         assetType: opts.assetType,
         structureCache,
         profile: smcProfile,
@@ -575,12 +559,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
     const stopDistanceLtfAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
     diagnostic.entryDistanceAtr = entryDistanceAtr;
-    if (Number.isFinite(maxEntryDistanceAtr) && entryDistanceAtr > maxEntryDistanceAtr) {
-      diagnostic.status = "REJECTED_ENTRY_DISTANCE";
-      diagnostic.detail = `Entry is ${entryDistanceAtr.toFixed(2)} ATR away (limit ${maxEntryDistanceAtr})`;
-      rejectedEntryDistance++;
-      continue;
-    }
     diagnostic.stopDistanceAtr = stopDistanceAtr;
     diagnostic.stopDistanceLtfAtr = stopDistanceLtfAtr;
     diagnostic.stopAtrTimeframe = res.stopAtrTimeframe ?? matrix.ltf;
