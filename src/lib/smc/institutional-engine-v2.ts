@@ -445,9 +445,15 @@ export function evaluateInstitutionalSMC(
         const price = direction === "LONG" ? execution[i].low : execution[i].high;
         const liesInRequiredArray = rangeIsValid &&
           (direction === "LONG" ? price < equilibrium : price > equilibrium);
-        // An IDM pivot must itself form after the HTF structure candle has
-        // closed and the OB has been qualified, not merely after the OB origin.
-        if (liesInRequiredArray && execution[i].ts > activeOb.displacementTs) {
+        // IDM is an internal liquidity point on the POI-facing side:
+        // bullish IDM swing lows sit above the bullish OB; bearish IDM swing
+        // highs sit below the bearish OB. Keep the directional array filter.
+        const liesOnPoiFacingSide = direction === "LONG"
+          ? price > activeOb.high
+          : price < activeOb.low;
+        // The pivot candle must form after the confirmed HTF structure close.
+        if (liesInRequiredArray && liesOnPoiFacingSide &&
+            execution[i].ts > activeOb.displacementTs) {
           idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
         }
       }
@@ -455,7 +461,9 @@ export function evaluateInstitutionalSMC(
     let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
     for (const candidate of [...idmCandidates].reverse()) {
       // The pivot must be confirmed by its right-hand candles before its sweep.
-      const pivotConfirmedTs = execution[candidate.index + radius]?.ts ?? Infinity;
+      // Use the actual right-hand confirmation close, not the opening
+      // timestamp of the final pivot-confirming candle.
+      const pivotConfirmedTs = candidate.confirmedTs;
       const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
         (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
       if (!swept) continue;
