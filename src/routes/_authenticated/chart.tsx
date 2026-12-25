@@ -768,7 +768,7 @@ function ChartPage() {
                     const checklistRows = Object.entries(d.checklistFailures).sort((a, b) => b[1].failed - a[1].failed);
                     const coreBlockRows = Object.entries(d.coreBlockReasons ?? {}).sort((a, b) => b[1].failed - a[1].failed);
                     return <div className="mt-2 space-y-1">
-                      <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed but score below 60: {d.coreSMCPassedBelowThreshold} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
+                      <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
                       <p>Score distribution: {Object.entries(d.scoreBuckets).map(([range, count]) => `${range}: ${count}`).join(" · ")}</p>
                       <p className="font-medium text-foreground">Module pass/fail</p>
                       {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
