@@ -474,21 +474,31 @@ export function evaluateInstitutionalSMC(
     : [];
   const hasExternalRange = externalDealingRange != null &&
     externalDealingRange.high.price > externalDealingRange.low.price;
-  const overlappingRangeObs = hasExternalRange
-    ? candidateObs.filter((ob) =>
-        ob.high >= externalDealingRange!.low.price && ob.low <= externalDealingRange!.high.price)
+  // The dealing range has one structural definition:
+  // LONG  = protected LOW → opposing external HIGH liquidity.
+  // SHORT = opposing external LOW liquidity → protected HIGH.
+  // The protected boundary and TP2 boundary must be the exact same confirmed
+  // pivots; never rebuild either edge independently from internal/LTF swings.
+  const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
+    externalDealingRange.high.price > externalDealingRange.low.price &&
+    (direction === "LONG"
+      ? protectedLow?.price === externalDealingRange.low.price &&
+        rangeTp2Pivot.price === externalDealingRange.high.price
+      : direction === "SHORT" &&
+        protectedHigh?.price === externalDealingRange.high.price &&
+        rangeTp2Pivot.price === externalDealingRange.low.price);
+  // A SHORT POI must be wholly below its protected HIGH and inside the range.
+  // A LONG POI must be wholly above its protected LOW and inside the range.
+  // Do not substitute an equilibrium/midpoint test for this protected-level rule.
+  const orderedCandidateObs = rangeIsValid && externalDealingRange
+    ? candidateObs.filter((ob) => direction === "LONG"
+        ? ob.low > protectedLow!.price && ob.high < externalDealingRange!.high.price
+        : ob.high < protectedHigh!.price && ob.low > externalDealingRange!.low.price)
     : [];
-  // Only OBs overlapping the active external range and on its directional
-  // Premium/Discount side can become POIs. Keep newest-first chronology.
-  const rangeEquilibrium = hasExternalRange
-    ? externalDealingRange!.low.price +
-      0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
+  const rangeEquilibrium = rangeIsValid && externalDealingRange
+    ? externalDealingRange.low.price +
+      0.5 * (externalDealingRange.high.price - externalDealingRange.low.price)
     : NaN;
-  const orderedCandidateObs = hasExternalRange
-    ? overlappingRangeObs.filter((ob) => direction === "LONG"
-        ? (ob.high + ob.low) / 2 < rangeEquilibrium
-        : (ob.high + ob.low) / 2 > rangeEquilibrium)
-    : candidateObs;
   let activeOb: InstitutionalOrderBlock | undefined;
   let inducement: InstitutionalSMCResult["inducement"] = null;
   let poiTapTs: number | undefined;
@@ -502,21 +512,14 @@ export function evaluateInstitutionalSMC(
     blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
   } else if (!hasExternalRange) {
     blockedReasons.push("Qualified directional OBs exist, but no confirmed external dealing range is available to validate their location.");
-  } else if (!overlappingRangeObs.length) {
-    blockedReasons.push("Qualified directional OBs exist, but none overlap the active external dealing range.");
+  } else if (!hasExternalRange || !rangeIsValid) {
+    blockedReasons.push("No confirmed external dealing range anchored from the protected level to opposing external liquidity.");
   } else if (!orderedCandidateObs.length) {
     blockedReasons.push(direction === "LONG"
-      ? "Qualified OBs overlap the external range, but none are located in discount."
-      : "Qualified OBs overlap the external range, but none are located in premium.");
+      ? "No qualified LONG POI is strictly above the protected LOW and inside the external dealing range."
+      : "No qualified SHORT POI is strictly below the protected HIGH and inside the external dealing range.");
   }
   if (orderedCandidateObs.length && execution.length) {
-    const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
-      externalDealingRange.high.price > externalDealingRange.low.price &&
-      (direction === "LONG"
-        ? protectedLow?.price === externalDealingRange.low.price &&
-          rangeTp2Pivot.price === externalDealingRange.high.price
-        : protectedHigh?.price === externalDealingRange.high.price &&
-          rangeTp2Pivot.price === externalDealingRange.low.price);
     const equilibrium = rangeIsValid
       ? externalDealingRange!.low.price +
         0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
