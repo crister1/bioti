@@ -156,7 +156,7 @@ class DerivHistoryClient {
   }
 
   /** One correlated history request; rejects on timeout / drop / API error. */
-  async candles(symbolId: string, granularity: number, count: number): Promise<DerivRawCandle[]> {
+  async candles(symbolId: string, granularity: number, count: number, start?: number, end: string | number = "latest"): Promise<DerivRawCandle[]> {
     const ws = await this.socket();
     const reqId = this.nextId++;
     return new Promise<DerivRawCandle[]>((resolve, reject) => {
@@ -171,7 +171,8 @@ class DerivHistoryClient {
             ticks_history: symbolId,
             adjust_start_time: 1,
             count,
-            end: "latest",
+            end: String(end),
+            ...(start != null ? { start } : {}),
             granularity,
             style: "candles",
             req_id: reqId,
@@ -198,23 +199,46 @@ export async function fetchDerivCandles(symbol: string, timeframe: string, limit
   const id = derivSymbolId(symbol);
   const granularity = DERIV_GRANULARITY[timeframe];
   if (!id || !granularity) return [];
-  const count = Math.min(Math.max(limit, 1), 5000);
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const pageSize = 5_000;
+  const intervalSeconds = granularity;
+  const deadline = Date.now() + 90_000;
+  const byEpoch = new Map<number, DerivRawCandle>();
   const normalize = (rows: DerivRawCandle[]) =>
     rows.map(normalizeDerivCandle).sort((a, b) => a.ts - b.ts);
 
-  // Fast path: shared multiplexed socket.
+  // Deriv supports explicit start/end epoch windows. Request bounded native
+  // candle pages backwards instead of silently truncating at 5,000 bars.
+  // The shared socket correlates each page by req_id.
   if (historyFailures < 3) {
     try {
-      const candles = await historyClient.candles(id, granularity, count);
-      historyFailures = 0;
-      return normalize(candles);
+      let end: string | number = "latest";
+      for (let page = 0; page < Math.ceil(target / pageSize) + 2 && byEpoch.size < target && Date.now() < deadline; page++) {
+        const endEpoch = end === "latest" ? Math.floor(Date.now() / 1000) : Number(end);
+        const startEpoch = Math.max(0, endEpoch - pageSize * intervalSeconds);
+        const rows = await historyClient.candles(id, granularity, pageSize, startEpoch, end);
+        historyFailures = 0;
+        if (!rows.length) break;
+        for (const row of rows) byEpoch.set(Number(row.epoch), row);
+        const oldest = Math.min(...rows.map((row) => Number(row.epoch)));
+        if (!Number.isFinite(oldest) || oldest <= startEpoch) break;
+        end = oldest - 1;
+        if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (byEpoch.size > 0) {
+        if (byEpoch.size < target) console.warn("[deriv] returned partial native candle coverage", {
+          symbol, timeframe, requested: target, received: byEpoch.size,
+        });
+        return normalize([...byEpoch.values()]);
+      }
     } catch (e) {
       historyFailures++;
       console.warn("[deriv] multiplexed history failed", symbol, (e as Error).message);
     }
   }
 
-  // Degraded path: dedicated socket per request (previous behaviour).
+  // Degraded path: dedicated socket per request (legacy one-page fallback).
+  // Keep the fallback bounded; it is used only after shared-client failures.
   let ws: SocketLike | null = null;
   try {
     ws = await openDerivSocket();
@@ -248,8 +272,9 @@ export async function fetchDerivCandles(symbol: string, timeframe: string, limit
         JSON.stringify({
           ticks_history: id,
           adjust_start_time: 1,
-          count,
+          count: Math.min(target, pageSize),
           end: "latest",
+          start: Math.max(0, Math.floor(Date.now() / 1000) - Math.min(target, pageSize) * intervalSeconds),
           granularity,
           style: "candles",
         }),
