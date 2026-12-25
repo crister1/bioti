@@ -9,8 +9,10 @@ function candle(ts: number, open: number, high: number, low: number, close: numb
 
 
 function stopAnchorStructure(direction: "LONG" | "SHORT"): InstitutionalSMCResult {
-  const high: ConfirmedPivot = { index: 2, ts: 2, confirmedTs: 3, price: 110, kind: "HIGH" };
-  const low: ConfirmedPivot = { index: 6, ts: 6, confirmedTs: 7, price: 90, kind: "LOW" };
+  const highIndex = direction === "LONG" ? 8 : 6;
+  const lowIndex = direction === "LONG" ? 6 : 2;
+  const high: ConfirmedPivot = { index: highIndex, ts: highIndex, confirmedTs: highIndex + 1, price: 110, kind: "HIGH" };
+  const low: ConfirmedPivot = { index: lowIndex, ts: lowIndex, confirmedTs: lowIndex + 1, price: 90, kind: "LOW" };
   const ob: InstitutionalOrderBlock = {
     direction,
     high: direction === "LONG" ? 93 : 108,
