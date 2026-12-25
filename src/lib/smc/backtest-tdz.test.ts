@@ -133,6 +133,7 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_A,
       mode: "strict",
       candles,
+      window: 200,
       minNetTargetR: 0.9,
     });
 
@@ -142,7 +143,7 @@ describe("runBacktest setup diagnostics", () => {
 
 
 
-  it("ignores the deprecated holding window and tracks the runner through to TP2", () => {
+  it("tracks the runner through to TP2 beyond any former holding-window limit", () => {
     processSMCStreamMock.mockReset();
     const now = Date.now();
     const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
@@ -196,6 +197,7 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_C,
       mode: "strict",
       candles,
+      window: 200,
       minNetTargetR: 0.9,
     });
 
