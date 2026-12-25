@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  INSTITUTIONAL_MIN_VALIDATION_TRADES,
   INSTITUTIONAL_TARGET_WIN_RATE,
   qualifiesForInstitutionalScan,
 } from "./institutional-qualification";
@@ -22,13 +21,13 @@ const sample = (total: number, wins: number, options: { openRunners?: number; ba
 describe("institutional scanner qualification", () => {
   it("uses the established 70% win-rate gate", () => {
     expect(INSTITUTIONAL_TARGET_WIN_RATE).toBe(70);
-    expect(INSTITUTIONAL_MIN_VALIDATION_TRADES).toBe(35);
     expect(qualifiesForInstitutionalScan(sample(35, 25))).toBe(true);
     expect(qualifiesForInstitutionalScan(sample(35, 24))).toBe(false);
   });
 
-  it("requires the minimum resolved sample even when observed win rate is 100%", () => {
-    expect(qualifiesForInstitutionalScan(sample(34, 34))).toBe(false);
+  it("does not require 35 resolved trades, but rejects an empty resolved sample", () => {
+    expect(qualifiesForInstitutionalScan(sample(1, 1))).toBe(true);
+    expect(qualifiesForInstitutionalScan([])).toBe(false);
   });
 
   it("excludes partially banked trades whose runners remain open", () => {
