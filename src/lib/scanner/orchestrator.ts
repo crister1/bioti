@@ -5,7 +5,7 @@
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
  * 60-point Core SMC authorization score is consumed as-is; historical backtest results are informational only.
  */
-import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 
 export const CONFLUENCE_MIN = 60;
@@ -284,16 +284,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
                 // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
         if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
 
-        // Historical backtest statistics are display-only. They must not veto a
-        // setup already authorized by the V2 institutional engine, even if a
-        // diagnostic backtest fails on this provider snapshot.
-        let winRate = 0;
-        try {
-          const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
-          winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        } catch (error) {
-          console.warn("[scanner] historical stats unavailable; preserving V2-authorized setup", asset.symbol, matrix.name, error);
-        }
+        // Emit immediately after V2 authorization. Historical backtesting is
+        // intentionally deferred to the monitor so a CPU-heavy diagnostic pass
+        // cannot delay or effectively hide an otherwise valid live setup.
+        const winRate = 0;
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
