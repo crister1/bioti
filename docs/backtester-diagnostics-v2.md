@@ -16,7 +16,7 @@ The V2 state machine is the sole trade-authorization authority. A setup must sat
 6. Subsequent tap of that same valid OB.
 7. Closed-candle LTF CHoCH/engulfing confirmation after the tap.
 8. Structural TP2 at the exact opposing external dealing-range boundary.
-9. Gross TP2 reward of at least 3R.
+9. Stop-loss beyond the exact external-liquidity sweep wick tied to the selected OB.\n10. Gross TP2 reward of at least 3R.
 
 The protected range anchor and TP2 boundary must be the exact same confirmed external pivots used to define the dealing range. If the range or boundary is unavailable or inconsistent, no TP2 is valid and the engine cannot authorize the setup.
 
@@ -42,7 +42,7 @@ A 30-day request is limited by the provider's actual available history. Report c
 | POI distance | Diagnostic only; no ATR-distance rejection gate. |
 | MTF alignment | Optional; no mandatory alignment gate. |
 | Kill zone | Advisory only; never blocks a valid setup. |
-| Structural stop distance | Backtest quality check defaults to at least 0.5 of the matrix-routed stop ATR. |
+| Structural stop | Anchored beyond the exact external-liquidity sweep wick tied to the selected OB, never at the OB boundary. |\n| Stop distance | Backtest quality check defaults to at least 0.5 of the matrix-routed stop ATR. |
 | Gross TP2 reward | Mandatory minimum 3.00R. |
 | Net target after friction | Defaults to at least 1.00R after modeled spread and fees. |
 | Friction share | Defaults to no more than 15% of gross TP2 reward. |
