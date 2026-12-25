@@ -122,7 +122,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     ? rangeValid && fibLevel < 0.5
     : rangeValid && fibLevel > 0.5);
   const latestExecutionTs = execution.at(-1)?.ts;
-  const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
+  // A confirmed LTF shift remains valid after later closed candles. Requiring it\n  // to equal the latest candle made scanner emission depend on polling cadence:\n  // a valid armed limit disappeared as soon as one more candle closed. The\n  // engine already guarantees this timestamp follows the IDM sweep and POI tap.\n  const ltfConfirmationValid = state.ltfConfirmationTs != null &&\n    state.poiTapTs != null && state.ltfConfirmationTs >= state.poiTapTs;
   const relevantSweep = hasDirectionalBias
     ? [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
     : undefined;
@@ -145,7 +145,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const checklist = [
     { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${direction} · confirmed structural direction` },
     { key: "liq_sweep", label: !hasDirectionalBias ? "Directional Liquidity Sweep" : direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
-    { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationCurrent, detail: ltfConfirmationCurrent ? "Fresh LTF CHoCH / engulfing on the latest closed candle" : "Waiting for a fresh LTF shift after POI tap" },
+    { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationValid, detail: ltfConfirmationValid ? "Confirmed closed-candle LTF CHoCH / engulfing after POI tap" : "Waiting for a confirmed LTF shift after POI tap" },
     { key: "loading_zone", label: "Loading Zone + Inducement", passed: state.inducement != null && state.poiTapTs != null, detail: state.inducement ? `IDM ${state.inducement.level} swept before OB tap` : "Awaiting confirmed inducement sweep and subsequent OB tap" },
     { key: "premium_discount", label: !hasDirectionalBias ? "Premium/Discount Entry" : direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyondStop === 0, detail: unsweptBeyondStop ? `${unsweptBeyondStop} opposing pool(s) beyond structural stop` : "No identified weak liquidity beyond SL" },
@@ -163,7 +163,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const confirmationIndex = state.ltfConfirmationTs == null
     ? undefined
     : execution.findIndex((candle) => candle.ts === state.ltfConfirmationTs);
-  const choch = ltfConfirmationCurrent
+  const choch = ltfConfirmationValid
     ? {
         valid: true,
         validationType: "BODY_CHOCH_STRICT" as const,
@@ -269,7 +269,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
       sweepTs: state.inducement.sweptTs,
       poiTapTs: state.poiTapTs,
     } : undefined,
-    ltfTrigger: ltfConfirmationCurrent ? "CHOCH" : "NONE",
+    ltfTrigger: ltfConfirmationValid ? "CHOCH" : "NONE",
     poiOrigin: "HTF",
     liquiditySweep: {
       swept: !!relevantSweep,
