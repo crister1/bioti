@@ -59,6 +59,55 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow).toBeNull();
   });
 
+  it("derives the bullish external dealing range from the confirmed intervening HTF high and protected low", () => {
+    const candles = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 99.7),
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 104, 99, 103),
+    ];
+    const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
+    expect(result.protectedLow?.price).toBe(98.5);
+    expect(result.externalDealingRange).toEqual({
+      high: expect.objectContaining({ price: 102, kind: "HIGH" }),
+      low: expect.objectContaining({ price: 98.5, kind: "LOW" }),
+    });
+    expect(result.protectedHigh).toBeNull();
+  });
+
+  it("derives the bearish external dealing range from the confirmed protected high and intervening HTF low", () => {
+    const bullishFixture = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 99.7),
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 104, 99, 103),
+    ];
+    const candles = bullishFixture.map((bar) => ({
+      ...bar,
+      open: 200 - bar.open,
+      high: 200 - bar.low,
+      low: 200 - bar.high,
+      close: 200 - bar.close,
+    }));
+    const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
+    expect(result.protectedHigh?.price).toBe(101.5);
+    expect(result.externalDealingRange).toEqual({
+      high: expect.objectContaining({ price: 101.5, kind: "HIGH" }),
+      low: expect.objectContaining({ price: 98, kind: "LOW" }),
+    });
+    expect(result.protectedLow).toBeNull();
+  });
+
   it("rejects duplicate or out-of-order websocket candles", () => {
     const engine = new SMCInstitutionalEngine({ pivotLookback: 1 });
     engine.onCandleClose(candle(10, 5, 6, 4, 5));
