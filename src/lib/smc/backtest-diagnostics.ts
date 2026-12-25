@@ -10,7 +10,7 @@ export interface TradeGroupStats {
   avgR: number;
   profitFactor: number;
   stopLosses: number;
-  tp1Exits: number;
+  tp1Partials: number;
   tp2Exits: number;
 }
 
@@ -50,7 +50,7 @@ function groupStats(trades: BacktestTrade[], keyOf: (trade: BacktestTrade) => st
       avgR: bucket.length ? netR / bucket.length : 0,
       profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
       stopLosses: bucket.filter((t) => t.exitReason === "SL").length,
-      tp1Exits: bucket.filter((t) => t.exitReason === "TP1").length,
+      tp1Partials: bucket.filter((t) => t.exitReason === "TP1").length,
       tp2Exits: bucket.filter((t) => t.exitReason === "TP2").length,
     };
   }).sort((a, b) => b.netR - a.netR);
