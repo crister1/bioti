@@ -415,24 +415,20 @@ export function evaluateInstitutionalSMC(
     }
   }
   const direction: Direction | null = trend === 1 ? "LONG" : trend === -1 ? "SHORT" : null;
-  // Select the directional TP2 liquidity pivot once, then use that exact pivot
-  // as the external dealing-range boundary. The latest closed execution close
-  // is the eventual entry close when a fresh LTF confirmation is valid.
-  const rangeReferencePrice = execution.at(-1)?.close;
-  const rangeTp2Candidates = direction && Number.isFinite(rangeReferencePrice)
-    ? (direction === "LONG"
-        ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])]
-            .filter((p) => p.price > rangeReferencePrice! && p.confirmedTs <= execution.at(-1)!.ts + config.candleDurationMs)
-        : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])]
-            .filter((p) => p.price < rangeReferencePrice! && p.confirmedTs <= execution.at(-1)!.ts + config.candleDurationMs))
-    : [];
-  const rangeTp2Pivot = rangeTp2Candidates.sort((a, b) =>
-    direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
-  if (direction === "LONG" && protectedLow && rangeTp2Pivot) {
-    externalDealingRange = { high: rangeTp2Pivot, low: protectedLow };
-  } else if (direction === "SHORT" && protectedHigh && rangeTp2Pivot) {
-    externalDealingRange = { high: protectedHigh, low: rangeTp2Pivot };
-  }
+  // TP2 is not independently selected from nearby liquidity. It is the
+  // directional external boundary of the already-confirmed dealing range.
+  // Without that range and its matching protected anchor, there is no TP2.
+  const rangeTp2Pivot = direction === "LONG" && externalDealingRange &&
+      protectedLow?.price === externalDealingRange.low.price &&
+      externalDealingRange.high.kind === "HIGH" &&
+      externalDealingRange.high.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
+    ? externalDealingRange.high
+    : direction === "SHORT" && externalDealingRange &&
+        protectedHigh?.price === externalDealingRange.high.price &&
+        externalDealingRange.low.kind === "LOW" &&
+        externalDealingRange.low.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
+      ? externalDealingRange.low
+      : null;
   const activeOb = direction
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
     : undefined;
