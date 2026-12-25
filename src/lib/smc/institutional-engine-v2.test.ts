@@ -67,9 +67,9 @@ describe("institutional SMC engine v2", () => {
       candle(3, 100, 101, 99.8, 100.5),
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.5, 100.3, 101),
-      candle(6, 100.5, 101, 98.5, 99.7),
-      candle(7, 99, 100.5, 98.8, 99.5),
-      candle(8, 100, 104, 99, 103),
+      candle(6, 100.5, 101, 98.5, 100),
+      candle(7, 100, 101, 99.2, 99.5), // later opposing candle; OB must sit above protected low
+      candle(8, 102, 104, 102, 103),
     ];
     const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
     expect(result.protectedLow?.price).toBe(98.5);
@@ -161,8 +161,8 @@ describe("institutional SMC engine v2", () => {
       candle(4, 101, 102, 100.2, 101.5), // intervening swing high
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100), // SSL sweep + bearish OB origin; close reclaims prior low
-      candle(7, 99, 100.5, 98.8, 100),
-      candle(8, 100, 103.5, 102, 103),  // bullish FVG; confirms protected low
+      candle(7, 100, 101, 99.2, 99.5), // bearish OB origin above protected low
+      candle(8, 102, 103.5, 102, 103),  // bullish FVG; confirms protected low
       candle(9, 103, 106, 102.5, 105),   // BOS closes above external swing high
     ];
 
@@ -179,14 +179,15 @@ describe("institutional SMC engine v2", () => {
     expect(result.orderBlocks).toHaveLength(1);
     expect(result.orderBlocks[0]).toMatchObject({
       direction: "LONG",
-      ts: 6,
-      high: 101.5,
-      low: 98.5,
+      ts: 7,
+      high: 101,
+      low: 99.2,
       mitigated: false,
       displacementTs: 13,
     });
-    // The bullish POI's distal edge is anchored at the protected HTF low.
-    expect(result.protectedLow?.price).toBe(result.orderBlocks[0].low);
+    // LONG POI must be strictly above the protected LOW, not equal to it.
+    expect(result.protectedLow?.price).toBe(98.5);
+    expect(result.orderBlocks[0].low).toBeGreaterThan(result.protectedLow!.price);
   });
 
   it("does not authorize a previously mitigated HTF order block as a fresh POI", () => {
@@ -198,8 +199,8 @@ describe("institutional SMC engine v2", () => {
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100),
-      candle(7, 99, 100.5, 98.8, 100),
-      candle(8, 100, 103.5, 102, 103),
+      candle(7, 100, 101, 99.2, 99.5), // later opposing candle above the protected low
+      candle(8, 102, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
       // This later HTF candle taps the bullish OB without invalidating it.
       candle(14, 101.2, 102, 101, 101.5),
@@ -226,8 +227,8 @@ describe("institutional SMC engine v2", () => {
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100),
-      candle(7, 99, 100.5, 98.8, 100),
-      candle(8, 100, 103.5, 102, 103),
+      candle(7, 100, 101, 99.2, 99.5), // opposing candle for the mirrored SHORT OB
+      candle(8, 102, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
       candle(10, 100, 100.5, 97, 98), // close completely below bullish OB low
     ];
@@ -250,8 +251,8 @@ describe("institutional SMC engine v2", () => {
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100),
-      candle(7, 99, 100.5, 98.8, 100),
-      candle(8, 100, 103.5, 102, 103),
+      candle(7, 100, 101, 99.2, 99.5), // mirrors to bullish opposing candle for SHORT OB
+      candle(8, 102, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
     ];
     const bearishFixture = bullishFixture.map((bar) => ({
@@ -274,13 +275,15 @@ describe("institutional SMC engine v2", () => {
     expect(valid.orderBlocks).toHaveLength(1);
     expect(valid.orderBlocks[0]).toMatchObject({
       direction: "SHORT",
-      ts: 6,
-      high: 101.5,
-      low: 98.5,
+      ts: 7,
+      high: 100.8,
+      low: 99,
       mitigated: false,
       displacementTs: 13,
     });
-    expect(valid.protectedHigh?.price).toBe(valid.orderBlocks[0].high);
+    // SHORT POI must be strictly below the protected HIGH, not equal to it.
+    expect(valid.protectedHigh?.price).toBe(101.5);
+    expect(valid.orderBlocks[0].high).toBeLessThan(valid.protectedHigh!.price);
 
     const invalidatedCandles = [
       ...bearishFixture,
@@ -304,7 +307,7 @@ describe("institutional SMC engine v2", () => {
       candle(5, 101.5, 101.8, 100.3, 101),
       candle(6, 101, 101.5, 98.5, 100),
       candle(7, 99, 100.5, 98.8, 100),
-      candle(8, 100, 103.5, 102, 103),
+      candle(8, 102, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
     ];
     // The HTF BOS candle opens at 9 and closes at 13. The swing low at 10
