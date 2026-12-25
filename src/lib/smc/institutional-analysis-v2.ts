@@ -135,10 +135,10 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   });
   const checklist = [
     { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${direction} · confirmed structural direction` },
-    { key: "liq_sweep", label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
+    { key: "liq_sweep", label: !hasDirectionalBias ? "Directional Liquidity Sweep" : direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
     { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationCurrent, detail: ltfConfirmationCurrent ? "Fresh LTF CHoCH / engulfing on the latest closed candle" : "Waiting for a fresh LTF shift after POI tap" },
     { key: "loading_zone", label: "Loading Zone + Inducement", passed: state.inducement != null && state.poiTapTs != null, detail: state.inducement ? `IDM ${state.inducement.level} swept before OB tap` : "Awaiting confirmed inducement sweep and subsequent OB tap" },
-    { key: "premium_discount", label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
+    { key: "premium_discount", label: !hasDirectionalBias ? "Premium/Discount Entry" : direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyondStop === 0, detail: unsweptBeyondStop ? `${unsweptBeyondStop} opposing pool(s) beyond structural stop` : "No identified weak liquidity beyond SL" },
   ];
   const poi = {
