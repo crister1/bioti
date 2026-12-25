@@ -233,8 +233,8 @@ export interface AnalysisResult {
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
-  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
-  setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
+  setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
+  setupState?: "AWAITING_LTF_CONFIRMATION" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
   ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
   /** Exact selected POI source used for this signal. */
@@ -262,7 +262,7 @@ export interface AnalysisResult {
     candle1Ts?: number;
     candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
   };
-  /** Setup 2 chronology captured from the active HTF protected level and its eligible raid. */
+  /** V2 Setup 1 IDM → sweep → subsequent POI-tap lifecycle. */
   setup1Lifecycle?: {
     idm?: number;
     idmTf?: string;
@@ -270,13 +270,7 @@ export interface AnalysisResult {
     sweepTs?: number;
     poiTapTs?: number;
   };
-  setup2?: {
-    protectedLevel?: number;
-    protectedLevelTs?: number;
-    raidTs?: number;
-    raidExtreme?: number;
-    raidCandle?: { ts: number; open: number; high: number; low: number; close: number };
-  };
+
   protectedLow?: number;
   protectedHigh?: number;
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
