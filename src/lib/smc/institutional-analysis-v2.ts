@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Direction } from "./types";
 import type { ProcessInput } from "./pipeline";
 import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institutional-engine-v2";
-import { hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick, scoreConfluence } from "./confluence";
+import { scoreConfluence } from "./confluence";
 import { fibLevel as calculateFibLevel, fibZone as classifyFibZone } from "./fib";
 import { atr } from "./atr";
 
@@ -30,32 +30,6 @@ function nearestAbove(values: number[], price: number): number {
 }
 function nearestBelow(values: number[], price: number): number {
   return values.filter((value) => Number.isFinite(value) && value < price).sort((a, b) => b - a)[0] ?? price;
-}
-
-function confluenceChecks(
-  structure: Candle[],
-  execution: Candle[],
-  state: InstitutionalSMCResult,
-  direction: Direction,
-  entry: number,
-): { sd: boolean; crt: boolean; breakout: boolean; horizontal: boolean } {
-  const ob = state.orderBlocks.filter((candidate) => candidate.direction === direction && !candidate.invalidated).at(-1);
-  const sd = !!ob && isVolumeBackedSupplyDemandWick(structure, ob.index, direction, 1.5);
-  const tapIndex = state.poiTapTs == null ? -1 : execution.findIndex((c) => c.ts === state.poiTapTs);
-  const crt = tapIndex >= 0 && hasPostTapCRTRecovery(execution, direction, tapIndex, 8);
-  const lastEvent = [...state.events].reverse().find((event) => event.direction === direction);
-  const ltfEventIndex = lastEvent
-    ? execution.findIndex((c) => c.ts >= lastEvent.ts)
-    : -1;
-  const breakout = lastEvent != null && ltfEventIndex >= 0
-    ? hasStructuralBreakoutRetest(execution, direction, lastEvent.level, ltfEventIndex, Math.max(Math.abs(lastEvent.level) * 0.0001, 1e-8))
-    : false;
-  const targets = direction === "LONG"
-    ? state.weakLows.map((pivot) => pivot.price).filter((price) => price < entry)
-    : state.weakHighs.map((pivot) => pivot.price).filter((price) => price > entry);
-  const protectedLevel = direction === "LONG" ? state.protectedLow?.price : state.protectedHigh?.price;
-  const horizontal = hasHorizontalSR(execution, [...targets, ...(protectedLevel != null ? [protectedLevel] : [])], protectedLevel, Math.max(Math.abs(entry) * 0.0001, 1e-8));
-  return { sd, crt, breakout, horizontal };
 }
 
 /**
@@ -132,13 +106,16 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
   const signalTime = (state.ltfConfirmationTs ?? last.ts) + timeframeMs(input.matrix.ltf);
   const killzone = killzoneAt(signalTime);
-  const checks = confluenceChecks(structure, execution, state, direction, entry);
+  // The upgraded institutional engine is the sole strategy authority.
+  // Legacy S&D, CRT, breakout/retest and horizontal-SR detectors are deliberately
+  // disconnected from the live analysis path; they cannot influence trade state
+  // or advisory scoring. Keep the shared score shape for UI compatibility.
   const confluence = scoreConfluence({
     coreSMCValid: state.authorized,
-    sdVolumeBacked: checks.sd,
-    crtVelocity: checks.crt,
-    breakoutRetest: checks.breakout,
-    horizontalSR: checks.horizontal,
+    sdVolumeBacked: false,
+    crtVelocity: false,
+    breakoutRetest: false,
+    horizontalSR: false,
   });
   const checklist = [
     { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${direction} · confirmed structural direction` },
