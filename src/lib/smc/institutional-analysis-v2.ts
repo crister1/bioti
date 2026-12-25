@@ -86,6 +86,14 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
       (direction === "LONG"
         ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
         : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price));
+  const selectedSweep = state.plan?.sweptLiquidity ?? (activeOb
+    ? state.sweeps.find((sweep) =>
+        sweep.index === activeOb.sweepIndex &&
+        sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
+    : undefined);
+  const stopBuffer = selectedSweep
+    ? Math.abs(selectedSweep.wick) * engineConfig.slBufferPercent
+    : 0;
   const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
   const stopLoss = state.plan?.stopLoss ?? (selectedSweep
     ? direction === "LONG" ? selectedSweep.wick - stopBuffer : selectedSweep.wick + stopBuffer
@@ -113,14 +121,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     : rangeValid && fibLevel > 0.5;
   const latestExecutionTs = execution.at(-1)?.ts;
   const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
-  const selectedSweep = state.plan?.sweptLiquidity ?? (activeOb
-    ? state.sweeps.find((sweep) =>
-        sweep.index === activeOb!.sweepIndex &&
-        sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
-    : undefined);
   const relevantSweep = selectedSweep ?? [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
-  const stopAnchor = selectedSweep?.wick;
-  const stopBuffer = stopAnchor == null ? 0 : Math.abs(stopAnchor) * engineConfig.slBufferPercent;
   const protectedPivot = direction === "LONG" ? state.protectedLow : state.protectedHigh;
   const stopBeyondProtectedLevel = protectedPivot
     ? direction === "LONG" ? stopLoss < protectedPivot.price : stopLoss > protectedPivot.price
