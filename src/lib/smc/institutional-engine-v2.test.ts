@@ -202,7 +202,7 @@ describe("institutional SMC engine v2", () => {
       candle(8, 100, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
       // This later HTF candle taps the bullish OB without invalidating it.
-      candle(10, 101.2, 102, 101, 101.5),
+      candle(14, 101.2, 102, 101, 101.5),
     ];
 
     const result = evaluateInstitutionalSMC(candles, candles, {
