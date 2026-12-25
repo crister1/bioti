@@ -108,6 +108,37 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow).toBeNull();
   });
 
+  it("does not manufacture a new CHoCH dealing range from unrelated internal pivots", () => {
+    const candles = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 100),
+      candle(7, 100, 101, 99.2, 99.5),
+      candle(8, 102, 104, 102, 103), // bullish external BOS
+      candle(9, 103, 105, 99.5, 100), // prevents the BOS candle high becoming a later pivot
+      candle(10, 100, 102, 99.5, 101),
+      candle(11, 101, 103, 100, 102), // unrelated internal swing high
+      candle(12, 102, 101.5, 99, 100),
+      candle(13, 100, 100.5, 98, 99), // unrelated internal swing low
+      candle(14, 99, 99.5, 98.2, 98.4), // CHoCH below protected low; no BSL sweep anchor
+    ];
+
+    const result = evaluateInstitutionalSMC(candles, candles, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+    });
+
+    expect(result.events.some((event) =>
+      event.kind === "CHoCH" && event.direction === "SHORT"
+    )).toBe(true);
+    expect(result.protectedHigh).toBeNull();
+    expect(result.externalDealingRange).toBeNull();
+  });
+
   it("extends a bearish external dealing range using a newly confirmed HTF lower low", () => {
     const base = [
       candle(0, 102, 104, 101, 103),
