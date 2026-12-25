@@ -3,14 +3,12 @@
  *
  * Streams validated setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
- * 60-point Core SMC authorization score is consumed as-is; the backtest qualification is applied separately.
+ * 60-point Core SMC authorization score is consumed as-is; historical backtest results are informational only.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
-import { INSTITUTIONAL_TARGET_WIN_RATE, qualifiesForInstitutionalScan } from "./institutional-qualification";
 
 export const CONFLUENCE_MIN = 60;
-export const WIN_RATE_MIN = INSTITUTIONAL_TARGET_WIN_RATE;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
@@ -181,7 +179,7 @@ export interface ScanOptions {
 
 
 /**
- * Async generator: yields each validated setup the instant it clears the backtest gate.
+ * Async generator: yields each setup as soon as V2 confirms institutional authorization.
  */
 export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent> {
   const { pairs, mode, volumeMultiplier } = opts;
@@ -270,13 +268,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
                 // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
         if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
 
-        // Same mode, same matrix, same candles — evaluated on 3,000 bars with deep HTF history.
+        // Historical backtest statistics are display-only. They must not veto a
+        // setup already authorized by the V2 institutional engine.
         const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
-        // Require the configured same-matrix/mode validation sample to meet the
-        // observed win-rate, positive-expectancy and profit-factor gates.
-        // A TP1 touch with negative realized R is a loss, never a scanner win.
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (!qualifiesForInstitutionalScan(bt.trades)) { share(false); continue; }
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
