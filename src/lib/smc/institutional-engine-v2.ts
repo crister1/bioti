@@ -627,7 +627,9 @@ export function evaluateInstitutionalSMC(
       else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
       else {
         ltfConfirmationTs = confirmation.ts;
-        const entry = confirmation.close;
+        // Confirmation arms a resting OB-midpoint limit; it is not a market fill.
+        // Risk, premium/discount qualification and 3R are measured from this limit.
+        const entry = (activeOb.high + activeOb.low) / 2;
         // Stop risk belongs beyond the exact external-liquidity wick that
         // anchored this OB's displacement leg, not at the OB boundary.
         const sweptLiquidity = sweeps.find((sweep) =>
