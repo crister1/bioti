@@ -391,17 +391,7 @@ export function evaluateInstitutionalSMC(
 
         if (qualifiedOriginIndex >= 0) {
           const origin = candles[qualifiedOriginIndex];
-          // A bullish POI must contain the confirmed protected HTF low;
-          // an otherwise valid displacement origin elsewhere is not the
-          // protected-level POI required for this setup.
-          const anchoredAtProtectedLevel = event.direction === "LONG"
-            ? protectedLow != null &&
-              origin.low <= protectedLow.price &&
-              protectedLow.price <= origin.high
-            : protectedHigh != null &&
-              origin.low <= protectedHigh.price &&
-              protectedHigh.price <= origin.high;
-          if (anchoredAtProtectedLevel) orderBlocks.push({
+          orderBlocks.push({
             direction: event.direction,
             high: origin.high,
             low: origin.low,
@@ -428,7 +418,7 @@ export function evaluateInstitutionalSMC(
           continue;
         }
         if (ob.invalidated) continue;
-        if (i > ob.index && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
+        if (current.ts > ob.displacementTs && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
       }
     }
   }
@@ -498,24 +488,18 @@ export function evaluateInstitutionalSMC(
       }
     }
     let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
-    // The first confirmed swing entering the required HTF array and remaining
-    // on the POI-facing side is the IDM. Do not skip it in favor of a later
-    // swing merely because the later swing has a more convenient sweep/tap.
-    const firstCandidate = idmCandidates[0];
-    if (firstCandidate) {
-      // The pivot must be confirmed by its right-hand candles before its sweep.
-      // Use the actual right-hand confirmation close, not the opening
-      // timestamp of the final pivot-confirming candle.
-      const pivotConfirmedTs = firstCandidate.confirmedTs;
+    for (const candidate of idmCandidates) {
+      const pivotConfirmedTs = candidate.confirmedTs;
       const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
-        (direction === "LONG" ? c.low < firstCandidate.price : c.high > firstCandidate.price));
-      if (swept) {
-        const touchedBeforeSweep = postOb.some((c) =>
-          c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-        if (!touchedBeforeSweep) {
-          const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-          if (tap) selectedLifecycle = { idm: firstCandidate, swept, tap };
-        }
+        (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
+      if (!swept) continue;
+      const touchedBeforeSweep = postOb.some((c) =>
+        c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+      if (touchedBeforeSweep) continue;
+      const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+      if (tap) {
+        selectedLifecycle = { idm: candidate, swept, tap };
+        break;
       }
     }
     if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
