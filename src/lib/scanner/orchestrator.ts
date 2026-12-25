@@ -285,9 +285,15 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
 
         // Historical backtest statistics are display-only. They must not veto a
-        // setup already authorized by the V2 institutional engine.
-        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
-        const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+        // setup already authorized by the V2 institutional engine, even if a
+        // diagnostic backtest fails on this provider snapshot.
+        let winRate = 0;
+        try {
+          const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
+          winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+        } catch (error) {
+          console.warn("[scanner] historical stats unavailable; preserving V2-authorized setup", asset.symbol, matrix.name, error);
+        }
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
