@@ -172,6 +172,8 @@ describe("institutional SMC engine v2", () => {
 
     expect(result.trend).toBe(-1);
     expect(result.protectedHigh?.price).toBe(101.5);
+    // The newly extended external LOW is not a Protected Low.
+    expect(result.protectedLow).toBeNull();
     expect(result.externalDealingRange).toEqual({
       high: expect.objectContaining({ price: 101.5, kind: "HIGH" }),
       low: expect.objectContaining({
