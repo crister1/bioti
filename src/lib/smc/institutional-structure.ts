@@ -2,27 +2,7 @@
  * Shared structural primitives for the active institutional V2 pipeline.
  * These validate raid/reclaim/BOS chronology; V2 remains the trade-authorization authority.
  */
-import type { Candle, Direction } from "./types";
-
-/** Price-scaled pip: EURUSD 1.08 → 0.0001, USDJPY 150 → 0.01, XAU 2400 → 0.1, BTC 60k → 1. */
-export function pipSize(price: number): number {
-  if (!(price > 0) || !Number.isFinite(price)) return 0.0001;
-  return Math.pow(10, Math.floor(Math.log10(price)) - 4);
-}
-
-/** IDM sweep = wick strictly beyond the pivot by at least 0.1 pip. Equal-level touches fail. */
-export function idmSwept(pivot: number, wickExtreme: number, direction: Direction, pip: number): boolean {
-  const tol = 0.1 * pip;
-  const epsilon = Number.EPSILON * Math.max(1, Math.abs(pivot), Math.abs(wickExtreme), tol) * 4;
-  // LONG setups sweep an IDM low (wick below); SHORT setups sweep an IDM high (wick above).
-  return direction === "LONG"
-    ? pivot - wickExtreme >= tol - epsilon
-    : wickExtreme - pivot >= tol - epsilon;
-}
-
-// ---------------------------------------------------------------------------------------
-// Protected High / Protected Low validation
-// ---------------------------------------------------------------------------------------
+import type { Candle } from "./types";
 
 export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
 export interface StructuralLevel {
@@ -33,7 +13,7 @@ export interface StructuralLevel {
   bosTs?: number;
   side: "LOW" | "HIGH";
   tag: StructuralTag;
-  /** Every non-protected swing is an IDM target usable by Setup 1. */
+  /** Marks whether this level is protected structure or engineered liquidity. */
   idmTarget: boolean;
 }
 
