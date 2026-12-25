@@ -3,7 +3,6 @@ import { createPipelineStructureCache, processSMCStream, type PipelineStructureC
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
-import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1" | "TIMEOUT";
@@ -180,7 +179,6 @@ export interface BacktestResult {
   /** Candles scored by the full checklist. */
   signalsScored: number;
   /** Historical candles skipped because no observed dealing range could be established. */
-  skippedDealingRangeCandles?: number;
   /** Scored candles that passed the Core SMC 35-point gate and execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -365,7 +363,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
-  let skippedDealingRangeCandles = 0;
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
@@ -440,14 +437,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         structureCache,
         profile: smcProfile,
       });
-    } catch (error) {
-      // This is an expected data-coverage condition, not a broken strategy calculation.
-      // Skip only this historical cutoff and keep evaluating the remaining real candles.
-      if (error instanceof DealingRangeUnavailableError) {
-        skippedDealingRangeCandles++;
-        continue;
-      }
-      throw error;
     }
     // Count only successful pipeline evaluations; unavailable ranges are skipped, not scored.
     scored++;
@@ -830,7 +819,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     signalsScored: scored,
-    skippedDealingRangeCandles,
+
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     noFillSetups: noFill,
