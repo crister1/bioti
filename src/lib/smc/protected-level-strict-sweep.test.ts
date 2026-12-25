@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sweepsLiquidityPool } from "./institutional";
+import { sweepsLiquidityPool } from "./institutional-structure";
 
 describe("strict liquidity-pool sweep threshold", () => {
   it("requires a LOW wick to extend beyond the pool by the full tolerance", () => {
