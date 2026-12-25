@@ -13,10 +13,6 @@ export interface ProcessInput {
   mtfCandles?: Candle[];
   htfCandles?: Candle[];
   volumeMultiplier?: number;
-  /** MTF agreement is optional and is not an institutional authorization gate. */
-  requireMtfAlignment?: boolean;
-  /** Retained for caller compatibility; POI distance is not an eligibility rule. */
-  requirePoiReach?: boolean;
   /** Closed BTC context, when available for an eligible altcoin. */
   btc?: BTCCandles;
   assetType?: string;
