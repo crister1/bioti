@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SMCInstitutionalEngine, evaluateInstitutionalSMC } from "./institutional-engine-v2";
+import { SMCInstitutionalEngine, evaluateInstitutionalSMC, evaluateRestingLimitLifecycle } from "./institutional-engine-v2";
 import type { Candle } from "./types";
 import type { ConfirmedPivot, InstitutionalOrderBlock, InstitutionalSMCResult, InstitutionalSweep } from "./institutional-engine-v2";
 
@@ -50,6 +50,39 @@ function stopAnchorStructure(direction: "LONG" | "SHORT"): InstitutionalSMCResul
     blockedReasons: [],
   };
 }
+
+describe("shared resting limit lifecycle", () => {
+  it("keeps an untouched limit armed until a later closed candle reaches entry", () => {
+    const result = evaluateRestingLimitLifecycle([
+      candle(1, 105, 106, 104, 105),
+      candle(2, 103, 104, 102, 103),
+    ], "LONG", 100, 90, 102, 98);
+    expect(result).toEqual({ status: "ARMED" });
+  });
+
+  it("fills only when a later candle touches the resting entry", () => {
+    const result = evaluateRestingLimitLifecycle([
+      candle(2, 103, 104, 99, 101),
+    ], "LONG", 100, 90, 102, 98);
+    expect(result).toMatchObject({ status: "FILLED", fillTs: 2, fillIndex: 0 });
+  });
+
+  it("cancels when the source order block invalidates before entry", () => {
+    const result = evaluateRestingLimitLifecycle([
+      candle(2, 99, 100, 95, 97),
+    ], "LONG", 100, 90, 102, 98);
+    expect(result).toMatchObject({ status: "CANCELLED" });
+    expect(result.reason).toMatch(/order block invalidated/);
+  });
+
+  it("cancels an ambiguous candle that spans both entry and stop", () => {
+    const result = evaluateRestingLimitLifecycle([
+      candle(2, 100, 101, 89, 99),
+    ], "LONG", 100, 90, 102, 98);
+    expect(result).toMatchObject({ status: "CANCELLED" });
+    expect(result.reason).toMatch(/Ambiguous OHLC path/);
+  });
+});
 
 describe("institutional SMC engine v2", () => {
   it("does not authorize a trade without confirmed structure, OB, inducement and execution", () => {
