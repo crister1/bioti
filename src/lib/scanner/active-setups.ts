@@ -38,7 +38,10 @@ export async function listActiveSetups(mode?: string): Promise<ActiveSetupRow[]>
   if (mode) q = q.eq("mode", mode);
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []).map((r) => toRow(r as Record<string, unknown>));
+  return (data ?? [])
+    // Retire pre-V2 SCOB rows instead of reclassifying them as confirmed signals.
+    .filter((r) => r.phase == null || r.phase === "CONFIRMED")
+    .map((r) => toRow(r as Record<string, unknown>));
 }
 
 /** Upsert on the existing setup identity key — duplicates are impossible. */
