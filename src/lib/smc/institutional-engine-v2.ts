@@ -53,6 +53,27 @@ export interface InstitutionalSweep {
   ts: number;
 }
 
+export interface RestingLimitLifecycle {
+  status: "ARMED" | "FILLED" | "CANCELLED";
+  fillTs?: number;
+  fillIndex?: number;
+  reason?: string;
+}
+
+/** Shared closed-candle order lifecycle used by live engine and backtest. */
+export function evaluateRestingLimitLifecycle(candles: Candle[], direction: Direction, entry: number, stopLoss: number, obHigh: number, obLow: number): RestingLimitLifecycle {
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (direction === "LONG" ? c.close < obLow : c.close > obHigh) return { status: "CANCELLED", reason: "Selected order block invalidated by a closed candle before the limit entry filled." };
+    if (direction === "LONG" ? c.close <= stopLoss : c.close >= stopLoss) return { status: "CANCELLED", reason: "Structural stop invalidated by a closed candle before the limit entry filled." };
+    const entryTouched = c.low <= entry && c.high >= entry;
+    const stopTouched = direction === "LONG" ? c.low <= stopLoss : c.high >= stopLoss;
+    if (entryTouched && stopTouched) return { status: "CANCELLED", reason: "Ambiguous OHLC path crossed both resting entry and stop; conservatively cancelled." };
+    if (entryTouched) return { status: "FILLED", fillTs: c.ts, fillIndex: i };
+  }
+  return { status: "ARMED" };
+}
+
 export interface InstitutionalTradePlan {
   direction: Direction;
   entry: number;
