@@ -169,6 +169,7 @@ describe("institutional SMC engine v2", () => {
     const result = evaluateInstitutionalSMC(candles, candles, {
       pivotLookback: 1,
       enforceKillzones: false,
+      structureCandleDurationMs: 4,
     });
 
     expect(result.events.some((event) =>
@@ -181,8 +182,47 @@ describe("institutional SMC engine v2", () => {
       ts: 6,
       high: 101.5,
       low: 98.5,
-      displacementTs: 9,
+      displacementTs: 13,
     });
+  });
+
+  it("does not count an IDM pivot formed before the HTF BOS candle closes", () => {
+    const structure = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 100),
+      candle(7, 99, 100.5, 98.8, 100),
+      candle(8, 100, 103.5, 102, 103),
+      candle(9, 103, 106, 102.5, 105),
+    ];
+    // The HTF BOS candle opens at 9 and closes at 13. The swing low at 10
+    // forms before that close, then is swept at 14 and followed by an OB tap.
+    const execution = [
+      candle(8, 103, 104, 102, 103),
+      candle(9, 103, 104, 102.5, 103.5),
+      candle(10, 103, 103.5, 101.6, 102),
+      candle(11, 102, 103, 102, 102.5),
+      candle(12, 102.5, 104, 102.2, 103.5),
+      candle(13, 103.5, 104, 102.5, 103),
+      candle(14, 103, 103.5, 101.55, 102),
+      candle(15, 102, 102.2, 101.4, 101.6),
+      candle(16, 101.4, 103, 101.6, 102.8),
+    ];
+
+    const result = evaluateInstitutionalSMC(structure, execution, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      candleDurationMs: 1,
+      structureCandleDurationMs: 4,
+    });
+
+    expect(result.orderBlocks[0]?.displacementTs).toBe(13);
+    expect(result.inducement).toBeNull();
+    expect(result.poiTapTs).toBeUndefined();
   });
 
   it("rejects duplicate or out-of-order websocket candles", () => {
