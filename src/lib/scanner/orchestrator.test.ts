@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildSharedScanCacheKey } from "./orchestrator";
+import { buildSharedScanCacheKey, CONFLUENCE_MIN } from "./orchestrator";
+
+describe("scanner authorization thresholds", () => {
+  it("matches the Core SMC score required for scanner confirmation", () => {
+    expect(CONFLUENCE_MIN).toBe(60);
+  });
+});
 
 describe("buildSharedScanCacheKey", () => {
   const base = {
