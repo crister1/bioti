@@ -67,9 +67,9 @@ describe("institutional SMC engine v2", () => {
       candle(3, 100, 101, 99.8, 100.5),
       candle(4, 101, 102, 100.2, 101.5),
       candle(5, 101.5, 101.5, 100.3, 101),
-      candle(6, 100.5, 101, 98.5, 99.7),
-      candle(7, 99, 100.5, 98.8, 99.5),
-      candle(8, 100, 104, 99, 103),
+      candle(6, 100.5, 101, 98.5, 100),
+      candle(7, 100, 101, 99.2, 99.5), // later opposing candle; OB must sit above protected low
+      candle(8, 100, 104, 102, 103),
     ];
     const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
     expect(result.protectedLow?.price).toBe(98.5);
@@ -179,14 +179,15 @@ describe("institutional SMC engine v2", () => {
     expect(result.orderBlocks).toHaveLength(1);
     expect(result.orderBlocks[0]).toMatchObject({
       direction: "LONG",
-      ts: 6,
-      high: 101.5,
-      low: 98.5,
+      ts: 7,
+      high: 101,
+      low: 99.2,
       mitigated: false,
       displacementTs: 13,
     });
-    // The bullish POI's distal edge is anchored at the protected HTF low.
-    expect(result.protectedLow?.price).toBe(result.orderBlocks[0].low);
+    // LONG POI must be strictly above the protected LOW, not equal to it.
+    expect(result.protectedLow?.price).toBe(98.5);
+    expect(result.orderBlocks[0].low).toBeGreaterThan(result.protectedLow!.price);
   });
 
   it("does not authorize a previously mitigated HTF order block as a fresh POI", () => {
@@ -274,13 +275,15 @@ describe("institutional SMC engine v2", () => {
     expect(valid.orderBlocks).toHaveLength(1);
     expect(valid.orderBlocks[0]).toMatchObject({
       direction: "SHORT",
-      ts: 6,
-      high: 101.5,
-      low: 98.5,
+      ts: 7,
+      high: 100.8,
+      low: 99,
       mitigated: false,
       displacementTs: 13,
     });
-    expect(valid.protectedHigh?.price).toBe(valid.orderBlocks[0].high);
+    // SHORT POI must be strictly below the protected HIGH, not equal to it.
+    expect(valid.protectedHigh?.price).toBe(101.5);
+    expect(valid.orderBlocks[0].high).toBeLessThan(valid.protectedHigh!.price);
 
     const invalidatedCandles = [
       ...bearishFixture,
