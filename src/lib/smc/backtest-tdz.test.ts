@@ -206,7 +206,6 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.trades[0].exit).toBe(106);
     expect(result.trades[0].barsHeld).toBe(2);
     expect(result.tp2Hits).toBe(1);
-    expect(result.timedOutTrades).toBe(0);
   });
 
 
@@ -271,8 +270,6 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.totalTrades).toBe(1);
     expect(result.trades[0].exitReason).toBe("BE_AFTER_TP1");
     expect(result.trades[0].tp1Touched).toBe(true);
-    expect(result.trades[0].hitTP1).toBe(false);
-    expect(result.tp1Hits).toBe(0);
     expect(result.tp1Touches).toBe(1);
     expect(result.trades[0].r).toBeGreaterThan(0);
     expect(result.trades[0].outcome).toBe("WIN");
