@@ -60,25 +60,19 @@ export interface BacktestTrade {
 /** Stable identity for a qualified setup lifecycle. A new POI or new sweep creates a new identity. */
 export function setupLifecycleKey(input: {
   direction: "LONG" | "SHORT";
-  setup2: boolean;
   poiTs: number;
   poiHigh: number;
   poiLow: number;
   sweepTs?: number;
   sweepTimeframe?: string;
   sweepLevel?: number;
-  setup2ProtectedLevelTs?: number;
-  setup2RaidTs?: number;
   setup1IdmTs?: number;
   setup1SweepTs?: number;
   setup1IdmTf?: string;
 }): string {
   const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
-  if (input.setup2) {
-    return `${input.direction}|SETUP2|${input.setup2ProtectedLevelTs ?? "na"}|${input.setup2RaidTs ?? "na"}`;
-  }
   return [
-    input.direction, "SETUP1",
+    input.direction, "SETUP",
     input.poiTs, price(input.poiHigh), price(input.poiLow),
     input.setup1IdmTf ?? input.sweepTimeframe ?? "na",
     input.setup1IdmTs ?? "na",
@@ -140,8 +134,6 @@ export interface BacktestSetupDiagnostic {
     sweepKey?: string;
     stopBeyondProtectedLevel?: boolean;
   };
-  /** Exact protected-level/raid chronology used by Setup 2 at this signal cutoff. */
-  setup2?: { protectedLevel?: number; protectedLevelTs?: number; raidTs?: number; raidExtreme?: number; raidCandle?: { ts: number; open: number; high: number; low: number; close: number } };
   checklist?: { key: string; label: string; passed: boolean; detail: string }[];
   confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
   stopAtrTimeframe?: string;
@@ -521,18 +513,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
     const setupKey = setupLifecycleKey({
       direction: res.direction,
-      setup2: setup2Active,
       poiTs: res.poi.ob.ts,
       poiHigh: res.poi.ob.high,
       poiLow: res.poi.ob.low,
       sweepTs: res.liquiditySweep?.ts,
       sweepTimeframe: res.liquiditySweep?.timeframe,
-      sweepLevel: setup2Active ? res.liquiditySweep?.level : res.setup1Lifecycle?.idm,
+      sweepLevel: res.setup1Lifecycle?.idm,
       setup1IdmTs: res.setup1Lifecycle?.idmTs,
       setup1SweepTs: res.setup1Lifecycle?.sweepTs,
       setup1IdmTf: res.setup1Lifecycle?.idmTf,
-      setup2ProtectedLevelTs: res.setup2?.protectedLevelTs,
-      setup2RaidTs,
     });
     const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
     if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) { rejectedDuplicateSetup++; continue; }
@@ -577,8 +566,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         candle1Ts: res.scob.candle1Ts,
         candles: res.scob.candles?.map((c) => ({ ...c })),
       } : undefined,
-      setup2: res.setup2 ? { ...res.setup2, raidCandle: res.setup2.raidCandle ? { ...res.setup2.raidCandle } : undefined } : undefined,
-      setup1Lifecycle: !setup2Active ? {
+      setup1Lifecycle: {
         poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
         poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
         inducementTs: res.setup1Lifecycle?.idmTs,
@@ -592,7 +580,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         stopBeyondProtectedLevel: dir === "LONG"
           ? res.protectedLow != null && sl < res.protectedLow
           : res.protectedHigh != null && sl > res.protectedHigh,
-      } : undefined,
+      },
       checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
       confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
       stopAtrTimeframe: res.stopAtrTimeframe,
