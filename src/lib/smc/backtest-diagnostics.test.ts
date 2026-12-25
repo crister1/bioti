@@ -14,9 +14,6 @@ const trade = (overrides: Partial<BacktestTrade>): BacktestTrade => ({
   outcome: "WIN",
   exitReason: "TP1",
   tp1Touched: true,
-  hitTP1: true,
-  timedOut: false,
-  unfilledRunner: false,
   r: -0.05,
   ...overrides,
 });
@@ -27,7 +24,7 @@ describe("net backtest accounting", () => {
       trade({ r: -0.05, outcome: "LOSS", exitReason: "BE_AFTER_TP1", tp1Touched: true }),
       trade({ ts: 2, r: -1, outcome: "LOSS", exitReason: "SL", tp1Touched: false }),
     ];
-    const result = statsFromTrades(trades, { filteredSetups: 0, noFillSetups: 0 });
+    const result = statsFromTrades(trades, { filteredSetups: 0 });
     expect(result.winRate).toBe(0);
     expect(result.winningTrades).toBe(0);
     expect(result.losingTrades).toBe(2);
@@ -37,14 +34,14 @@ describe("net backtest accounting", () => {
 
   it("classifies grouped outcomes by realized net R while retaining TP1-touch diagnostics", () => {
     const trades = [
-      trade({ ltfModel: "SCOB", r: -0.05, outcome: "LOSS", exitReason: "BE_AFTER_TP1", tp1Touched: true }),
+      trade({ ltfModel: "CHOCH_FVG", r: -0.05, outcome: "LOSS", exitReason: "BE_AFTER_TP1", tp1Touched: true }),
       trade({ ts: 2, ltfModel: "SCOB", r: -1, outcome: "LOSS", exitReason: "SL", tp1Touched: false }),
       trade({ ts: 3, ltfModel: "CHOCH_FVG", r: 0.4, outcome: "WIN", exitReason: "TP2" }),
     ];
     const diagnostics = diagnoseBacktestTrades(trades);
-    const scob = diagnostics.byLtfModel.find((item) => item.key === "SCOB");
+    const choch = diagnostics.byLtfModel.find((item) => item.key === "CHOCH_FVG");
     expect(diagnostics.byLtfModel[0].key).toBe("CHOCH_FVG");
-    expect(scob?.wins).toBe(0);
+    expect(choch?.wins).toBe(0);
     expect(scob?.losses).toBe(2);
     expect(scob?.netR).toBeCloseTo(-1.05);
     expect(scob?.profitFactor).toBe(0);
