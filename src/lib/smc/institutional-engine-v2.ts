@@ -415,6 +415,26 @@ export function evaluateInstitutionalSMC(
     }
   }
   const direction: Direction | null = trend === 1 ? "LONG" : trend === -1 ? "SHORT" : null;
+  // Select the directional TP2 liquidity pivot once, then use that exact pivot
+  // as the external dealing-range boundary. The latest closed execution close
+  // is the eventual entry close when a fresh LTF confirmation is valid.
+  const rangeReferencePrice = execution.at(-1)?.close;
+  const rangeTp2Candidates = direction && Number.isFinite(rangeReferencePrice)
+    ? (direction === "LONG"
+        ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])]
+            .filter((p) => p.price > rangeReferencePrice! && p.confirmedTs <= execution.at(-1)!.ts + config.candleDurationMs)
+        : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])]
+            .filter((p) => p.price < rangeReferencePrice! && p.confirmedTs <= execution.at(-1)!.ts + config.candleDurationMs))
+    : [];
+  const rangeTp2Pivot = rangeTp2Candidates.sort((a, b) =>
+    direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
+  if (direction === "LONG" && protectedLow && rangeTp2Pivot) {
+    externalDealingRange = { high: rangeTp2Pivot, low: protectedLow };
+  } else if (direction === "SHORT" && protectedHigh && rangeTp2Pivot) {
+    externalDealingRange = { high: protectedHigh, low: rangeTp2Pivot };
+  } else {
+    externalDealingRange = null;
+  }
   const activeOb = direction
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
     : undefined;
@@ -512,10 +532,10 @@ export function evaluateInstitutionalSMC(
           else if (!inCorrectArray) blockedReasons.push(direction === "LONG"
             ? "Market close is not in discount within the confirmed external dealing range."
             : "Market close is not in premium within the confirmed external dealing range.");
-          const tp2Candidates = direction === "LONG"
-            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs)
-            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs);
-          const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
+          // TP2 is the same confirmed pivot already used as the dealing-range edge.
+          const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
+            ? rangeTp2Pivot
+            : undefined;
           if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
           else if (!inCorrectArray) {
             // Premium/discount is a hard entry-authorization condition.
