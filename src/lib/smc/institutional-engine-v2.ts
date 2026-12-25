@@ -479,8 +479,14 @@ export function evaluateInstitutionalSMC(
     : [];
   // Prefer the newest OBs that overlap the active external range, then retain
   // the remaining newest-first candidates as a fallback for transitional legs.
+  const rangeEquilibrium = hasExternalRange
+    ? externalDealingRange!.low.price +
+      0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
+    : NaN;
   const orderedCandidateObs = hasExternalRange
-    ? [...overlappingRangeObs, ...candidateObs.filter((ob) => !overlappingRangeObs.includes(ob))]
+    ? overlappingRangeObs.filter((ob) => direction === "LONG"
+        ? (ob.high + ob.low) / 2 < rangeEquilibrium
+        : (ob.high + ob.low) / 2 > rangeEquilibrium)
     : candidateObs;
   let activeOb: InstitutionalOrderBlock | undefined;
   let inducement: InstitutionalSMCResult["inducement"] = null;
@@ -610,7 +616,6 @@ export function evaluateInstitutionalSMC(
     blockedReasons.push("No execution-timeframe candles supplied.");
   }
 
-  }
 
   return {
     trend, protectedHigh, protectedLow, externalDealingRange, pivots, weakHighs, weakLows,
