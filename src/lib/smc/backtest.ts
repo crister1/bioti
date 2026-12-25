@@ -158,7 +158,7 @@ export interface BacktestResult {
   /** Candles scored by the full checklist. */
   signalsScored: number;
   /** Historical candles skipped because no observed dealing range could be established. */
-  /** Scored candles that passed the Core SMC 35-point gate and execution gates. */
+  /** Scored candles that passed the Core SMC 60-point gate and execution gates. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
@@ -232,7 +232,7 @@ export interface BacktestOptions {
   structureCache?: PipelineStructureCache;
   /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
   shadowCoreSMCOnly?: boolean;
-  /** Diagnostic-only run qualifying solely on the 35-point Core SMC module. */
+  /** Diagnostic-only run qualifying solely on the 60-point Core SMC module. */
   coreSMCOnly?: boolean;
 }
 
