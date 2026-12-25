@@ -344,7 +344,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const closedBtcInterAt = createClosedPrefixCursor(opts.btc?.inter, btcInterInterval);
   const closedBtcMicroAt = createClosedPrefixCursor(opts.btc?.micro, btcMicroInterval);
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
-  const window = opts.window ?? 200;
+  // Use the complete available closed history by default. A fixed 200-bar
+  // rolling slice can hide older protected levels, OB displacement origins,
+  // IDM pivots and the sweep→tap lifecycle during 30-day matrix validation.
+  // An explicit window remains available only for deliberate diagnostic runs.
+  const window = opts.window;
+  // Retain the established 200-bar structural warm-up when no diagnostic
+  // window is supplied, but never truncate the history passed at each cutoff.
+  const firstEvaluationIndex = window ?? 200;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
@@ -398,9 +405,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  for (let i = window; i < candles.length - 5; i += step) {
+  for (let i = firstEvaluationIndex; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
-    const slice = candles.slice(i - window, i);
+    const slice = candles.slice(window == null ? 0 : Math.max(0, i - window), i);
     const cutoff = slice[slice.length - 1].ts;
     let res: ReturnType<typeof processSMCStream>;
     try {
