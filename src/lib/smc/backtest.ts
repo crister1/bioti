@@ -2,7 +2,7 @@ import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream, type PipelineStructureCache } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
-import { ROUND_TRIP_FEE, estimatedSpread, setup2ConfirmationFollowsRaid } from "./institutional";
+import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
@@ -504,20 +504,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
     const confirmationTs = res.ltfTrigger === "CHOCH" ? res.choch.ts : res.scob?.candle1Ts;
-    const setup2Active = res.setupModel === "SETUP_2_LIQUIDITY_RAID";
-    const setup2RaidTs = res.setup2?.raidTs;
+    // V2 has one active setup model: IDM sweep → subsequent POI tap → LTF shift.
+    // Retain a candle-level chronology assertion without the dormant legacy Setup 2 route.
     const poiTapIndex = slice.findIndex((c) =>
       c.ts >= res.poi.ob.ts &&
-      (!setup2Active || (setup2RaidTs != null && c.ts > setup2RaidTs)) &&
       c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
       (confirmationTs == null || c.ts <= confirmationTs)
     );
-    const setup2ConfirmationChronologyValid = !setup2Active ||
-      setup2ConfirmationFollowsRaid(
-        setup2RaidTs, confirmationTs,
-        poiTapIndex >= 0 ? slice[poiTapIndex].ts : undefined,
-      );
-    const poiTapBeforeConfirmation = setup2ConfirmationChronologyValid && poiTapIndex >= 0;
+    const poiTapBeforeConfirmation = poiTapIndex >= 0;
     if (!poiTapBeforeConfirmation) { rejectedPoiTap++; continue; }
     const entry = res.entryConservative;
     const sl = res.stopLoss;
