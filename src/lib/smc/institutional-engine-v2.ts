@@ -67,6 +67,9 @@ export interface InstitutionalTradePlan {
   inducement: { level: number; sweptTs: number; pivotTs: number };
   /** Exact external-liquidity sweep that formed this OB's displacement leg. */
   sweptLiquidity: InstitutionalSweep;
+  /** Resting limit lifecycle as observed through the latest closed execution candle. */
+  executionStatus: "ARMED" | "FILLED";
+  fillTs?: number;
 }
 
 export interface InstitutionalSMCResult {
@@ -171,7 +174,6 @@ function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Dire
 function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Direction, radius: number): Candle | null {
   const start = candles.findIndex((c) => c.ts >= fromTs);
   if (start < 0) return null;
-  let latest: Candle | null = null;
   for (let i = Math.max(start + 1, 1); i < candles.length; i++) {
     const c = candles[i];
     const previous = candles[i - 1];
@@ -184,9 +186,9 @@ function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Directi
       if (direction === "LONG" && kind === "HIGH" && c.close > candles[p].high) structureBreak = true;
       if (direction === "SHORT" && kind === "LOW" && c.close < candles[p].low) structureBreak = true;
     }
-    if (engulfing || structureBreak) latest = c;
+    if (engulfing || structureBreak) return c;
   }
-  return latest;
+  return null;
 }
 
 /**
@@ -623,7 +625,6 @@ export function evaluateInstitutionalSMC(
       poiTapTs = tap.ts;
       const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
       if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
-      else if (confirmation.ts !== execution.at(-1)?.ts) blockedReasons.push("LTF confirmation is not on the latest closed execution candle.");
       else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
       else {
         ltfConfirmationTs = confirmation.ts;
@@ -662,16 +663,51 @@ export function evaluateInstitutionalSMC(
           if (rr < config.minRiskReward) {
             blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
           } else {
-            plan = {
-              direction, entry, stopLoss, tp1, tp2,
-              tp1Source: opposingFvg != null ? "OPPOSING_INTERNAL_FVG" : "TWO_R_FALLBACK",
-              tp2Ts: tp2Pivot.ts,
-              riskReward: rr,
-              entryTs: confirmation.ts,
-              ob: activeOb,
-              inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
-              sweptLiquidity,
-            };
+            // Reconstruct the resting-order lifecycle from closed candles on every
+            // evaluation. This keeps live streaming and historical replay causal:
+            // confirmation arms the limit; only a later candle can fill it.
+            let executionStatus: "ARMED" | "FILLED" = "ARMED";
+            let fillTs: number | undefined;
+            let cancellationReason: string | undefined;
+            const confirmationIndex = execution.findIndex((c) => c.ts === confirmation.ts);
+            for (let j = confirmationIndex + 1; j < execution.length; j++) {
+              const c = execution[j];
+              if (direction === "LONG" ? c.close < activeOb.low : c.close > activeOb.high) {
+                cancellationReason = "Selected order block invalidated by a closed candle before the limit entry filled.";
+                break;
+              }
+              if (direction === "LONG" ? c.close <= stopLoss : c.close >= stopLoss) {
+                cancellationReason = "Structural stop invalidated by a closed candle before the limit entry filled.";
+                break;
+              }
+              const entryTouched = c.low <= entry && c.high >= entry;
+              const stopTouched = direction === "LONG" ? c.low <= stopLoss : c.high >= stopLoss;
+              if (entryTouched && stopTouched) {
+                cancellationReason = "Ambiguous OHLC path crossed both resting entry and stop; conservatively cancelled.";
+                break;
+              }
+              if (entryTouched) {
+                executionStatus = "FILLED";
+                fillTs = c.ts;
+                break;
+              }
+            }
+            if (cancellationReason) {
+              blockedReasons.push(cancellationReason);
+            } else {
+              plan = {
+                direction, entry, stopLoss, tp1, tp2,
+                tp1Source: opposingFvg != null ? "OPPOSING_INTERNAL_FVG" : "TWO_R_FALLBACK",
+                tp2Ts: tp2Pivot.ts,
+                riskReward: rr,
+                entryTs: confirmation.ts,
+                ob: activeOb,
+                inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
+                sweptLiquidity,
+                executionStatus,
+                fillTs,
+              };
+            }
           }
         }
       }
