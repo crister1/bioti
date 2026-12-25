@@ -2,6 +2,7 @@ import type { AnalysisResult, Candle, Direction } from "./types";
 import type { ProcessInput } from "./pipeline";
 import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institutional-engine-v2";
 import { hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick, scoreConfluence } from "./confluence";
+import { fibLevel as calculateFibLevel, fibZone as classifyFibZone } from "./fib";
 
 function timeframeMs(tf: ProcessInput["matrix"]["ltf"]): number {
   switch (tf) {
@@ -111,11 +112,16 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const rangeHigh = rangeValid ? externalRange!.high.price : undefined;
   const rangeLow = rangeValid ? externalRange!.low.price : undefined;
   const equilibrium = rangeValid ? rangeLow! + 0.5 * (rangeHigh! - rangeLow!) : NaN;
-  const fibLevel = rangeValid ? (rangeHigh! - currentPrice) / (rangeHigh! - rangeLow!) : 0.5;
-  const fibZone: AnalysisResult["fibZone"] = !rangeValid || currentPrice === equilibrium
+  // Canonical fib orientation: 0% = external range low, 100% = external range high.
+  // This keeps the displayed percentage consistent with the checklist thresholds:
+  // below 50% is discount; above 50% is premium.
+  const fibLevel = rangeValid ? calculateFibLevel(currentPrice, rangeHigh!, rangeLow!) : 0.5;
+  const fibZone: AnalysisResult["fibZone"] = !rangeValid
     ? "EQUILIBRIUM"
-    : currentPrice > equilibrium ? "PREMIUM" : "DISCOUNT";
-  const inCorrectArray = direction === "LONG" ? rangeValid && currentPrice < equilibrium : rangeValid && currentPrice > equilibrium;
+    : classifyFibZone(fibLevel);
+  const inCorrectArray = direction === "LONG"
+    ? rangeValid && fibLevel < 0.5
+    : rangeValid && fibLevel > 0.5;
   const latestExecutionTs = execution.at(-1)?.ts;
   const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
   const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
