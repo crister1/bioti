@@ -1,6 +1,5 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream, type PipelineStructureCache } from "./pipeline";
-import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
