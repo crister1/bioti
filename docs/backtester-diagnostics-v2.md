@@ -53,7 +53,7 @@ The stop-distance, net-target and friction-share checks are backtest execution-q
 ## Target and outcome accounting
 
 - TP2 is the opposing external dealing-range boundary: external HIGH for LONG and external LOW for SHORT. It is not selected independently from internal liquidity pools or ATR projections.
-- TP1 uses the nearest valid opposing internal FVG midpoint between entry and TP2; when no such FVG exists, the engine uses its 2R fallback, bounded by TP2.
+- TP1 uses a valid opposing internal FVG midpoint between entry and TP2; when no such FVG exists, the engine uses its 2R fallback, bounded by TP2.
 - All matrices use the same backtest exit model: realize 50% at TP1, move the remaining stop to breakeven, and manage the runner to TP2 or SL.
 - If TP1 and the stop are both inside the same OHLC candle, the simulator assumes the stop happened first.
 - Net R is realized gross R minus modeled spread and round-trip fees.
