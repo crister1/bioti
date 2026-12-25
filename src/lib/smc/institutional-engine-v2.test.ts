@@ -118,8 +118,8 @@ describe("institutional SMC engine v2", () => {
       candle(5, 101.5, 101.5, 100.3, 101),
       candle(6, 100.5, 101, 98.5, 100),
       candle(7, 100, 101, 99.2, 99.5),
-      candle(8, 102, 104, 102, 103), // bullish external BOS
-      candle(9, 103, 105, 99.5, 100), // prevents the BOS candle high becoming a later pivot
+      candle(8, 102, 106, 102, 105), // bullish external BOS
+      candle(9, 105, 107, 99.5, 100), // makes the post-BOS high an un-swept internal pivot
       candle(10, 100, 102, 99.5, 101),
       candle(11, 101, 103, 100, 102), // unrelated internal swing high
       candle(12, 102, 102.5, 99, 100),
