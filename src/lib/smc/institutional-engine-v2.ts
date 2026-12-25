@@ -305,7 +305,6 @@ export function evaluateInstitutionalSMC(
 
       if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
         protectedLow = pendingLow.pivot;
-        protectedHigh = pendingLow.interveningHigh;
         externalDealingRange = { high: pendingLow.interveningHigh, low: pendingLow.pivot };
         const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
         if (weakIndex >= 0) weakLows.splice(weakIndex, 1);
@@ -313,7 +312,6 @@ export function evaluateInstitutionalSMC(
       }
       if (pendingHigh && i > pendingHigh.pivot.index && current.close < pendingHigh.interveningLow.price) {
         protectedHigh = pendingHigh.pivot;
-        protectedLow = pendingHigh.interveningLow;
         externalDealingRange = { high: pendingHigh.pivot, low: pendingHigh.interveningLow };
         const weakIndex = weakHighs.findIndex((pivot) => pivot.index === pendingHigh!.pivot.index);
         if (weakIndex >= 0) weakHighs.splice(weakIndex, 1);
