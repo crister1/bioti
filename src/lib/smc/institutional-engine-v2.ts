@@ -459,21 +459,24 @@ export function evaluateInstitutionalSMC(
       }
     }
     let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
-    for (const candidate of [...idmCandidates].reverse()) {
+    // The first confirmed swing entering the required HTF array and remaining
+    // on the POI-facing side is the IDM. Do not skip it in favor of a later
+    // swing merely because the later swing has a more convenient sweep/tap.
+    const firstCandidate = idmCandidates[0];
+    if (firstCandidate) {
       // The pivot must be confirmed by its right-hand candles before its sweep.
       // Use the actual right-hand confirmation close, not the opening
       // timestamp of the final pivot-confirming candle.
-      const pivotConfirmedTs = candidate.confirmedTs;
+      const pivotConfirmedTs = firstCandidate.confirmedTs;
       const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
-        (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
-      if (!swept) continue;
-      const touchedBeforeSweep = postOb.some((c) =>
-        c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (touchedBeforeSweep) continue; // OB must still be unmitigated when IDM is raided.
-      const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (tap) {
-        selectedLifecycle = { idm: candidate, swept, tap };
-        break;
+        (direction === "LONG" ? c.low < firstCandidate.price : c.high > firstCandidate.price));
+      if (swept) {
+        const touchedBeforeSweep = postOb.some((c) =>
+          c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+        if (!touchedBeforeSweep) {
+          const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+          if (tap) selectedLifecycle = { idm: firstCandidate, swept, tap };
+        }
       }
     }
     if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
