@@ -437,11 +437,12 @@ export function evaluateInstitutionalSMC(
         externalDealingRange.low.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
       ? externalDealingRange.low
       : null;
-  const activeOb = direction
-    ? [...orderBlocks].reverse().find((ob) =>
+  const candidateObs = direction
+    ? [...orderBlocks].reverse().filter((ob) =>
         ob.direction === direction && !ob.invalidated && !ob.mitigated
       )
-    : undefined;
+    : [];
+  let activeOb: InstitutionalOrderBlock | undefined = candidateObs[0];
   let inducement: InstitutionalSMCResult["inducement"] = null;
   let poiTapTs: number | undefined;
   let ltfConfirmationTs: number | undefined;
@@ -450,12 +451,10 @@ export function evaluateInstitutionalSMC(
 
   if (!direction) blockedReasons.push("No confirmed directional BOS/CHoCH.");
   if (!activeOb) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
-  if (activeOb && execution.length) {
+  if (candidateObs.length && execution.length) {
     // IDM/tap chronology begins only after the BOS/CHoCH candle has confirmed
     // this OB. Candles between the origin candle and structural confirmation
     // cannot count as a post-qualification IDM sweep or POI retest.
-    const postOb = execution.filter((c) => c.ts > activeOb.displacementTs);
-    const idmCandidates: ConfirmedPivot[] = [];
     const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
       externalDealingRange.high.price > externalDealingRange.low.price &&
       (direction === "LONG"
@@ -467,46 +466,54 @@ export function evaluateInstitutionalSMC(
       ? externalDealingRange!.low.price +
         0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
       : NaN;
-    for (let i = radius; i < execution.length - radius; i++) {
-      const kind = pivotAt(execution, i, radius);
-      // LONG inducement is a confirmed swing LOW in HTF discount; SHORT is a swing HIGH in HTF premium.
-      if (kind === (direction === "LONG" ? "LOW" : "HIGH")) {
-        const price = direction === "LONG" ? execution[i].low : execution[i].high;
-        const liesInRequiredArray = rangeIsValid &&
-          (direction === "LONG" ? price < equilibrium : price > equilibrium);
-        // IDM is an internal liquidity point on the POI-facing side:
-        // bullish IDM swing lows sit above the bullish OB; bearish IDM swing
-        // highs sit below the bearish OB. Keep the directional array filter.
-        const liesOnPoiFacingSide = direction === "LONG"
-          ? price > activeOb.high
-          : price < activeOb.low;
-        // The pivot candle must form after the confirmed HTF structure close.
-        if (liesInRequiredArray && liesOnPoiFacingSide &&
-            execution[i].ts > activeOb.displacementTs) {
-          idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
+    let anyIdmCandidate = false;
+    let selectedLifecycle: { ob: InstitutionalOrderBlock; idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
+    for (const candidateOb of candidateObs) {
+      const postOb = execution.filter((c) => c.ts > candidateOb.displacementTs);
+      const idmCandidates: ConfirmedPivot[] = [];
+      for (let i = radius; i < execution.length - radius; i++) {
+        const kind = pivotAt(execution, i, radius);
+        // LONG inducement is a confirmed swing LOW in HTF discount; SHORT is a swing HIGH in HTF premium.
+        if (kind === (direction === "LONG" ? "LOW" : "HIGH")) {
+          const price = direction === "LONG" ? execution[i].low : execution[i].high;
+          const liesInRequiredArray = rangeIsValid &&
+            (direction === "LONG" ? price < equilibrium : price > equilibrium);
+          // IDM is an internal liquidity point on the POI-facing side:
+          // bullish IDM swing lows sit above the bullish OB; bearish IDM swing
+          // highs sit below the bearish OB. Keep the directional array filter.
+          const liesOnPoiFacingSide = direction === "LONG"
+            ? price > candidateOb.high
+            : price < candidateOb.low;
+          // The pivot candle must form after the confirmed HTF structure close.
+          if (liesInRequiredArray && liesOnPoiFacingSide &&
+              execution[i].ts > candidateOb.displacementTs) {
+            idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
+          }
         }
       }
-    }
-    let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
-    for (const candidate of idmCandidates) {
-      const pivotConfirmedTs = candidate.confirmedTs;
-      const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
-        (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
-      if (!swept) continue;
-      const touchedBeforeSweep = postOb.some((c) =>
-        c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (touchedBeforeSweep) continue;
-      const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (tap) {
-        selectedLifecycle = { idm: candidate, swept, tap };
-        break;
+      if (idmCandidates.length) anyIdmCandidate = true;
+      for (const candidate of idmCandidates) {
+        const pivotConfirmedTs = candidate.confirmedTs;
+        const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
+          (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
+        if (!swept) continue;
+        const touchedBeforeSweep = postOb.some((c) =>
+          c.ts < swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
+        if (touchedBeforeSweep) continue;
+        const tap = postOb.find((c) => c.ts >= swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
+        if (tap) {
+          selectedLifecycle = { ob: candidateOb, idm: candidate, swept, tap };
+          break;
+        }
       }
+      if (selectedLifecycle) break;
     }
     if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
-    else if (!idmCandidates.length) blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
+    else if (!anyIdmCandidate) blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
     else if (!selectedLifecycle) blockedReasons.push("No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.");
     else {
-      const { idm, swept, tap } = selectedLifecycle;
+      const { ob: matchedOb, idm, swept, tap } = selectedLifecycle;
+        activeOb = matchedOb;
         inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
         poiTapTs = tap.ts;
         const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
