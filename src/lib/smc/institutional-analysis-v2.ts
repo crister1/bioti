@@ -87,8 +87,8 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
         ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
         : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price));
   const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
-  const stopLoss = state.plan?.stopLoss ?? (activeOb
-    ? (direction === "LONG" ? activeOb.low : activeOb.high)
+  const stopLoss = state.plan?.stopLoss ?? (selectedSweep
+    ? direction === "LONG" ? selectedSweep.wick - stopBuffer : selectedSweep.wick + stopBuffer
     : currentPrice);
   const tp1 = state.plan?.tp1 ?? currentPrice;
   const tp2 = state.plan?.tp2 ?? currentPrice;
@@ -113,7 +113,18 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     : rangeValid && fibLevel > 0.5;
   const latestExecutionTs = execution.at(-1)?.ts;
   const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
-  const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+  const selectedSweep = state.plan?.sweptLiquidity ?? (activeOb
+    ? state.sweeps.find((sweep) =>
+        sweep.index === activeOb!.sweepIndex &&
+        sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
+    : undefined);
+  const relevantSweep = selectedSweep ?? [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+  const stopAnchor = selectedSweep?.wick;
+  const stopBuffer = stopAnchor == null ? 0 : Math.abs(stopAnchor) * engineConfig.slBufferPercent;
+  const protectedPivot = direction === "LONG" ? state.protectedLow : state.protectedHigh;
+  const stopBeyondProtectedLevel = protectedPivot
+    ? direction === "LONG" ? stopLoss < protectedPivot.price : stopLoss > protectedPivot.price
+    : null;
   const unsweptBeyondStop = direction === "LONG"
     ? state.weakLows.filter((pivot) => pivot.price < stopLoss).length
     : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
@@ -238,6 +249,25 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     fibZone,
     checklist,
     confluence,
+    stopAudit: selectedSweep && activeOb ? {
+      anchorPrice: selectedSweep.wick,
+      anchorSource: "OB_RELATIVE_LIQUIDITY_SWEEP",
+      atrBuffer: 0,
+      spreadBuffer: 0,
+      totalBuffer: stopBuffer,
+      protectedLevel: protectedPivot?.price,
+      protectedLevelTs: protectedPivot?.ts,
+      protectedLevelIndex: protectedPivot?.index,
+      protectedLevelTimeframe: input.matrix.htf,
+      poiOriginTs: activeOb.ts,
+      protectedLevelAfterPoi: protectedPivot ? protectedPivot.ts > activeOb.ts : undefined,
+      protectedLevelDistanceFromPoi: protectedPivot ? Math.abs(
+        protectedPivot.price - (direction === "LONG" ? activeOb.low : activeOb.high)
+      ) : undefined,
+      protectedLevelDistanceFromEntry: protectedPivot ? Math.abs(protectedPivot.price - entry) : undefined,
+      stopBeyondProtectedLevel,
+      stopDistanceFromProtectedLevel: protectedPivot ? Math.abs(stopLoss - protectedPivot.price) : undefined,
+    } : undefined,
     rr: { profile: state.plan ? "B_STRUCTURAL" : "NONE", entry, stopLoss, tp1, tp2, rr: rrValue },
     setupQuality,
     marketRegime,
