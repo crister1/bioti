@@ -221,7 +221,7 @@ export async function fetchDerivCandles(symbol: string, timeframe: string, limit
         if (!rows.length) break;
         for (const row of rows) byEpoch.set(Number(row.epoch), row);
         const oldest = Math.min(...rows.map((row) => Number(row.epoch)));
-        if (!Number.isFinite(oldest) || oldest <= startEpoch) break;
+        if (!Number.isFinite(oldest) || oldest <= 0 || oldest >= endEpoch) break;
         end = oldest - 1;
         if (page > 0) await new Promise((resolve) => setTimeout(resolve, 250));
       }
