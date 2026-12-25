@@ -397,7 +397,11 @@ export function evaluateInstitutionalSMC(
             index: qualifiedOriginIndex,
             mitigated: false,
             invalidated: false,
-            displacementTs: current.ts,
+            // Candle timestamps are opening times. The HTF BOS/CHoCH is
+            // not actionable until this structure candle has closed; using
+            // current.ts admitted LTF candles from inside the still-forming
+            // HTF candle into IDM-sweep and OB-tap chronology.
+            displacementTs: current.ts + config.structureCandleDurationMs,
           });
         }
       }
@@ -441,7 +445,9 @@ export function evaluateInstitutionalSMC(
         const price = direction === "LONG" ? execution[i].low : execution[i].high;
         const liesInRequiredArray = rangeIsValid &&
           (direction === "LONG" ? price < equilibrium : price > equilibrium);
-        if (liesInRequiredArray && execution[i].ts > activeOb.ts) {
+        // An IDM pivot must itself form after the HTF structure candle has
+        // closed and the OB has been qualified, not merely after the OB origin.
+        if (liesInRequiredArray && execution[i].ts > activeOb.displacementTs) {
           idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
         }
       }
