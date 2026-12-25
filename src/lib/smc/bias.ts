@@ -1,7 +1,7 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
 import { detectCHoCH } from "./choch";
 import { validateExternalProtectedLevels } from "./external-liquidity";
-import type { StructuralLevel } from "./institutional";
+import type { StructuralLevel } from "./institutional-structure";
 
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
