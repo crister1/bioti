@@ -234,6 +234,10 @@ export interface BacktestResult {
   empiricalCalibration?: EmpiricalCalibrationReport;
   /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
   smcProfile?: Record<string, number>;
+  /** Counts of institutional-engine blocking reasons across every scored historical evaluation. */
+  engineBlockReasonEvaluations?: Record<string, number>;
+  /** Scored evaluations that did not expose the institutional engine state for diagnosis. */
+  engineEvaluationsWithoutState?: number;
 }
 
 export interface BacktestOptions {
@@ -346,6 +350,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const setupDiagnostics: BacktestSetupDiagnostic[] = [];
   const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
   const smcProfile: Record<string, number> = {};
+  const engineBlockReasonEvaluations: Record<string, number> = {};
+  let engineEvaluationsWithoutState = 0;
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
@@ -435,6 +441,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     // Count only successful pipeline evaluations; unavailable ranges are skipped, not scored.
     scored++;
+    const engineState = res.institutionalEngine;
+    if (engineState) {
+      for (const rawReason of engineState.blockedReasons ?? []) {
+        const reason = rawReason.trim();
+        if (reason) engineBlockReasonEvaluations[reason] = (engineBlockReasonEvaluations[reason] ?? 0) + 1;
+      }
+    } else {
+      engineEvaluationsWithoutState++;
+    }
     confluenceScoreSum += res.confluence.total;
     confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
     for (const module of res.confluence.modules ?? []) {
@@ -827,6 +842,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceModules,
     confluenceDiagnostics,
     smcProfile,
+    engineBlockReasonEvaluations,
+    engineEvaluationsWithoutState,
     setupDiagnostics,
     empiricalCalibration: buildEmpiricalCalibrationReport(trades),
   };
