@@ -70,7 +70,9 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     }
   }
   const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
-  const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
+  // A neutral HTF state is not a directional setup. Keep the display
+  // direction neutral rather than silently manufacturing a LONG bias.
+  const direction: Direction | null = state.trend === 1 ? "LONG" : state.trend === -1 ? "SHORT" : null;
   const currentPrice = last.close;
   const externalRange = state.externalDealingRange;
   const hasAnchoredRange = !!externalRange &&
