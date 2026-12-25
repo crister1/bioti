@@ -143,7 +143,12 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedHigh?.price).toBe(101.5);
     expect(result.externalDealingRange).toEqual({
       high: expect.objectContaining({ price: 101.5, kind: "HIGH" }),
-      low: expect.objectContaining({ price: 94, kind: "LOW" }),
+      low: expect.objectContaining({
+        price: 88,
+        kind: "LOW",
+        ts: 10,
+        confirmedTs: 11,
+      }),
     });
   });
 
