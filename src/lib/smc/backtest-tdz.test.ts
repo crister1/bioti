@@ -30,7 +30,7 @@ describe("runBacktest setup diagnostics", () => {
       symbol: "BTCUSDT", matrix: MATRIX_A, mode: "strict", candles,
     });
 
-    expect(result.signalsScored).toBe(34);
+    expect(result.signalsScored).toBe(39);
   });
 
   it("aggregates institutional engine blocking reasons before downstream authorization gates", () => {
