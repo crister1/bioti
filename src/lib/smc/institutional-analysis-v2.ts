@@ -109,12 +109,14 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const fibZone: AnalysisResult["fibZone"] = !rangeValid
     ? "EQUILIBRIUM"
     : classifyFibZone(fibLevel);
-  const inCorrectArray = direction === "LONG"
+  const inCorrectArray = hasDirectionalBias && (direction === "LONG"
     ? rangeValid && fibLevel < 0.5
-    : rangeValid && fibLevel > 0.5;
+    : rangeValid && fibLevel > 0.5);
   const latestExecutionTs = execution.at(-1)?.ts;
   const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
-  const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+  const relevantSweep = hasDirectionalBias
+    ? [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
+    : undefined;
   const unsweptBeyondStop = direction === "LONG"
     ? state.weakLows.filter((pivot) => pivot.price < stopLoss).length
     : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
