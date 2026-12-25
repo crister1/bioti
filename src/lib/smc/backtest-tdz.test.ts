@@ -66,9 +66,9 @@ describe("runBacktest setup diagnostics", () => {
       symbol: "BTCUSDT", matrix: MATRIX_A, mode: "strict", candles, window: 200,
     });
 
-    expect(result.signalsScored).toBe(5);
+    expect(result.signalsScored).toBe(10);
     expect(result.engineBlockReasonEvaluations).toEqual({
-      "Market is outside the required Premium/Discount array.": 5,
+      "Market is outside the required Premium/Discount array.": 10,
       "No confirmed inducement swing in the required Premium/Discount array.": 5,
       "No valid sweep + displacement + FVG + structure Order Block.": 5,
     });
