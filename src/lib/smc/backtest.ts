@@ -757,7 +757,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       r,
       pnlR: r,
       barsHeld: exitIdx - fillIdx,
-      ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
+      ltfModel: res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
       htfBias: res.htfBias,
       marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
       biasTimeframe: res.biasTimeframe,
