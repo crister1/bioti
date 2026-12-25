@@ -42,8 +42,8 @@ describe("runBacktest setup diagnostics", () => {
     }));
     processSMCStreamMock.mockReturnValue({
       confluence: {
-        total: 35, threshold: 35, triggered: true,
-        modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }],
+        total: 60, threshold: 60, triggered: true,
+        modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 60, passed: true, points: 60, detail: "Core SMC passed" }],
       },
       tradeStatus: "Waiting For Entry",
       setupQuality: {
@@ -104,7 +104,7 @@ describe("runBacktest setup diagnostics", () => {
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
       spread: 0,
-      confluence: { total: 80, threshold: 35, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }] },
+      confluence: { total: 80, threshold: 60, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 60, passed: true, points: 60, detail: "Core SMC passed" }] },
       checklist: [{ key: "htf_bias", label: "HTF bias", passed: true, detail: "aligned" }],
       poi: {
         status: "VALID_PROTECTED",
@@ -168,7 +168,7 @@ describe("runBacktest setup diagnostics", () => {
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
       spread: 0,
-      confluence: { total: 80, threshold: 35, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }] },
+      confluence: { total: 80, threshold: 60, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 60, passed: true, points: 60, detail: "Core SMC passed" }] },
       checklist: [{ key: "htf_bias", label: "HTF bias", passed: true, detail: "aligned" }],
       poi: {
         status: "VALID_PROTECTED",
@@ -234,7 +234,7 @@ describe("runBacktest setup diagnostics", () => {
       stopAtr14: 1,
       stopAtrTimeframe: "M5",
       spread: 0,
-      confluence: { total: 80, threshold: 35, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }] },
+      confluence: { total: 80, threshold: 60, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 60, passed: true, points: 60, detail: "Core SMC passed" }] },
       checklist: [{ key: "htf_bias", label: "HTF bias", passed: true, detail: "aligned" }],
       poi: {
         status: "VALID_PROTECTED",
@@ -304,7 +304,7 @@ describe("runBacktest setup diagnostics", () => {
       stopAtr14: 1,
       stopAtrTimeframe: "M15",
       spread: 0,
-      confluence: { total: 80, threshold: 35, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }] },
+      confluence: { total: 80, threshold: 60, triggered: true, modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 60, passed: true, points: 60, detail: "Core SMC passed" }] },
       checklist: [{ key: "htf_bias", label: "HTF bias", passed: true, detail: "aligned" }],
       poi: {
         status: "VALID_PROTECTED",
