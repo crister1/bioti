@@ -35,7 +35,7 @@ export interface BacktestTrade {
   r: number;
   pnlR?: number;
   barsHeld?: number;
-  ltfModel?: "SCOB" | "CHOCH_FVG" | "NONE";
+  ltfModel?: "CHOCH_FVG" | "NONE";
   htfBias?: string;
   marketRegime?: AnalysisResult["marketRegime"];
   biasTimeframe?: string;
@@ -82,7 +82,7 @@ export function setupLifecycleKey(input: {
 export interface BacktestSetupDiagnostic {
   ts: number;
   direction: "LONG" | "SHORT";
-  trigger: "SCOB" | "CHOCH";
+  trigger: "CHOCH";
   poiTs: number;
   confluence: number;
   setupQuality?: AnalysisResult["setupQuality"];
@@ -96,7 +96,7 @@ export interface BacktestSetupDiagnostic {
   targetDistanceAtr?: number;
   targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
-  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "SETUP2_INVALIDATED" | "TRADED";
+  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "TRADED";
   detail?: string;
   fillTs?: number;
   exitReason?: ExitReason;
@@ -114,12 +114,6 @@ export interface BacktestSetupDiagnostic {
   setupState?: string;
   sweep?: { swept: boolean; timeframe?: string; level?: number; price?: number; index?: number; preRaidMinor?: number; message: string; candle?: { ts: number; open: number; high: number; low: number; close: number } };
   choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
-  scob?: {
-    phase: string;
-    reason: string;
-    candle1Ts?: number;
-    candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
-  };
   /** Setup 1 lifecycle evidence; diagnostic only, never used to gate an order. */
   setup1Lifecycle?: {
     poiAgeBars: number;
@@ -480,7 +474,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
     if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
-    const confirmationTs = res.ltfTrigger === "CHOCH" ? res.choch.ts : res.scob?.candle1Ts;
+    const confirmationTs = res.choch.ts;
     // V2 has one active setup model: IDM sweep → subsequent POI tap → LTF shift.
     // Retain a candle-level chronology assertion without the dormant legacy Setup 2 route.
     const poiTapIndex = slice.findIndex((c) =>
@@ -518,7 +512,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const diagnostic: BacktestSetupDiagnostic = {
       ts: cutoff,
       direction: res.direction,
-      trigger: res.ltfTrigger === "SCOB" ? "SCOB" : "CHOCH",
+      trigger: "CHOCH",
       poiTs: res.poi.ob.ts,
       confluence: res.confluence.total,
       setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
@@ -545,12 +539,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         validationType: res.choch.validationType,
         message: res.choch.message,
       },
-      scob: res.scob ? {
-        phase: res.scob.phase,
-        reason: res.scob.reason,
-        candle1Ts: res.scob.candle1Ts,
-        candles: res.scob.candles?.map((c) => ({ ...c })),
-      } : undefined,
       setup1Lifecycle: {
         poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
         poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
@@ -635,7 +623,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
 
         // The order has now passed all execution gates. Consume this POI/sweep lifecycle
-    // even if the limit never fills; a later SCOB/CHoCH cannot submit a duplicate order.
+    // even if the limit never fills; a later CHoCH cannot submit a duplicate order.
     seenSetups.add(setupKey);
 
     // The institutional signal is a confirmed LTF close after the first OB tap.
@@ -724,7 +712,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
           direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
           exitReason: "TP1", tp1Touched: true, hitTP1: false, timedOut: false,
           runnerOpen: true, unfilledRunner: false, r: partialNetR, pnlR: partialNetR,
-          barsHeld: lastIdx - fillIdx, ltfModel: res.ltfTrigger === "SCOB" ? "SCOB" : res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
+          barsHeld: lastIdx - fillIdx, ltfModel: res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
           htfBias: res.htfBias, marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
           biasTimeframe: res.biasTimeframe, poiTrack: res.poiTrack, poiStatus: res.poi.status,
           confluence: res.confluence.total, atrAtEntry: atrAtSignal, entryDistanceAtr,
