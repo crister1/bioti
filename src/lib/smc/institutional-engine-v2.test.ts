@@ -63,19 +63,18 @@ describe("institutional SMC engine v2", () => {
     const candles = [
       candle(0, 102, 104, 101, 103),
       candle(1, 103, 104.5, 102, 104),
-      candle(2, 104, 105, 99.5, 100.5),
-      candle(3, 100.5, 100.7, 99.8, 100.2),
-      candle(4, 100.2, 101, 99.7, 100),
-      candle(5, 100, 100.3, 99.6, 100.1),
-      candle(6, 100.1, 100.4, 98.5, 99),
-      candle(7, 99, 99.5, 98.8, 99.2),
-      candle(8, 99.2, 106, 99, 105.5),
-      candle(9, 105.5, 107, 104, 106.5),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 99),
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 104, 99, 103),
     ];
     const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
     expect(result.protectedLow?.price).toBe(98.5);
     expect(result.externalDealingRange).toEqual({
-      high: expect.objectContaining({ price: 105, kind: "HIGH" }),
+      high: expect.objectContaining({ price: 102, kind: "HIGH" }),
       low: expect.objectContaining({ price: 98.5, kind: "LOW" }),
     });
     expect(result.protectedHigh).toBeNull();
@@ -85,14 +84,13 @@ describe("institutional SMC engine v2", () => {
     const bullishFixture = [
       candle(0, 102, 104, 101, 103),
       candle(1, 103, 104.5, 102, 104),
-      candle(2, 104, 105, 99.5, 100.5),
-      candle(3, 100.5, 100.7, 99.8, 100.2),
-      candle(4, 100.2, 101, 99.7, 100),
-      candle(5, 100, 100.3, 99.6, 100.1),
-      candle(6, 100.1, 100.4, 98.5, 99),
-      candle(7, 99, 99.5, 98.8, 99.2),
-      candle(8, 99.2, 106, 99, 105.5),
-      candle(9, 105.5, 107, 104, 106.5),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 99),
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 104, 99, 103),
     ];
     const candles = bullishFixture.map((bar) => ({
       ...bar,
@@ -105,7 +103,7 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedHigh?.price).toBe(101.5);
     expect(result.externalDealingRange).toEqual({
       high: expect.objectContaining({ price: 101.5, kind: "HIGH" }),
-      low: expect.objectContaining({ price: 95, kind: "LOW" }),
+      low: expect.objectContaining({ price: 98, kind: "LOW" }),
     });
     expect(result.protectedLow).toBeNull();
   });
