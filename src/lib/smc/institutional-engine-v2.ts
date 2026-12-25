@@ -255,10 +255,12 @@ export function evaluateInstitutionalSMC(
           if (trend === -1 && protectedHigh && externalDealingRange &&
               kind === "LOW" && pivot.index > lastBreakIndex &&
               pivot.price < externalDealingRange.low.price) {
+            protectedLow = pivot;
             externalDealingRange = { high: protectedHigh, low: pivot };
           } else if (trend === 1 && protectedLow && externalDealingRange &&
               kind === "HIGH" && pivot.index > lastBreakIndex &&
               pivot.price > externalDealingRange.high.price) {
+            protectedHigh = pivot;
             externalDealingRange = { high: pivot, low: protectedLow };
           }
 
@@ -303,6 +305,7 @@ export function evaluateInstitutionalSMC(
 
       if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
         protectedLow = pendingLow.pivot;
+        protectedHigh = pendingLow.interveningHigh;
         externalDealingRange = { high: pendingLow.interveningHigh, low: pendingLow.pivot };
         const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
         if (weakIndex >= 0) weakLows.splice(weakIndex, 1);
@@ -310,6 +313,7 @@ export function evaluateInstitutionalSMC(
       }
       if (pendingHigh && i > pendingHigh.pivot.index && current.close < pendingHigh.interveningLow.price) {
         protectedHigh = pendingHigh.pivot;
+        protectedLow = pendingHigh.interveningLow;
         externalDealingRange = { high: pendingHigh.pivot, low: pendingHigh.interveningLow };
         const weakIndex = weakHighs.findIndex((pivot) => pivot.index === pendingHigh!.pivot.index);
         if (weakIndex >= 0) weakHighs.splice(weakIndex, 1);
