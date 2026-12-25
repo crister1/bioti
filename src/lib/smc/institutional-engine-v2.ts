@@ -127,6 +127,30 @@ function bearishFvg(candles: Candle[], index: number): boolean {
   return index >= 2 && candles[index].high < candles[index - 2].low;
 }
 
+/**
+ * Find the displacement FVG that belongs to a confirmed structure break.
+ *
+ * The FVG is allowed to form on the BOS/CHoCH candle OR on one of the three
+ * immediately preceding closed candles. Requiring it on the exact structure
+ * break candle misses valid displacement legs where the imbalance forms first
+ * and the body-close break follows on the next candle.
+ */
+function displacementFvgForBreak(
+  candles: Candle[],
+  breakIndex: number,
+  sweepIndex: number,
+  direction: Direction,
+): number {
+  const firstCandidate = Math.max(2, sweepIndex + 2, breakIndex - 3);
+  for (let index = breakIndex; index >= firstCandidate; index--) {
+    const formed = direction === "LONG"
+      ? bullishFvg(candles, index)
+      : bearishFvg(candles, index);
+    if (formed) return index;
+  }
+  return -1;
+}
+
 function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Direction, startIndex = 0): number {
   for (let i = endIndex - 1; i >= Math.max(0, startIndex); i--) {
     const c = candles[i];
@@ -318,24 +342,47 @@ export function evaluateInstitutionalSMC(
       if (event) {
         if (event.kind === "CHoCH") externalDealingRange = null;
         events.push(event);
-        const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
-        const sweepForDirection = sweeps.some((s) => s.index < i && s.index > priorBreakIndex &&
-          (event!.direction === "LONG" ? s.side === "SSL" : s.side === "BSL"));
-        if (hasDirectionalFvg && sweepForDirection) {
-          const obIndex = lastOpposingCandle(candles, i, event.direction, priorBreakIndex + 1);
-          if (obIndex >= 0) {
-            const origin = candles[obIndex];
-            orderBlocks.push({
-              direction: event.direction,
-              high: origin.high,
-              low: origin.low,
-              ts: origin.ts,
-              index: obIndex,
-              mitigated: false,
-              invalidated: false,
-              displacementTs: current.ts,
-            });
+        // Pair the break with a directional external-liquidity sweep and the
+        // FVG formed by its displacement leg. The FVG may precede the BOS close;
+        // it does not have to form on the exact same candle as the structure event.
+        const requiredSweepSide = event.direction === "LONG" ? "SSL" : "BSL";
+        const qualifyingSweeps = sweeps
+          .filter((sweep) => sweep.side === requiredSweepSide &&
+            sweep.index > priorBreakIndex && sweep.index < i)
+          .sort((a, b) => b.index - a.index);
+
+        let qualifiedOriginIndex = -1;
+        for (const sweep of qualifyingSweeps) {
+          const fvgIndex = displacementFvgForBreak(candles, i, sweep.index, event.direction);
+          if (fvgIndex < 0) continue;
+
+          // The OB is the last opposing candle at or after the sweep and before
+          // the FVG's first candle. This ties the origin to the actual impulse,
+          // instead of accidentally selecting a later counter candle before BOS.
+          const originIndex = lastOpposingCandle(
+            candles,
+            fvgIndex - 1,
+            event.direction,
+            sweep.index,
+          );
+          if (originIndex >= sweep.index) {
+            qualifiedOriginIndex = originIndex;
+            break;
           }
+        }
+
+        if (qualifiedOriginIndex >= 0) {
+          const origin = candles[qualifiedOriginIndex];
+          orderBlocks.push({
+            direction: event.direction,
+            high: origin.high,
+            low: origin.low,
+            ts: origin.ts,
+            index: qualifiedOriginIndex,
+            mitigated: false,
+            invalidated: false,
+            displacementTs: current.ts,
+          });
         }
       }
 
@@ -360,7 +407,10 @@ export function evaluateInstitutionalSMC(
   if (!direction) blockedReasons.push("No confirmed directional BOS/CHoCH.");
   if (!activeOb) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
   if (activeOb && execution.length) {
-    const postOb = execution.filter((c) => c.ts > activeOb.ts);
+    // IDM/tap chronology begins only after the BOS/CHoCH candle has confirmed
+    // this OB. Candles between the origin candle and structural confirmation
+    // cannot count as a post-qualification IDM sweep or POI retest.
+    const postOb = execution.filter((c) => c.ts > activeOb.displacementTs);
     const idmCandidates: ConfirmedPivot[] = [];
     const rangeIsValid = externalDealingRange != null &&
       externalDealingRange.high.price > externalDealingRange.low.price;
@@ -388,7 +438,7 @@ export function evaluateInstitutionalSMC(
         (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
       if (!swept) continue;
       const touchedBeforeSweep = postOb.some((c) =>
-        c.ts > activeOb.ts && c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
+        c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
       if (touchedBeforeSweep) continue; // OB must still be unmitigated when IDM is raided.
       const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
       if (tap) {
