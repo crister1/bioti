@@ -236,6 +236,8 @@ export interface BacktestResult {
   smcProfile?: Record<string, number>;
   /** Counts of institutional-engine blocking reasons across every scored historical evaluation. */
   engineBlockReasonEvaluations?: Record<string, number>;
+  /** Blocking reasons split by matrix and confirmed institutional direction. */
+  engineBlockReasonEvaluationsByMatrixDirection?: Record<string, Record<string, number>>;
   /** Scored evaluations that did not expose the institutional engine state for diagnosis. */
   engineEvaluationsWithoutState?: number;
 }
@@ -358,6 +360,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
   const smcProfile: Record<string, number> = {};
   const engineBlockReasonEvaluations: Record<string, number> = {};
+  const engineBlockReasonEvaluationsByMatrixDirection: Record<string, Record<string, number>> = {};
   let engineEvaluationsWithoutState = 0;
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
@@ -450,10 +453,24 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     scored++;
     const engineState = res.institutionalEngine;
     if (engineState) {
-      for (const rawReason of engineState.blockedReasons ?? []) {
+      const engineDirection = engineState.trend === 1
+        ? "LONG"
+        : engineState.trend === -1
+          ? "SHORT"
+          : "UNSET";
+      const matrixDirectionKey = `${matrix.name}|${engineDirection}`;
+      const matrixDirectionReasons = engineBlockReasonEvaluationsByMatrixDirection[matrixDirectionKey] ?? {};
+      // setupQuality.reasons includes adapter-level diagnostics (for example the
+      // Premium/Discount array explanation) as well as engine blockers. Prefer it
+      // so the matrix breakdown matches the reasons actually shown to users.
+      const diagnosticReasons = res.setupQuality?.reasons ?? engineState.blockedReasons ?? [];
+      for (const rawReason of diagnosticReasons) {
         const reason = rawReason.trim();
-        if (reason) engineBlockReasonEvaluations[reason] = (engineBlockReasonEvaluations[reason] ?? 0) + 1;
+        if (!reason) continue;
+        engineBlockReasonEvaluations[reason] = (engineBlockReasonEvaluations[reason] ?? 0) + 1;
+        matrixDirectionReasons[reason] = (matrixDirectionReasons[reason] ?? 0) + 1;
       }
+      engineBlockReasonEvaluationsByMatrixDirection[matrixDirectionKey] = matrixDirectionReasons;
     } else {
       engineEvaluationsWithoutState++;
     }
@@ -850,6 +867,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     confluenceDiagnostics,
     smcProfile,
     engineBlockReasonEvaluations,
+    engineBlockReasonEvaluationsByMatrixDirection,
     engineEvaluationsWithoutState,
     setupDiagnostics,
     empiricalCalibration: buildEmpiricalCalibrationReport(trades),

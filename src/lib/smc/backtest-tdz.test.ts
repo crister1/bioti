@@ -26,7 +26,15 @@ describe("runBacktest setup diagnostics", () => {
         modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }],
       },
       tradeStatus: "Waiting For Entry",
+      setupQuality: {
+        reasons: [
+          "Market is outside the required Premium/Discount array.",
+          "No confirmed inducement swing in the required Premium/Discount array.",
+          "No valid sweep + displacement + FVG + structure Order Block.",
+        ],
+      },
       institutionalEngine: {
+        trend: 1,
         blockedReasons: [
           "No confirmed inducement swing in the required Premium/Discount array.",
           "No valid sweep + displacement + FVG + structure Order Block.",
@@ -40,8 +48,16 @@ describe("runBacktest setup diagnostics", () => {
 
     expect(result.signalsScored).toBe(5);
     expect(result.engineBlockReasonEvaluations).toEqual({
+      "Market is outside the required Premium/Discount array.": 5,
       "No confirmed inducement swing in the required Premium/Discount array.": 5,
       "No valid sweep + displacement + FVG + structure Order Block.": 5,
+    });
+    expect(result.engineBlockReasonEvaluationsByMatrixDirection).toEqual({
+      "A|LONG": {
+        "Market is outside the required Premium/Discount array.": 5,
+        "No confirmed inducement swing in the required Premium/Discount array.": 5,
+        "No valid sweep + displacement + FVG + structure Order Block.": 5,
+      },
     });
     expect(result.engineEvaluationsWithoutState).toBe(0);
     expect(result.totalTrades).toBe(0);
