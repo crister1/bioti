@@ -392,7 +392,7 @@ describe("institutional SMC engine v2", () => {
       candle(6, 101, 101.5, 98.5, 100),
       // Keep the bullish POI in discount so a valid LONG IDM can form
       // between the OB and equilibrium.
-      candle(7, 99.3, 99.8, 99.2, 99.5),
+      candle(7, 99.7, 99.8, 99.2, 99.3),
       candle(8, 102, 103.5, 102, 103),
       candle(9, 103, 106, 102.5, 105),
     ];
