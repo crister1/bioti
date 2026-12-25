@@ -557,7 +557,12 @@ export function evaluateInstitutionalSMC(
       if (selectedLifecycle) break;
     }
 
-    if (!rangeIsValid) {
+    if (!selectedLifecycle && orderedCandidateObs.length &&
+        orderedCandidateObs.every((ob) => ob.mitigated)) {
+      // A mitigated OB can remain in the search set to preserve an already
+      // forming IDM→tap→confirmation lifecycle, but cannot start a fresh one.
+      blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+    } else if (!rangeIsValid) {
       blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
     } else if (!sawIdmCandidate) {
       blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
