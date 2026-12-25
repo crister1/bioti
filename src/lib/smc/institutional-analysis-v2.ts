@@ -72,10 +72,24 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
   const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
   const currentPrice = last.close;
+  const externalRange = state.externalDealingRange;
+  const hasAnchoredRange = !!externalRange &&
+    externalRange.high.price > externalRange.low.price &&
+    (direction === "LONG"
+      ? state.protectedLow?.price === externalRange.low.price &&
+        externalRange.high.kind === "HIGH"
+      : state.protectedHigh?.price === externalRange.high.price &&
+        externalRange.low.kind === "LOW");
   const activeOb = state.plan?.ob
-    ?? [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
+    ?? [...state.orderBlocks].reverse().find((ob) =>
+      ob.direction === direction && !ob.invalidated && hasAnchoredRange && externalRange &&
+      (direction === "LONG"
+        ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
+        : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price));
   const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
-  const stopLoss = state.plan?.stopLoss ?? (direction === "LONG" ? (state.protectedLow?.price ?? activeOb?.low ?? currentPrice) : (state.protectedHigh?.price ?? activeOb?.high ?? currentPrice));
+  const stopLoss = state.plan?.stopLoss ?? (activeOb
+    ? (direction === "LONG" ? activeOb.low : activeOb.high)
+    : currentPrice);
   const tp1 = state.plan?.tp1 ?? currentPrice;
   const tp2 = state.plan?.tp2 ?? currentPrice;
   const rrValue = state.plan?.riskReward ?? 0;
@@ -83,8 +97,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const ssl = nearestBelow(state.weakLows.map((p) => p.price), currentPrice);
   const protectedHigh = state.protectedHigh?.price;
   const protectedLow = state.protectedLow?.price;
-  const externalRange = state.externalDealingRange;
-  const rangeValid = externalRange != null && externalRange.high.price > externalRange.low.price;
+  const rangeValid = hasAnchoredRange;
   const rangeHigh = rangeValid ? externalRange!.high.price : undefined;
   const rangeLow = rangeValid ? externalRange!.low.price : undefined;
   const equilibrium = rangeValid ? rangeLow! + 0.5 * (rangeHigh! - rangeLow!) : NaN;
