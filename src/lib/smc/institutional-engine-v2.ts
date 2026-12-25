@@ -8,6 +8,8 @@ export interface InstitutionalSMCConfig {
   /** Duration of the execution candle; UTC session checks use its close timestamp. */
   candleDurationMs: number;
   structureCandleDurationMs: number;
+  /** Absolute volatility/liquidity buffer supplied by the adapter; never used as a trend filter. */
+  stopBufferPrice?: number;
 }
 
 export interface ConfirmedPivot {
@@ -661,7 +663,10 @@ export function evaluateInstitutionalSMC(
           blockedReasons.push("The selected OB has no matching external-liquidity sweep for structural stop anchoring.");
         }
         const stopAnchor = sweptLiquidity?.wick ?? NaN;
-        const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
+        const buffer = Math.max(
+          Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent),
+          Number.isFinite(config.stopBufferPrice) ? Math.max(0, config.stopBufferPrice!) : 0,
+        );
         const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
         const risk = Math.abs(entry - stopLoss);
         const inCorrectArray = direction === "LONG"
