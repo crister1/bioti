@@ -12,13 +12,13 @@ const result = (r: number[]): BacktestResult => ({
     ts: i + 1, signalTs: i + 1, resolvedTs: i + 2, direction: "LONG",
     entry: 1, sl: 0.5, tp1: 2, tp: 3, exit: value > 0 ? 2 : 0.5,
     outcome: value > 0 ? "WIN" : "LOSS", exitReason: value > 0 ? "TP1" : "SL",
-    tp1Touched: value > 0, hitTP1: value > 0, timedOut: false, unfilledRunner: false, r: value,
+    tp1Touched: value > 0, r: value,
   })),
   winRate: r.filter(v => v > 0).length / Math.max(1, r.length) * 100,
   profitFactor: 1, totalTrades: r.length, avgR: r.reduce((a,b)=>a+b,0) / Math.max(1,r.length),
   equityCurve: r.map((value, i) => ({ ts: i + 1, equity: r.slice(0, i + 1).reduce((a,b)=>a+b,0) })),
-  signalsScored: 1, qualifiedSignals: 1, filteredSetups: 0, noFillSetups: 0,
-  slHits: 0, tp1Hits: 0, tp1Touches: 0, tp2Hits: 0, timedOutTrades: 0, unfilledRunners: 0,
+  signalsScored: 1, qualifiedSignals: 1, filteredSetups: 0,
+  slHits: 0, tp1Touches: 0, tp2Hits: 0,
 });
 
 describe("controlled historical comparison", () => {
