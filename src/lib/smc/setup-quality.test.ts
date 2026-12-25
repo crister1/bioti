@@ -3,11 +3,11 @@ import { classifySetupQuality } from "./setup-quality";
 import type { ConfluenceModule } from "./types";
 
 const modules: ConfluenceModule[] = [
-  { key: "CORE_SMC", label: "Core SMC", points: 35, max: 35, passed: true, detail: "" },
-  { key: "SUPPLY_DEMAND", label: "Supply demand", points: 20, max: 20, passed: true, detail: "" },
-  { key: "CRT", label: "CRT", points: 15, max: 15, passed: true, detail: "" },
-  { key: "BREAKOUT_RETEST", label: "Breakout retest", points: 15, max: 15, passed: true, detail: "" },
-  { key: "HORIZONTAL_SR", label: "Horizontal S&R", points: 15, max: 15, passed: true, detail: "" },
+  { key: "CORE_SMC", label: "Core SMC", points: 60, max: 60, passed: true, detail: "" },
+  { key: "SUPPLY_DEMAND", label: "Supply demand", points: 10, max: 10, passed: true, detail: "" },
+  { key: "CRT", label: "CRT", points: 10, max: 10, passed: true, detail: "" },
+  { key: "BREAKOUT_RETEST", label: "Breakout retest", points: 10, max: 10, passed: true, detail: "" },
+  { key: "HORIZONTAL_SR", label: "Horizontal S&R", points: 10, max: 10, passed: true, detail: "" },
 ];
 
 const base = {
@@ -16,7 +16,7 @@ const base = {
   ltfTrigger: "CHOCH" as const,
   setupState: "TRACKING",
   score: 100,
-  threshold: 70,
+  threshold: 60,
   confluenceQualified: true,
 };
 
@@ -39,7 +39,7 @@ describe("classifySetupQuality", () => {
       const passed = ["CORE_SMC", "SUPPLY_DEMAND", "BREAKOUT_RETEST"].includes(m.key);
       return { ...m, passed, points: passed ? m.max : 0 };
     });
-    const result = classifySetupQuality({ ...base, modules: partial, score: 70 });
+    const result = classifySetupQuality({ ...base, modules: partial, score: 80 });
     expect(result.grade).toBe("B");
     expect(result.status).toBe("READY");
   });
