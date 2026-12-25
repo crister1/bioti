@@ -160,7 +160,7 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
   const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
   if (!feed) return [];
   const to = Math.floor(Date.now() / 1000);
-  const from = to - tfSeconds * Math.min(limit, 5000);
+  const from = to - tfSeconds * Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${resolution}&from=${from}&to=${to}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Pyth ${res.status}`);
