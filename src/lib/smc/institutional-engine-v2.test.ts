@@ -475,13 +475,13 @@ describe("institutional SMC engine v2", () => {
       candle(9, 103, 106, 102.5, 105),
     ];
     const execution = [
-      candle(14, 100.2, 100.4, 99.7, 100), // POI tap before IDM is confirmed
-      candle(15, 100.1, 100.4, 100.1, 100.2),
-      candle(16, 100.2, 100.5, 100, 100.3), // IDM pivot: discount and above POI
-      candle(17, 100.3, 100.6, 100.1, 100.4), // confirms IDM
-      candle(18, 100.4, 100.5, 100.2, 100.3), // IDM is now knowable
-      candle(19, 100.3, 100.4, 99.9, 100), // sweep after confirmation
-      candle(20, 100, 100.3, 99.7, 100.1), // subsequent POI retap
+      candle(13, 100.2, 100.4, 99.7, 100), // first execution candle at the confirmed HTF close
+      candle(14, 100.1, 100.4, 100.1, 100.2),
+      candle(15, 100.2, 100.5, 100, 100.3), // IDM pivot: discount and above POI
+      candle(16, 100.3, 100.6, 100.1, 100.4), // confirms IDM
+      candle(17, 100.4, 100.5, 100.2, 100.3), // IDM is now knowable
+      candle(18, 100.3, 100.4, 99.9, 100), // sweep after confirmation
+      candle(19, 100, 100.3, 99.7, 100.1), // subsequent POI retap
     ];
 
     const result = evaluateInstitutionalSMC(structure, execution, {
@@ -492,8 +492,8 @@ describe("institutional SMC engine v2", () => {
     });
 
     expect(result.orderBlocks[0]).toMatchObject({ direction: "LONG", high: 99.8, low: 99.2 });
-    expect(result.inducement).toMatchObject({ level: 100, pivotTs: 16, sweptTs: 19 });
-    expect(result.poiTapTs).toBe(20);
+    expect(result.inducement).toMatchObject({ level: 100, pivotTs: 15, sweptTs: 18 });
+    expect(result.poiTapTs).toBe(19);
   });
 
   it("anchors LONG stops beyond the external SSL sweep wick, not the OB edge", () => {
