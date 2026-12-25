@@ -116,8 +116,8 @@ describe("institutional SMC engine v2", () => {
       candle(3, 100, 101, 99.8, 100.5),
       candle(4, 101, 102, 100.2, 101.5), // intervening swing high
       candle(5, 101.5, 101.8, 100.3, 101),
-      candle(6, 101, 101.5, 98.5, 99),  // SSL sweep + bearish OB origin
-      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(6, 101, 101.5, 98.5, 100), // SSL sweep + bearish OB origin; close reclaims prior low
+      candle(7, 99, 100.5, 98.8, 100),
       candle(8, 100, 103.5, 102, 103),  // bullish FVG; confirms protected low
       candle(9, 103, 106, 102.5, 105),   // BOS closes above external swing high
     ];
