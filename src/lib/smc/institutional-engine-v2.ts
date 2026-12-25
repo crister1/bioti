@@ -432,7 +432,9 @@ export function evaluateInstitutionalSMC(
     externalDealingRange = { high: rangeTp2Pivot, low: protectedLow };
   } else if (direction === "SHORT" && protectedHigh && rangeTp2Pivot) {
     externalDealingRange = { high: protectedHigh, low: rangeTp2Pivot };
-  } else {
+  } else if (direction) {
+    // A directional setup without both its protected anchor and a confirmed
+    // TP2 pivot has no valid dealing range and cannot pass array validation.
     externalDealingRange = null;
   }
   const activeOb = direction
