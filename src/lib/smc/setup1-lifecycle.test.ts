@@ -12,7 +12,7 @@ const base = {
 };
 
 describe("Setup 1 single POI/sweep lifecycle", () => {
-  it("returns the same identity for repeated SCOB/CHoCH confirmations from the same POI and sweep", () => {
+  it("returns the same identity for repeated CHoCH confirmations from the same POI and sweep", () => {
     const firstConfirmation = setupLifecycleKey(base);
     const laterConfirmation = setupLifecycleKey({ ...base });
     expect(laterConfirmation).toBe(firstConfirmation);
