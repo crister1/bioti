@@ -19,7 +19,6 @@ export interface CachedLedger {
   key: string;
   trades: BacktestTrade[];
   filteredSetups: number;
-  noFillSetups: number;
   updatedAt: number;
   /** Oldest and newest candle timestamp ever swept for this key. */
   coveredFrom: number;
@@ -27,7 +26,6 @@ export interface CachedLedger {
   rejectedHtfBias?: number;
   rejectedPoi?: number;
   rejectedPrematureLtf?: number;
-  rejectedEntryDistance?: number;
   rejectedStopGeometry?: number;
   rejectedTargetReward?: number;
   rejectedFriction?: number;
@@ -62,13 +60,11 @@ export function statsFromTrades(
   trades: BacktestTrade[],
   extras: {
     filteredSetups: number;
-    noFillSetups: number;
     signalsScored?: number;
     qualifiedSignals?: number;
     rejectedHtfBias?: number;
     rejectedPoi?: number;
     rejectedPrematureLtf?: number;
-    rejectedEntryDistance?: number;
     rejectedStopGeometry?: number;
     rejectedTargetReward?: number;
     rejectedFriction?: number;
@@ -101,7 +97,6 @@ export function statsFromTrades(
     rejectedHtfBias: extras.rejectedHtfBias ?? 0,
     rejectedPoi: extras.rejectedPoi ?? 0,
     rejectedPrematureLtf: extras.rejectedPrematureLtf ?? 0,
-    rejectedEntryDistance: extras.rejectedEntryDistance ?? 0,
     rejectedStopGeometry: extras.rejectedStopGeometry ?? 0,
     rejectedTargetReward: extras.rejectedTargetReward ?? 0,
     rejectedFriction: extras.rejectedFriction ?? 0,
@@ -110,13 +105,9 @@ export function statsFromTrades(
     signalsScored: extras.signalsScored ?? 0,
     qualifiedSignals: extras.qualifiedSignals ?? sorted.length,
     filteredSetups: extras.filteredSetups,
-    noFillSetups: extras.noFillSetups,
     slHits: sorted.filter((t) => t.exitReason === "SL").length,
-    tp1Hits: sorted.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: sorted.filter((t) => t.tp1Touched).length,
     tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
-    timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
-    unfilledRunners: sorted.filter((t) => t.unfilledRunner).length,
     empiricalCalibration: buildEmpiricalCalibrationReport(sorted),
   };
 }
@@ -145,14 +136,12 @@ export function mergeIntoLedger(
     trades,
     // Skipped-setup counters only accumulate for genuinely new ground.
     filteredSetups: (prev?.filteredSetups ?? 0) + (added > 0 ? run.filteredSetups : 0),
-    noFillSetups: (prev?.noFillSetups ?? 0) + (added > 0 ? run.noFillSetups : 0),
     updatedAt: Date.now(),
     coveredFrom: Math.min(prev?.coveredFrom || coverage.from, coverage.from),
     coveredTo: Math.max(prev?.coveredTo ?? 0, coverage.to),
     rejectedHtfBias: (prev?.rejectedHtfBias ?? 0) + (added > 0 ? run.rejectedHtfBias ?? 0 : 0),
     rejectedPoi: (prev?.rejectedPoi ?? 0) + (added > 0 ? run.rejectedPoi ?? 0 : 0),
     rejectedPrematureLtf: (prev?.rejectedPrematureLtf ?? 0) + (added > 0 ? run.rejectedPrematureLtf ?? 0 : 0),
-    rejectedEntryDistance: (prev?.rejectedEntryDistance ?? 0) + (added > 0 ? run.rejectedEntryDistance ?? 0 : 0),
     rejectedStopGeometry: (prev?.rejectedStopGeometry ?? 0) + (added > 0 ? run.rejectedStopGeometry ?? 0 : 0),
     rejectedTargetReward: (prev?.rejectedTargetReward ?? 0) + (added > 0 ? run.rejectedTargetReward ?? 0 : 0),
     rejectedFriction: (prev?.rejectedFriction ?? 0) + (added > 0 ? run.rejectedFriction ?? 0 : 0),
@@ -167,11 +156,9 @@ export function mergeIntoLedger(
   return {
     cumulative: statsFromTrades(trades, {
       filteredSetups: ledger.filteredSetups,
-      noFillSetups: ledger.noFillSetups,
       rejectedHtfBias: ledger.rejectedHtfBias,
       rejectedPoi: ledger.rejectedPoi,
       rejectedPrematureLtf: ledger.rejectedPrematureLtf,
-      rejectedEntryDistance: ledger.rejectedEntryDistance,
       rejectedStopGeometry: ledger.rejectedStopGeometry,
       rejectedTargetReward: ledger.rejectedTargetReward,
       rejectedFriction: ledger.rejectedFriction,
