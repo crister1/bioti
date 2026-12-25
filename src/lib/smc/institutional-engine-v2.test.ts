@@ -128,10 +128,10 @@ describe("institutional SMC engine v2", () => {
       close: 200 - bar.close,
     }));
     bearish.push(
-      candle(9, 97, 98, 96, 97.5),
-      candle(10, 96, 97, 94, 95),
-      candle(11, 95, 98, 95, 97),
-      candle(12, 97, 100, 96.5, 99.5),
+      candle(9, 97, 98, 90, 91),   // decisive external bearish BOS
+      candle(10, 92, 93, 88, 89),  // new external swing low
+      candle(11, 89, 92, 89, 91),  // confirms the lower low
+      candle(12, 91, 100, 90, 99),
     );
 
     const result = evaluateInstitutionalSMC(bearish, bearish, {
