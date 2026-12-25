@@ -381,6 +381,43 @@ describe("institutional SMC engine v2", () => {
     expect(result.poiTapTs).toBeUndefined();
   });
 
+  it("allows a fresh IDM-sweep→POI-tap sequence after an earlier pre-IDM POI touch", () => {
+    const structure = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 100),
+      // Keep the bullish POI in discount so a valid LONG IDM can form
+      // between the OB and equilibrium.
+      candle(7, 99.3, 99.8, 99.2, 99.5),
+      candle(8, 102, 103.5, 102, 103),
+      candle(9, 103, 106, 102.5, 105),
+    ];
+    const execution = [
+      candle(14, 100.2, 100.4, 99.7, 100), // POI tap before IDM is confirmed
+      candle(15, 100.1, 100.4, 100.1, 100.2),
+      candle(16, 100.2, 100.5, 100, 100.3), // IDM pivot: discount and above POI
+      candle(17, 100.3, 100.6, 100.1, 100.4), // confirms IDM
+      candle(18, 100.4, 100.5, 100.2, 100.3), // IDM is now knowable
+      candle(19, 100.3, 100.4, 99.9, 100), // sweep after confirmation
+      candle(20, 100, 100.3, 99.7, 100.1), // subsequent POI retap
+    ];
+
+    const result = evaluateInstitutionalSMC(structure, execution, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      candleDurationMs: 1,
+      structureCandleDurationMs: 4,
+    });
+
+    expect(result.orderBlocks[0]).toMatchObject({ direction: "LONG", high: 99.8, low: 99.2 });
+    expect(result.inducement).toMatchObject({ level: 100, pivotTs: 16, sweptTs: 19 });
+    expect(result.poiTapTs).toBe(20);
+  });
+
   it("rejects duplicate or out-of-order websocket candles", () => {
     const engine = new SMCInstitutionalEngine({ pivotLookback: 1 });
     engine.onCandleClose(candle(10, 5, 6, 4, 5));

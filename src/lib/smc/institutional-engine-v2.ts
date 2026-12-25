@@ -583,8 +583,15 @@ export function evaluateInstitutionalSMC(
         const swept = postOb.find((c) => c.ts > candidate.confirmedTs &&
           (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
         if (!swept) continue;
+        // A POI interaction before the IDM pivot is confirmed belongs to an
+        // earlier price leg and must not permanently consume this OB. Only a
+        // tap after the IDM became knowable but before its sweep breaks the
+        // required IDM-sweep → subsequent-OB-tap sequence.
         const touchedBeforeSweep = postOb.some((c) =>
-          c.ts < swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
+          c.ts > candidate.confirmedTs &&
+          c.ts < swept.ts &&
+          c.low <= candidateOb.high &&
+          c.high >= candidateOb.low);
         if (touchedBeforeSweep) continue;
         const tap = postOb.find((c) =>
           c.ts >= swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
