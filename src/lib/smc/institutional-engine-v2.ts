@@ -666,34 +666,10 @@ export function evaluateInstitutionalSMC(
             // Reconstruct the resting-order lifecycle from closed candles on every
             // evaluation. This keeps live streaming and historical replay causal:
             // confirmation arms the limit; only a later candle can fill it.
-            let executionStatus: "ARMED" | "FILLED" = "ARMED";
-            let fillTs: number | undefined;
-            let cancellationReason: string | undefined;
             const confirmationIndex = execution.findIndex((c) => c.ts === confirmation.ts);
-            for (let j = confirmationIndex + 1; j < execution.length; j++) {
-              const c = execution[j];
-              if (direction === "LONG" ? c.close < activeOb.low : c.close > activeOb.high) {
-                cancellationReason = "Selected order block invalidated by a closed candle before the limit entry filled.";
-                break;
-              }
-              if (direction === "LONG" ? c.close <= stopLoss : c.close >= stopLoss) {
-                cancellationReason = "Structural stop invalidated by a closed candle before the limit entry filled.";
-                break;
-              }
-              const entryTouched = c.low <= entry && c.high >= entry;
-              const stopTouched = direction === "LONG" ? c.low <= stopLoss : c.high >= stopLoss;
-              if (entryTouched && stopTouched) {
-                cancellationReason = "Ambiguous OHLC path crossed both resting entry and stop; conservatively cancelled.";
-                break;
-              }
-              if (entryTouched) {
-                executionStatus = "FILLED";
-                fillTs = c.ts;
-                break;
-              }
-            }
-            if (cancellationReason) {
-              blockedReasons.push(cancellationReason);
+            const lifecycle = evaluateRestingLimitLifecycle(confirmationIndex >= 0 ? execution.slice(confirmationIndex + 1) : [], direction, entry, stopLoss, activeOb.high, activeOb.low);
+            if (lifecycle.status === "CANCELLED") {
+              blockedReasons.push(lifecycle.reason ?? "Resting order cancelled.");
             } else {
               plan = {
                 direction, entry, stopLoss, tp1, tp2,
@@ -704,8 +680,8 @@ export function evaluateInstitutionalSMC(
                 ob: activeOb,
                 inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
                 sweptLiquidity,
-                executionStatus,
-                fillTs,
+                executionStatus: lifecycle.status === "FILLED" ? "FILLED" : "ARMED",
+                fillTs: lifecycle.fillTs,
               };
             }
           }
