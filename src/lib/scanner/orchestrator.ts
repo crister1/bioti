@@ -250,7 +250,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         const now = Date.now();
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        if (l.length < 60) { share(false); continue; }
+        // Do not impose a scanner-only minimum history threshold. The institutional
+        // engine validates confirmed pivots, sweeps, and chronology from the candles
+        // actually supplied; insufficient structure naturally produces no setup.
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
