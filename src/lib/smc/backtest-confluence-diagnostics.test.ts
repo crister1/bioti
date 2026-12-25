@@ -4,7 +4,7 @@ import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backt
 describe("backtest confluence diagnostics", () => {
   it("aggregates score buckets, module pass rates and checklist failures", () => {
     const d = createConfluenceDiagnostics();
-    recordConfluenceEvaluation(d, 55, [
+    recordConfluenceEvaluation(d, 60, [
       { key: "CORE_SMC", label: "Core SMC", points: 60, max: 60, passed: true },
       { key: "CRT", label: "CRT", points: 0, max: 10, passed: false },
     ], [{ key: "choch", label: "CHoCH", passed: false, detail: "No valid CHoCH" }], ["No confirmed internal inducement swing beyond the Order Block.", "No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap."]);
@@ -13,9 +13,9 @@ describe("backtest confluence diagnostics", () => {
       { key: "CRT", label: "CRT", points: 10, max: 10, passed: true },
     ], [{ key: "choch", label: "CHoCH", passed: true }]);
     expect(d.evaluations).toBe(2);
-    expect(d.scoreSum / d.evaluations).toBe(65);
+    expect(d.scoreSum / d.evaluations).toBe(67.5);
     expect(d.scoreMax).toBe(75);
-    expect(d.scoreBuckets["50-59"]).toBe(1);
+    expect(d.scoreBuckets["60-69"]).toBe(1);
     expect(d.scoreBuckets["70-79"]).toBe(1);
     expect(d.modules.CORE_SMC.passed).toBe(2);
     expect(d.modules.CRT.failed).toBe(1);
