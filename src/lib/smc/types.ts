@@ -135,7 +135,7 @@ export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
   mode: Mode;
-  direction: Direction;
+  direction: BiasDirection;
   currentPrice: number;
   /** Confirmed protected range used by the Premium/Discount calculation. */
   dealingRange?: { high: number; low: number; equilibrium: number; inOTE?: boolean };
