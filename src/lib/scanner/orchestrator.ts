@@ -3,13 +3,13 @@
  *
  * Streams validated setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
- * 75-point confluence) is consumed as-is and never modified here.
+ * 60-point Core SMC authorization score is consumed as-is; the backtest qualification is applied separately.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { INSTITUTIONAL_TARGET_WIN_RATE, qualifiesForInstitutionalScan } from "./institutional-qualification";
 
-export const CONFLUENCE_MIN = 35;
+export const CONFLUENCE_MIN = 60;
 export const WIN_RATE_MIN = INSTITUTIONAL_TARGET_WIN_RATE;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
@@ -276,8 +276,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Same mode, same matrix, same candles — evaluated on 3,000 bars with deep HTF history.
         const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
-        // Require a same-matrix/mode sample whose 95% Wilson lower bound is
-        // at least 90%, with positive net expectancy and profit factor > 1.
+        // Require the configured same-matrix/mode validation sample to meet the
+        // observed win-rate, positive-expectancy and profit-factor gates.
         // A TP1 touch with negative realized R is a loss, never a scanner win.
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (!qualifiesForInstitutionalScan(bt.trades)) { share(false); continue; }
