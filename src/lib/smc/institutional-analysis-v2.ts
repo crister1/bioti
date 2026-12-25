@@ -121,7 +121,12 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const inCorrectArray = hasDirectionalBias && (direction === "LONG"
     ? rangeValid && fibLevel < 0.5
     : rangeValid && fibLevel > 0.5);
-  // A confirmed LTF shift remains valid after later closed candles. Requiring it\n  // to equal the latest candle made scanner emission depend on polling cadence:\n  // a valid armed limit disappeared as soon as one more candle closed. The\n  // engine already guarantees this timestamp follows the IDM sweep and POI tap.\n  const ltfConfirmationValid = state.ltfConfirmationTs != null &&\n    state.poiTapTs != null && state.ltfConfirmationTs >= state.poiTapTs;
+  // A confirmed LTF shift remains valid after later closed candles. Requiring it
+  // to equal the latest candle made scanner emission depend on polling cadence:
+  // a valid armed limit disappeared as soon as one more candle closed. The
+  // engine already guarantees this timestamp follows the IDM sweep and POI tap.
+  const ltfConfirmationValid = state.ltfConfirmationTs != null &&
+    state.poiTapTs != null && state.ltfConfirmationTs >= state.poiTapTs;
   const relevantSweep = hasDirectionalBias
     ? [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"))
     : undefined;
