@@ -4,7 +4,7 @@ import { detectInstitutionalOBs } from "./institutional-zones";
 import type { PDEngineResult } from "./pdArrayEngine";
 import type { BiasResult } from "./bias";
 import type { BTCCandles } from "./btc-context";
-import type { ProtectedLevels } from "./institutional";
+import type { ProtectedLevels } from "./institutional-structure";
 import type { StructuralPOICandidate } from "./pois";
 import type { SMCZone } from "./zones";
 import { processInstitutionalSMCAnalysis } from "./institutional-analysis-v2";
