@@ -89,7 +89,7 @@ export interface BacktestSetupDiagnostic {
   targetDistanceAtr?: number;
   targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
-  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "TRADED";
+  status: "PENDING" | "CANCELLED_UNFILLED" | "REJECTED_INVALID_RISK" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "TRADED";
   detail?: string;
   fillTs?: number;
   exitReason?: ExitReason;
