@@ -570,9 +570,23 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     let cancelledBeforeFill = false;
     for (let j = i + 1; j < candles.length; j++) {
       const c = candles[j];
+      // The selected OB is the order's source POI. A body close through
+      // its far boundary invalidates that POI even when the wider sweep-based
+      // structural stop has not yet been reached.
+      const obHigh = res.poi?.ob?.high;
+      const obLow = res.poi?.ob?.low;
+      const obCloseInvalidation = Number.isFinite(obHigh) && Number.isFinite(obLow)
+        ? (dir === "LONG" ? c.close < obLow! : c.close > obHigh!)
+        : false;
+      if (obCloseInvalidation) {
+        cancelledBeforeFill = true;
+        diagnostic.detail = "Selected order block invalidated by a closed candle before the limit entry filled.";
+        break;
+      }
       const stopCloseInvalidation = dir === "LONG" ? c.close <= sl : c.close >= sl;
       if (stopCloseInvalidation) {
         cancelledBeforeFill = true;
+        diagnostic.detail = "Structural stop invalidated by a closed candle before the limit entry filled.";
         break;
       }
       const entryTouched = dir === "LONG"
