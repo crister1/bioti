@@ -21,3 +21,5 @@
 - Backtest friction: R is reduced by the asset-sensitive estimated bid/ask spread plus the flat 4 bps round-trip fee from institutional-risk.ts; runner resolution remains TP2-based.
 
 - Backtests pass a per-run cache of confirmed HTF institutional structure keyed by symbol, matrix and closed HTF timestamps; recompute execution-timeframe lifecycle and live-price gates at each evaluation.
+
+- P0 institutional execution (2026-12-25): authorized entry is the OB mean-threshold (Layer B), not the LTF confirmation close. Confirmation only arms the setup. Absolute stop buffer is ATR-scaled (crypto 1.8×, commodity 1.0×, FX/other 0.5×) with a 3 bps percent floor. M5 matrices enforce London/NY UTC killzones. Non-directional HTF structure (trend=0) never invents a LONG bias for authorization.
