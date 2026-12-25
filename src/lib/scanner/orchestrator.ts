@@ -1,7 +1,7 @@
 /**
  * Scanner orchestration layer.
  *
- * Streams validated setups as soon as each pair passes validation — it never waits for the
+ * Streams V2-authorized setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
  * 60-point Core SMC authorization score is consumed as-is; historical backtest results are informational only.
  */
@@ -11,6 +11,19 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 export const CONFLUENCE_MIN = 60;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
+
+const TIMEFRAME_MS: Record<string, number> = {
+  M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000,
+  "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
+};
+const HISTORY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Native candle count covering 30 days plus boundary candles for closed-bar filtering. */
+export function scannerHistoryLimit(timeframe: string): number {
+  const interval = TIMEFRAME_MS[timeframe];
+  if (!interval) throw new Error(`Unsupported scanner timeframe: ${timeframe}`);
+  return Math.ceil(HISTORY_WINDOW_MS / interval) + 2;
+}
 
 /** Stable identity of the physical OB, deliberately independent of matrix and mode.
  * The same HTF order block must not be consumed again by another matrix/mode.
@@ -235,10 +248,13 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           }
         }
                 metrics.apiCalls = apiCalls.n;
+        const ltfLimit = scannerHistoryLimit(matrix.ltf);
+        const mtfLimit = scannerHistoryLimit(matrix.mtf);
+        const htfLimit = scannerHistoryLimit(matrix.htf);
         const [ltf, mtf, htf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: ltfLimit } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: mtfLimit } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: htfLimit } })),
         ]);
 
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
@@ -253,7 +269,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         // actually supplied; insufficient structure naturally produces no setup.
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: ltfLimit, inter: mtfLimit, macro: htfLimit }).catch(() => undefined) : undefined;
         const analysis = processSMCStream({
           btc,
           symbol: asset.symbol,
