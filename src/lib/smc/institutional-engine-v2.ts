@@ -65,6 +65,8 @@ export interface InstitutionalSMCResult {
   trend: -1 | 0 | 1;
   protectedHigh: ConfirmedPivot | null;
   protectedLow: ConfirmedPivot | null;
+  /** Confirmed external HTF dealing range paired with the directional protected swing. */
+  externalDealingRange: { high: ConfirmedPivot; low: ConfirmedPivot } | null;
   pivots: ConfirmedPivot[];
   weakHighs: ConfirmedPivot[];
   weakLows: ConfirmedPivot[];
@@ -178,6 +180,8 @@ export function evaluateInstitutionalSMC(
     : [];
   let protectedHigh: ConfirmedPivot | null = precomputedStructure?.protectedHigh ?? null;
   let protectedLow: ConfirmedPivot | null = precomputedStructure?.protectedLow ?? null;
+  let externalDealingRange: InstitutionalSMCResult["externalDealingRange"] =
+    precomputedStructure?.externalDealingRange ?? null;
   let trend: -1 | 0 | 1 = precomputedStructure?.trend ?? 0;
   let lastSwingHigh: ConfirmedPivot | null = [...pivots].reverse().find((pivot) => pivot.kind === "HIGH") ?? null;
   let lastSwingLow: ConfirmedPivot | null = [...pivots].reverse().find((pivot) => pivot.kind === "LOW") ?? null;
@@ -259,12 +263,14 @@ export function evaluateInstitutionalSMC(
 
       if (pendingLow && i > pendingLow.pivot.index && current.close > pendingLow.interveningHigh.price) {
         protectedLow = pendingLow.pivot;
+        externalDealingRange = { high: pendingLow.interveningHigh, low: pendingLow.pivot };
         const weakIndex = weakLows.findIndex((pivot) => pivot.index === pendingLow!.pivot.index);
         if (weakIndex >= 0) weakLows.splice(weakIndex, 1);
         pendingLow = null;
       }
       if (pendingHigh && i > pendingHigh.pivot.index && current.close < pendingHigh.interveningLow.price) {
         protectedHigh = pendingHigh.pivot;
+        externalDealingRange = { high: pendingHigh.pivot, low: pendingHigh.interveningLow };
         const weakIndex = weakHighs.findIndex((pivot) => pivot.index === pendingHigh!.pivot.index);
         if (weakIndex >= 0) weakHighs.splice(weakIndex, 1);
         pendingHigh = null;
@@ -310,6 +316,7 @@ export function evaluateInstitutionalSMC(
       }
 
       if (event) {
+        if (event.kind === "CHoCH") externalDealingRange = null;
         events.push(event);
         const hasDirectionalFvg = event.direction === "LONG" ? bullishFvg(candles, i) : bearishFvg(candles, i);
         const sweepForDirection = sweeps.some((s) => s.index < i && s.index > priorBreakIndex &&
@@ -355,12 +362,20 @@ export function evaluateInstitutionalSMC(
   if (activeOb && execution.length) {
     const postOb = execution.filter((c) => c.ts > activeOb.ts);
     const idmCandidates: ConfirmedPivot[] = [];
+    const rangeIsValid = externalDealingRange != null &&
+      externalDealingRange.high.price > externalDealingRange.low.price;
+    const equilibrium = rangeIsValid
+      ? externalDealingRange!.low.price +
+        0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
+      : NaN;
     for (let i = radius; i < execution.length - radius; i++) {
       const kind = pivotAt(execution, i, radius);
-      if (kind === (direction === "LONG" ? "HIGH" : "LOW")) {
-        const price = direction === "LONG" ? execution[i].high : execution[i].low;
-        const liesOnRequiredSide = direction === "LONG" ? price > activeOb.high : price < activeOb.low;
-        if (liesOnRequiredSide && execution[i].ts > activeOb.ts) {
+      // LONG inducement is a confirmed swing LOW in HTF discount; SHORT is a swing HIGH in HTF premium.
+      if (kind === (direction === "LONG" ? "LOW" : "HIGH")) {
+        const price = direction === "LONG" ? execution[i].low : execution[i].high;
+        const liesInRequiredArray = rangeIsValid &&
+          (direction === "LONG" ? price < equilibrium : price > equilibrium);
+        if (liesInRequiredArray && execution[i].ts > activeOb.ts) {
           idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
         }
       }
@@ -381,7 +396,8 @@ export function evaluateInstitutionalSMC(
         break;
       }
     }
-    if (!idmCandidates.length) blockedReasons.push("No confirmed internal inducement swing beyond the Order Block.");
+    if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
+    else if (!idmCandidates.length) blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
     else if (!selectedLifecycle) blockedReasons.push("No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.");
     else {
       const { idm, swept, tap } = selectedLifecycle;
@@ -399,17 +415,20 @@ export function evaluateInstitutionalSMC(
           const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
           const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
           const risk = Math.abs(entry - stopLoss);
-          const rangeIsValid = protectedHigh != null && protectedLow != null && protectedHigh.price > protectedLow.price;
+          const rangeIsValid = externalDealingRange != null &&
+            externalDealingRange.high.price > externalDealingRange.low.price;
           const equilibrium = rangeIsValid
-            ? protectedLow!.price + 0.5 * (protectedHigh!.price - protectedLow!.price)
+            ? externalDealingRange!.low.price +
+              0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
             : NaN;
           const marketClose = entry;
           const inCorrectArray = direction === "LONG"
             ? rangeIsValid && marketClose < equilibrium
             : rangeIsValid && marketClose > equilibrium;
-          if (!inCorrectArray) blockedReasons.push(direction === "LONG"
-            ? "Market close is not in discount within the confirmed protected dealing range."
-            : "Market close is not in premium within the confirmed protected dealing range.");
+          if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
+          else if (!inCorrectArray) blockedReasons.push(direction === "LONG"
+            ? "Market close is not in discount within the confirmed external dealing range."
+            : "Market close is not in premium within the confirmed external dealing range.");
           const tp2Candidates = direction === "LONG"
             ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs)
             : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs);
@@ -442,7 +461,7 @@ export function evaluateInstitutionalSMC(
   }
 
   return {
-    trend, protectedHigh, protectedLow, pivots, weakHighs, weakLows,
+    trend, protectedHigh, protectedLow, externalDealingRange, pivots, weakHighs, weakLows,
     events, sweeps, orderBlocks, inducement, poiTapTs, ltfConfirmationTs, plan,
     authorized: plan !== null && blockedReasons.length === 0,
     blockedReasons,
