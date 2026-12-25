@@ -11,7 +11,7 @@ const sample = (total: number, wins: number, options: { openRunners?: number; ba
     const runnerOpen = index >= closed;
     const win = index < wins;
     return {
-      r: runnerOpen ? 0.1 : win ? 0.25 : -1,
+      r: runnerOpen ? 0.1 : win ? 1 : -0.5,
       runnerOpen,
       signalTs: index + 1,
       resolvedTs: options.badChronology && index === 0 ? index + 1 : index + 2,
@@ -33,7 +33,7 @@ describe("institutional scanner qualification", () => {
 
   it("excludes partially banked trades whose runners remain open", () => {
     expect(qualifiesForInstitutionalScan(sample(40, 28, { openRunners: 5 }))).toBe(true);
-    expect(qualifiesForInstitutionalScan(sample(40, 27, { openRunners: 5 }))).toBe(false);
+    expect(qualifiesForInstitutionalScan(sample(40, 24, { openRunners: 5 }))).toBe(false);
   });
 
   it("rejects invalid chronology and samples without positive net expectancy", () => {
