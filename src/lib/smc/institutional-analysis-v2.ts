@@ -217,7 +217,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     tp2,
     targetAudit: {
       tp1Source: state.plan?.tp1Source ?? "TWO_R_FALLBACK",
-      tp2Source: state.plan ? "STRUCTURAL_SWING" : "NO_VALID_TARGET",
+      tp2Source: state.plan ? "DEALING_RANGE" : "NO_VALID_TARGET",
       targetTimeframe: input.matrix.htf,
       targetLiquidityTs: state.plan?.tp2Ts,
       targetLiquidityPrice: state.plan?.tp2,
