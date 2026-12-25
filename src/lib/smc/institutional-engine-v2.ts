@@ -394,10 +394,13 @@ export function evaluateInstitutionalSMC(
           // A bullish POI must contain the confirmed protected HTF low;
           // an otherwise valid displacement origin elsewhere is not the
           // protected-level POI required for this setup.
-          const anchoredAtProtectedLevel = event.direction !== "LONG" ||
-            (protectedLow != null &&
+          const anchoredAtProtectedLevel = event.direction === "LONG"
+            ? protectedLow != null &&
               origin.low <= protectedLow.price &&
-              protectedLow.price <= origin.high);
+              protectedLow.price <= origin.high
+            : protectedHigh != null &&
+              origin.low <= protectedHigh.price &&
+              protectedHigh.price <= origin.high;
           if (anchoredAtProtectedLevel) orderBlocks.push({
             direction: event.direction,
             high: origin.high,
@@ -417,14 +420,14 @@ export function evaluateInstitutionalSMC(
 
       for (let obIndex = orderBlocks.length - 1; obIndex >= 0; obIndex--) {
         const ob = orderBlocks[obIndex];
-        if (ob.direction === "LONG" && current.close < ob.low) {
-          // A bullish OB is no longer a valid POI once a candle closes
-          // completely below its low. Remove it from the active OB array.
+        if ((ob.direction === "LONG" && current.close < ob.low) ||
+            (ob.direction === "SHORT" && current.close > ob.high)) {
+          // Remove an OB from the active POI array only after a candle closes
+          // completely through its distal boundary.
           orderBlocks.splice(obIndex, 1);
           continue;
         }
         if (ob.invalidated) continue;
-        if (ob.direction === "SHORT" && current.close > ob.high) ob.invalidated = true;
         if (i > ob.index && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
       }
     }
