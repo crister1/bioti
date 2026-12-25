@@ -128,12 +128,10 @@ function bearishFvg(candles: Candle[], index: number): boolean {
 }
 
 /**
- * Find the displacement FVG that belongs to a confirmed structure break.
- *
- * The FVG is allowed to form on the BOS/CHoCH candle OR on one of the three
- * immediately preceding closed candles. Requiring it on the exact structure
- * break candle misses valid displacement legs where the imbalance forms first
- * and the body-close break follows on the next candle.
+ * Find the latest directional FVG in the confirmed impulse between the
+ * liquidity sweep and the structure-break close. The FVG may form several
+ * closed candles before BOS/CHoCH; limiting this search to three candles
+ * incorrectly rejects otherwise valid, temporally linked displacement legs.
  */
 function displacementFvgForBreak(
   candles: Candle[],
@@ -141,7 +139,10 @@ function displacementFvgForBreak(
   sweepIndex: number,
   direction: Direction,
 ): number {
-  const firstCandidate = Math.max(2, sweepIndex + 2, breakIndex - 3);
+  // An FVG needs its two left-hand candles after the sweep pivot. Search
+  // the entire sweep→break impulse, newest first, without imposing an
+  // arbitrary three-candle lookback that truncates valid HTF history.
+  const firstCandidate = Math.max(2, sweepIndex + 2);
   for (let index = breakIndex; index >= firstCandidate; index--) {
     const formed = direction === "LONG"
       ? bullishFvg(candles, index)
@@ -477,8 +478,8 @@ export function evaluateInstitutionalSMC(
     ? candidateObs.filter((ob) =>
         ob.high >= externalDealingRange!.low.price && ob.low <= externalDealingRange!.high.price)
     : [];
-  // Prefer the newest OBs that overlap the active external range, then retain
-  // the remaining newest-first candidates as a fallback for transitional legs.
+  // Only OBs overlapping the active external range and on its directional
+  // Premium/Discount side can become POIs. Keep newest-first chronology.
   const rangeEquilibrium = hasExternalRange
     ? externalDealingRange!.low.price +
       0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
@@ -495,8 +496,19 @@ export function evaluateInstitutionalSMC(
   let plan: InstitutionalTradePlan | null = null;
   const blockedReasons: string[] = [];
 
-  if (!direction) blockedReasons.push("No confirmed directional BOS/CHoCH.");
-  if (!orderedCandidateObs.length) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+  if (!direction) {
+    blockedReasons.push("No confirmed directional BOS/CHoCH.");
+  } else if (!candidateObs.length) {
+    blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+  } else if (!hasExternalRange) {
+    blockedReasons.push("Qualified directional OBs exist, but no confirmed external dealing range is available to validate their location.");
+  } else if (!overlappingRangeObs.length) {
+    blockedReasons.push("Qualified directional OBs exist, but none overlap the active external dealing range.");
+  } else if (!orderedCandidateObs.length) {
+    blockedReasons.push(direction === "LONG"
+      ? "Qualified OBs overlap the external range, but none are located in discount."
+      : "Qualified OBs overlap the external range, but none are located in premium.");
+  }
   if (orderedCandidateObs.length && execution.length) {
     const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
       externalDealingRange.high.price > externalDealingRange.low.price &&
