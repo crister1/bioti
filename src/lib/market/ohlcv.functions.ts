@@ -114,20 +114,47 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
 
 async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
-  const url = `https://api.bitget.com/api/v2/spot/market/candles?symbol=${s}&granularity=${BITGET_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Bitget ${res.status}`);
-  const j = (await res.json()) as { data: string[][] };
-  return (j.data ?? [])
-    .map((r) => ({
-      ts: Number(r[0]),
-      open: Number(r[1]),
-      high: Number(r[2]),
-      low: Number(r[3]),
-      close: Number(r[4]),
-      volume: Number(r[5]),
-    }))
-    .sort((a, b) => a.ts - b.ts);
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const pageSize = 1_000;
+  const intervalMs = TF_MS[tf];
+  const now = Date.now();
+  const firstStart = now - target * intervalMs;
+  const deadline = Date.now() + 90_000;
+  const byTs = new Map<number, Candle>();
+
+  // Bitget spot supports explicit millisecond start/end windows and up to
+  // 1,000 rows per request. Walk forward in native timeframe-sized pages.
+  for (let page = 0; page < Math.ceil(target / pageSize) + 2 && byTs.size < target && Date.now() < deadline; page++) {
+    const startTime = firstStart + page * pageSize * intervalMs;
+    const endTime = Math.min(startTime + pageSize * intervalMs, now + 1);
+    if (startTime >= endTime) break;
+    const params = new URLSearchParams({
+      symbol: s, granularity: BITGET_TF[tf], startTime: String(startTime),
+      endTime: String(endTime), limit: String(pageSize),
+    });
+    const res = await fetch(`https://api.bitget.com/api/v2/spot/market/candles?${params}`, {
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      if (byTs.size) break;
+      throw new Error(`Bitget ${res.status}`);
+    }
+    const j = (await res.json()) as { code?: string; data?: string[][] };
+    if (j.code && j.code !== "00000") throw new Error(`Bitget spot API ${j.code}`);
+    for (const r of j.data ?? []) {
+      const ts = Number(r[0]);
+      if (Number.isFinite(ts)) byTs.set(ts, {
+        ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
+        close: Number(r[4]), volume: Number(r[5]),
+      });
+    }
+    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+
+  if (byTs.size < target) console.warn("[ohlcv] Bitget spot returned partial native coverage", {
+    symbol, timeframe: tf, requested: target, received: byTs.size,
+  });
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 /** Pyth Benchmarks (TradingView shim) resolutions. */
@@ -182,39 +209,105 @@ const BYBIT_TF: Record<TF, string> = {
   M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
 
+async function fetchBybitKlines(category: "spot" | "linear", symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const pageSize = 1_000;
+  const span = TF_MS[tf] * pageSize;
+  const deadline = Date.now() + 90_000;
+  const byTs = new Map<number, Candle>();
+  let end = Date.now();
+
+  // Bybit returns newest-first and supports start/end timestamp windows.
+  // Move the end boundary behind the oldest returned candle to avoid gaps.
+  for (let page = 0; page < Math.ceil(target / pageSize) + 2 && byTs.size < target && Date.now() < deadline; page++) {
+    const params = new URLSearchParams({
+      category, symbol, interval: BYBIT_TF[tf], limit: String(pageSize),
+      start: String(Math.max(0, end - span)), end: String(end),
+    });
+    const res = await fetch(`https://api.bybit.com/v5/market/kline?${params}`, {
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      if (byTs.size) break;
+      throw new Error(`Bybit ${category} ${res.status}`);
+    }
+    const j = (await res.json()) as { retCode?: number; retMsg?: string; result?: { list?: string[][] } };
+    if (j.retCode != null && j.retCode !== 0) throw new Error(`Bybit API ${j.retCode}: ${j.retMsg ?? "request failed"}`);
+    const rows = j.result?.list ?? [];
+    if (!rows.length) break;
+    for (const r of rows) {
+      const ts = Number(r[0]);
+      if (Number.isFinite(ts)) byTs.set(ts, {
+        ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
+        close: Number(r[4]), volume: Number(r[5]),
+      });
+    }
+    const oldest = Math.min(...rows.map((r) => Number(r[0])));
+    if (!Number.isFinite(oldest) || oldest >= end) break;
+    end = oldest - 1;
+    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+
+  if (byTs.size < target) console.warn("[ohlcv] Bybit returned partial native coverage", {
+    category, symbol, timeframe: tf, requested: target, received: byTs.size,
+  });
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
+}
+
 async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`BybitSpot ${res.status}`);
-  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
-  const rows = j.result?.list ?? [];
-  return rows
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  return fetchBybitKlines("spot", symbol, tf, limit);
 }
 const BITGET_MIX_TF: Record<TF, string> = {
   M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
 };
 
 async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${native}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Bybit ${res.status}`);
-  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
-  const rows = j.result?.list ?? [];
-  return rows
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  return fetchBybitKlines("linear", native, tf, limit);
 }
 
 async function fetchBitgetMix(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bitget.com/api/v2/mix/market/candles?symbol=${native}&productType=USDT-FUTURES&granularity=${BITGET_MIX_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`BitgetMix ${res.status}`);
-  const j = (await res.json()) as { data?: string[][] };
-  return (j.data ?? [])
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const pageSize = 1_000;
+  const intervalMs = TF_MS[tf];
+  const now = Date.now();
+  const firstStart = now - target * intervalMs;
+  const deadline = Date.now() + 90_000;
+  const byTs = new Map<number, Candle>();
+
+  // Bitget mix candles permit 1,000 rows and timestamp-bounded pages.
+  // Their documented history horizon is sufficient for a 30-day request
+  // on the supported granularities; actual returned coverage is logged.
+  for (let page = 0; page < Math.ceil(target / pageSize) + 2 && byTs.size < target && Date.now() < deadline; page++) {
+    const startTime = firstStart + page * pageSize * intervalMs;
+    const endTime = Math.min(startTime + pageSize * intervalMs, now + 1);
+    if (startTime >= endTime) break;
+    const params = new URLSearchParams({
+      symbol: native, productType: "USDT-FUTURES", granularity: BITGET_MIX_TF[tf],
+      startTime: String(startTime), endTime: String(endTime), limit: String(pageSize),
+    });
+    const res = await fetch(`https://api.bitget.com/api/v2/mix/market/candles?${params}`, {
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) {
+      if (byTs.size) break;
+      throw new Error(`BitgetMix ${res.status}`);
+    }
+    const j = (await res.json()) as { code?: string; data?: string[][] };
+    if (j.code && j.code !== "00000") throw new Error(`Bitget mix API ${j.code}`);
+    for (const r of j.data ?? []) {
+      const ts = Number(r[0]);
+      if (Number.isFinite(ts)) byTs.set(ts, {
+        ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
+        close: Number(r[4]), volume: Number(r[5]),
+      });
+    }
+    if (page > 0) await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+
+  if (byTs.size < target) console.warn("[ohlcv] Bitget mix returned partial native coverage", {
+    symbol: native, timeframe: tf, requested: target, received: byTs.size,
+  });
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 /** Ordered REST attempts for a catalog display symbol. */
