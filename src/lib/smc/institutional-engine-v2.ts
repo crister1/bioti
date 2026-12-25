@@ -257,12 +257,16 @@ export function evaluateInstitutionalSMC(
           if (trend === -1 && protectedHigh && externalDealingRange &&
               kind === "LOW" && pivot.index > lastBreakIndex &&
               pivot.price < externalDealingRange.low.price) {
-            protectedLow = pivot;
+            // Extend the opposing range boundary without relabelling it as a
+            // protected LOW. Protected levels are created only by the
+            // sweep + intervening-swing body-close sequence below.
             externalDealingRange = { high: protectedHigh, low: pivot };
           } else if (trend === 1 && protectedLow && externalDealingRange &&
               kind === "HIGH" && pivot.index > lastBreakIndex &&
               pivot.price > externalDealingRange.high.price) {
-            protectedHigh = pivot;
+            // Extend the opposing range boundary without relabelling it as a
+            // protected HIGH. Protected levels are created only by the
+            // sweep + intervening-swing body-close sequence below.
             externalDealingRange = { high: pivot, low: protectedLow };
           }
 
@@ -361,34 +365,37 @@ export function evaluateInstitutionalSMC(
 
       if (event) {
         if (event.kind === "CHoCH") {
-          // Re-anchor the new directional range only from pivots already confirmed
-          // by this closed HTF candle. Never substitute raw candle extremes.
-          const confirmedLegPivots = pivots.filter((pivot) =>
-            pivot.index > priorBreakIndex &&
-            pivot.confirmedTs <= current.ts + config.structureCandleDurationMs
-          );
+          // A CHoCH does not create a protected level by itself. The new
+          // directional range may only reuse the protected pivot already
+          // established by the external-liquidity-sweep + intervening-swing
+          // body-close sequence in this active leg. Selecting the highest or
+          // lowest convenient pivot here would manufacture institutional
+          // structure from an unrelated internal swing.
+          const confirmedThrough = current.ts + config.structureCandleDurationMs;
           if (event.direction === "SHORT") {
-            const high = confirmedLegPivots
-              .filter((pivot) => pivot.kind === "HIGH" && pivot.price > current.close)
-              .sort((a, b) => b.price - a.price)[0];
-            const low = high ? confirmedLegPivots
-              .filter((pivot) => pivot.kind === "LOW" && pivot.index > high.index)
-              .sort((a, b) => a.price - b.price)[0] : undefined;
-            externalDealingRange = high && low && high.price > low.price
-              ? { high, low }
-              : null;
-            if (externalDealingRange) protectedHigh = high;
+            const high = protectedHigh;
+            const low = externalDealingRange?.low;
+            const isSweepAnchoredRange = !!high && !!low &&
+              high.index > priorBreakIndex &&
+              high.kind === "HIGH" && low.kind === "LOW" &&
+              low.index < high.index &&
+              high.confirmedTs <= confirmedThrough &&
+              low.confirmedTs <= confirmedThrough &&
+              externalDealingRange?.high.index === high.index &&
+              high.price > low.price;
+            externalDealingRange = isSweepAnchoredRange ? { high: high!, low: low! } : null;
           } else {
-            const low = confirmedLegPivots
-              .filter((pivot) => pivot.kind === "LOW" && pivot.price < current.close)
-              .sort((a, b) => a.price - b.price)[0];
-            const high = low ? confirmedLegPivots
-              .filter((pivot) => pivot.kind === "HIGH" && pivot.index > low.index)
-              .sort((a, b) => b.price - a.price)[0] : undefined;
-            externalDealingRange = high && low && high.price > low.price
-              ? { high, low }
-              : null;
-            if (externalDealingRange) protectedLow = low;
+            const low = protectedLow;
+            const high = externalDealingRange?.high;
+            const isSweepAnchoredRange = !!low && !!high &&
+              low.index > priorBreakIndex &&
+              low.kind === "LOW" && high.kind === "HIGH" &&
+              high.index > low.index &&
+              low.confirmedTs <= confirmedThrough &&
+              high.confirmedTs <= confirmedThrough &&
+              externalDealingRange?.low.index === low.index &&
+              high.price > low.price;
+            externalDealingRange = isSweepAnchoredRange ? { high: high!, low: low! } : null;
           }
         }
         events.push(event);
