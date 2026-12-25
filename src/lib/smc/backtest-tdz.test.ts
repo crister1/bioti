@@ -112,8 +112,6 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_A,
       mode: "strict",
       candles,
-      holdWindow: 5,
-      fillWindow: 1,
       minNetTargetR: 0.9,
     });
 
@@ -178,7 +176,6 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_C,
       mode: "strict",
       candles,
-      holdWindow: 2,
       fillWindow: 1,
       minNetTargetR: 0.9,
     });
