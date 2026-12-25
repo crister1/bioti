@@ -122,7 +122,7 @@ describe("institutional SMC engine v2", () => {
       candle(9, 103, 105, 99.5, 100), // prevents the BOS candle high becoming a later pivot
       candle(10, 100, 102, 99.5, 101),
       candle(11, 101, 103, 100, 102), // unrelated internal swing high
-      candle(12, 102, 101.5, 99, 100),
+      candle(12, 102, 102.5, 99, 100),
       candle(13, 100, 100.5, 98, 99), // unrelated internal swing low
       candle(14, 99, 99.5, 98.2, 98.4), // CHoCH below protected low; no BSL sweep anchor
     ];
