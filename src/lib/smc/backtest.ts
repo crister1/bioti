@@ -400,9 +400,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (i <= busyUntil) continue;
     const slice = candles.slice(window == null ? 0 : Math.max(0, i - window), i);
     const cutoff = slice[slice.length - 1].ts;
-    let res: ReturnType<typeof processSMCStream>;
-    try {
-      res = processSMCStream({
+    const res = processSMCStream({
         symbol,
         matrix,
         mode,
@@ -427,9 +425,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         assetType: opts.assetType,
         structureCache,
         profile: smcProfile,
-      });
-    }
-    // Count only successful pipeline evaluations; unavailable ranges are skipped, not scored.
+    });
+    // Count each successful V2 pipeline evaluation exactly once.
     scored++;
     const engineState = res.institutionalEngine;
     if (engineState) {
