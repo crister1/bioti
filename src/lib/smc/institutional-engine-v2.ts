@@ -448,7 +448,9 @@ export function evaluateInstitutionalSMC(
       ? externalDealingRange.low
       : null;
   const activeOb = direction
-    ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
+    ? [...orderBlocks].reverse().find((ob) =>
+        ob.direction === direction && !ob.invalidated && !ob.mitigated
+      )
     : undefined;
   let inducement: InstitutionalSMCResult["inducement"] = null;
   let poiTapTs: number | undefined;
