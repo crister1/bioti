@@ -6,8 +6,6 @@ export * from "./choch";
 export * from "./sweep";
 export * from "./bias";
 export * from "./market-regime";
-export * from "./pois";
-export * from "./zones";
 export * from "./structure-depth";
 export * from "./fib";
 export * from "./confluence";
