@@ -4,6 +4,7 @@ import type { Candle } from "@/lib/smc/types";
 const REST = "https://api-fxpractice.oanda.com/v3";
 type TF = "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
 const GRAN: Record<TF, string> = { M1: "M1", M5: "M5", M15: "M15", M30: "M30", "1H": "H1", "4H": "H4", "1D": "D" };
+const TF_MS: Record<TF, number> = { M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000, "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000 };
 
 function token(): string {
   const t = process.env["OANDA_API_TOKEN"];
@@ -22,24 +23,62 @@ async function oandaGet<T>(path: string): Promise<T> {
 interface OCandle { time: string; volume: number; complete: boolean; mid?: { o: string; h: string; l: string; c: string } }
 
 export async function fetchOandaCandles(instrument: string, tf: TF, limit: number): Promise<Candle[]> {
-  const count = Math.max(1, Math.min(5000, limit));
-  const j = await oandaGet<{ candles?: OCandle[] }>(
-    `/instruments/${encodeURIComponent(instrument)}/candles?price=M&granularity=${GRAN[tf]}&count=${count}`,
-  );
-  const out: Candle[] = [];
-  for (const c of j.candles ?? []) {
-    if (!c.mid) continue;
-    const candle = {
-      ts: Date.parse(c.time),
-      open: Number(c.mid.o),
-      high: Number(c.mid.h),
-      low: Number(c.mid.l),
-      close: Number(c.mid.c),
-      volume: Number(c.volume) || 0,
-    };
-    if (Number.isFinite(candle.ts) && Number.isFinite(candle.close)) out.push(candle as Candle);
+  const target = Math.max(1, Math.min(50_000, Math.floor(limit)));
+  const pageSize = 5_000;
+  const byTs = new Map<number, Candle>();
+  const deadline = Date.now() + 120_000;
+  let from = Date.now() - TF_MS[tf] * target;
+  let page = 0;
+
+  // OANDA caps each candle response at 5,000 rows. Page forward from the
+  // requested 30-day start so LTF history is not silently truncated.
+  while (byTs.size < target && Date.now() < deadline) {
+    const count = Math.min(pageSize, target - byTs.size);
+    const query = new URLSearchParams({
+      price: "M",
+      granularity: GRAN[tf],
+      from: new Date(from).toISOString(),
+      count: String(count),
+      includeFirst: page === 0 ? "true" : "false",
+    });
+    let j: { candles?: OCandle[] };
+    try {
+      j = await oandaGet<{ candles?: OCandle[] }>(
+        `/instruments/${encodeURIComponent(instrument)}/candles?${query.toString()}`,
+      );
+    } catch (error) {
+      if (byTs.size > 0) break;
+      throw error;
+    }
+    const rows = j.candles ?? [];
+    if (!rows.length) break;
+    let newest = from;
+    for (const c of rows) {
+      if (!c.mid) continue;
+      const candle: Candle = {
+        ts: Date.parse(c.time),
+        open: Number(c.mid.o),
+        high: Number(c.mid.h),
+        low: Number(c.mid.l),
+        close: Number(c.mid.c),
+        volume: Number(c.volume) || 0,
+      };
+      if (Number.isFinite(candle.ts) && Number.isFinite(candle.close)) {
+        byTs.set(candle.ts, candle);
+        newest = Math.max(newest, candle.ts);
+      }
+    }
+    if (newest <= from || rows.length < count) break;
+    from = newest;
+    page++;
   }
-  return out;
+
+  if (byTs.size < target) {
+    console.warn("[ohlcv] OANDA returned partial native candle coverage", {
+      instrument, timeframe: tf, requested: target, received: byTs.size,
+    });
+  }
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 /** Live midpoints from the pricing endpoint: (best bid + best ask) / 2. */
