@@ -162,6 +162,7 @@ function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Dire
 function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Direction, radius: number): Candle | null {
   const start = candles.findIndex((c) => c.ts >= fromTs);
   if (start < 0) return null;
+  let latest: Candle | null = null;
   for (let i = Math.max(start + 1, 1); i < candles.length; i++) {
     const c = candles[i];
     const previous = candles[i - 1];
@@ -174,9 +175,9 @@ function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Directi
       if (direction === "LONG" && kind === "HIGH" && c.close > candles[p].high) structureBreak = true;
       if (direction === "SHORT" && kind === "LOW" && c.close < candles[p].low) structureBreak = true;
     }
-    if (engulfing || structureBreak) return c;
+    if (engulfing || structureBreak) latest = c;
   }
-  return null;
+  return latest;
 }
 
 /**
@@ -358,7 +359,37 @@ export function evaluateInstitutionalSMC(
       }
 
       if (event) {
-        if (event.kind === "CHoCH") externalDealingRange = null;
+        if (event.kind === "CHoCH") {
+          // Re-anchor the new directional range only from pivots already confirmed
+          // by this closed HTF candle. Never substitute raw candle extremes.
+          const confirmedLegPivots = pivots.filter((pivot) =>
+            pivot.index > priorBreakIndex &&
+            pivot.confirmedTs <= current.ts + config.structureCandleDurationMs
+          );
+          if (event.direction === "SHORT") {
+            const high = confirmedLegPivots
+              .filter((pivot) => pivot.kind === "HIGH" && pivot.price > current.close)
+              .sort((a, b) => b.price - a.price)[0];
+            const low = high ? confirmedLegPivots
+              .filter((pivot) => pivot.kind === "LOW" && pivot.index > high.index)
+              .sort((a, b) => a.price - b.price)[0] : undefined;
+            externalDealingRange = high && low && high.price > low.price
+              ? { high, low }
+              : null;
+            if (externalDealingRange) protectedHigh = high;
+          } else {
+            const low = confirmedLegPivots
+              .filter((pivot) => pivot.kind === "LOW" && pivot.price < current.close)
+              .sort((a, b) => a.price - b.price)[0];
+            const high = low ? confirmedLegPivots
+              .filter((pivot) => pivot.kind === "HIGH" && pivot.index > low.index)
+              .sort((a, b) => b.price - a.price)[0] : undefined;
+            externalDealingRange = high && low && high.price > low.price
+              ? { high, low }
+              : null;
+            if (externalDealingRange) protectedLow = low;
+          }
+        }
         events.push(event);
         // Pair the break with a directional external-liquidity sweep and the
         // FVG formed by its displacement leg. The FVG may precede the BOS close;
@@ -437,11 +468,27 @@ export function evaluateInstitutionalSMC(
         externalDealingRange.low.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
       ? externalDealingRange.low
       : null;
-  const activeOb = direction
-    ? [...orderBlocks].reverse().find((ob) =>
-        ob.direction === direction && !ob.invalidated && !ob.mitigated
-      )
-    : undefined;
+  const candidateObs = direction
+    ? [...orderBlocks].reverse().filter((ob) => ob.direction === direction && !ob.invalidated)
+    : [];
+  const hasExternalRange = externalDealingRange != null &&
+    externalDealingRange.high.price > externalDealingRange.low.price;
+  const overlappingRangeObs = hasExternalRange
+    ? candidateObs.filter((ob) =>
+        ob.high >= externalDealingRange!.low.price && ob.low <= externalDealingRange!.high.price)
+    : [];
+  // Prefer the newest OBs that overlap the active external range, then retain
+  // the remaining newest-first candidates as a fallback for transitional legs.
+  const rangeEquilibrium = hasExternalRange
+    ? externalDealingRange!.low.price +
+      0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
+    : NaN;
+  const orderedCandidateObs = hasExternalRange
+    ? overlappingRangeObs.filter((ob) => direction === "LONG"
+        ? (ob.high + ob.low) / 2 < rangeEquilibrium
+        : (ob.high + ob.low) / 2 > rangeEquilibrium)
+    : candidateObs;
+  let activeOb: InstitutionalOrderBlock | undefined;
   let inducement: InstitutionalSMCResult["inducement"] = null;
   let poiTapTs: number | undefined;
   let ltfConfirmationTs: number | undefined;
@@ -449,13 +496,8 @@ export function evaluateInstitutionalSMC(
   const blockedReasons: string[] = [];
 
   if (!direction) blockedReasons.push("No confirmed directional BOS/CHoCH.");
-  if (!activeOb) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
-  if (activeOb && execution.length) {
-    // IDM/tap chronology begins only after the BOS/CHoCH candle has confirmed
-    // this OB. Candles between the origin candle and structural confirmation
-    // cannot count as a post-qualification IDM sweep or POI retest.
-    const postOb = execution.filter((c) => c.ts > activeOb.displacementTs);
-    const idmCandidates: ConfirmedPivot[] = [];
+  if (!orderedCandidateObs.length) blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+  if (orderedCandidateObs.length && execution.length) {
     const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
       externalDealingRange.high.price > externalDealingRange.low.price &&
       (direction === "LONG"
@@ -467,109 +509,118 @@ export function evaluateInstitutionalSMC(
       ? externalDealingRange!.low.price +
         0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
       : NaN;
-    for (let i = radius; i < execution.length - radius; i++) {
-      const kind = pivotAt(execution, i, radius);
-      // LONG inducement is a confirmed swing LOW in HTF discount; SHORT is a swing HIGH in HTF premium.
-      if (kind === (direction === "LONG" ? "LOW" : "HIGH")) {
-        const price = direction === "LONG" ? execution[i].low : execution[i].high;
-        const liesInRequiredArray = rangeIsValid &&
-          (direction === "LONG" ? price < equilibrium : price > equilibrium);
-        // IDM is an internal liquidity point on the POI-facing side:
-        // bullish IDM swing lows sit above the bullish OB; bearish IDM swing
-        // highs sit below the bearish OB. Keep the directional array filter.
-        const liesOnPoiFacingSide = direction === "LONG"
-          ? price > activeOb.high
-          : price < activeOb.low;
-        // The pivot candle must form after the confirmed HTF structure close.
-        if (liesInRequiredArray && liesOnPoiFacingSide &&
-            execution[i].ts > activeOb.displacementTs) {
-          idmCandidates.push({ index: i, ts: execution[i].ts, confirmedTs: execution[i + radius].ts + config.candleDurationMs, price, kind });
-        }
-      }
-    }
-    let selectedLifecycle: { idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
-    for (const candidate of idmCandidates) {
-      const pivotConfirmedTs = candidate.confirmedTs;
-      const swept = postOb.find((c) => c.ts > pivotConfirmedTs &&
-        (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
-      if (!swept) continue;
-      const touchedBeforeSweep = postOb.some((c) =>
-        c.ts <= swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (touchedBeforeSweep) continue;
-      const tap = postOb.find((c) => c.ts > swept.ts && c.low <= activeOb.high && c.high >= activeOb.low);
-      if (tap) {
-        selectedLifecycle = { idm: candidate, swept, tap };
-        break;
-      }
-    }
-    if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
-    else if (!idmCandidates.length) blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
-    else if (!selectedLifecycle) blockedReasons.push("No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.");
-    else {
-      const { idm, swept, tap } = selectedLifecycle;
-        inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
-        poiTapTs = tap.ts;
-        const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
-        if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
-        else if (confirmation.ts !== execution.at(-1)?.ts) blockedReasons.push("LTF confirmation is not on the latest closed execution candle.");
-        else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
-        else {
-          ltfConfirmationTs = confirmation.ts;
-          const entry = confirmation.close;
-          const protectedAnchor = direction === "LONG" ? protectedLow?.price : protectedHigh?.price;
-          const stopAnchor = protectedAnchor ?? (direction === "LONG" ? activeOb.low : activeOb.high);
-          const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
-          const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
-          const risk = Math.abs(entry - stopLoss);
-          const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
-            externalDealingRange.high.price > externalDealingRange.low.price &&
-            (direction === "LONG"
-              ? protectedLow?.price === externalDealingRange.low.price &&
-                rangeTp2Pivot.price === externalDealingRange.high.price
-              : protectedHigh?.price === externalDealingRange.high.price &&
-                rangeTp2Pivot.price === externalDealingRange.low.price);
-          const equilibrium = rangeIsValid
-            ? externalDealingRange!.low.price +
-              0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
-            : NaN;
-          const marketClose = entry;
-          const inCorrectArray = direction === "LONG"
-            ? rangeIsValid && marketClose < equilibrium
-            : rangeIsValid && marketClose > equilibrium;
-          if (!rangeIsValid) blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
-          else if (!inCorrectArray) blockedReasons.push(direction === "LONG"
-            ? "Market close is not in discount within the confirmed external dealing range."
-            : "Market close is not in premium within the confirmed external dealing range.");
-          // TP2 is the same confirmed pivot already used as the dealing-range edge.
-          const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
-            ? rangeTp2Pivot
-            : undefined;
-          if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
-          else if (!inCorrectArray) {
-            // Premium/discount is a hard entry-authorization condition.
-          } else {
-            const tp2 = tp2Pivot.price;
-            const rr = Math.abs(tp2 - entry) / risk;
-            const opposingFvg = findOpposingFvg(execution, entry, tp2, direction, confirmation.ts);
-            const twoR = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
-            const tp1 = opposingFvg ?? (direction === "LONG" ? Math.min(twoR, tp2) : Math.max(twoR, tp2));
-            if (rr < config.minRiskReward) blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
-            else {
-              plan = {
-                direction, entry, stopLoss, tp1, tp2,
-                tp1Source: opposingFvg != null ? "OPPOSING_INTERNAL_FVG" : "TWO_R_FALLBACK",
-                tp2Ts: tp2Pivot.ts,
-                riskReward: rr,
-                entryTs: confirmation.ts, ob: activeOb,
-                inducement: { level: idm.price, sweptTs: swept!.ts, pivotTs: idm.ts },
-              };
+    let sawIdmCandidate = false;
+    let selectedLifecycle: { ob: InstitutionalOrderBlock; idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
+
+    for (const candidateOb of orderedCandidateObs) {
+      const postOb = execution.filter((c) => c.ts > candidateOb.displacementTs);
+      const idmCandidates: ConfirmedPivot[] = [];
+      if (rangeIsValid) {
+        for (let i = radius; i < execution.length - radius; i++) {
+          const kind = pivotAt(execution, i, radius);
+          // LONG IDM is a confirmed discount swing LOW; SHORT IDM is a premium swing HIGH.
+          if (kind === (direction === "LONG" ? "LOW" : "HIGH")) {
+            const price = direction === "LONG" ? execution[i].low : execution[i].high;
+            const liesInRequiredArray = direction === "LONG" ? price < equilibrium : price > equilibrium;
+            const liesOnPoiFacingSide = direction === "LONG"
+              ? price > candidateOb.high
+              : price < candidateOb.low;
+            if (liesInRequiredArray && liesOnPoiFacingSide &&
+                execution[i].ts > candidateOb.displacementTs) {
+              idmCandidates.push({
+                index: i,
+                ts: execution[i].ts,
+                confirmedTs: execution[i + radius].ts + config.candleDurationMs,
+                price,
+                kind,
+              });
             }
           }
         }
       }
-  } else if (activeOb) {
+      if (!idmCandidates.length) continue;
+      sawIdmCandidate = true;
+      for (const candidate of idmCandidates) {
+        const swept = postOb.find((c) => c.ts > candidate.confirmedTs &&
+          (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
+        if (!swept) continue;
+        const touchedBeforeSweep = postOb.some((c) =>
+          c.ts < swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
+        if (touchedBeforeSweep) continue;
+        const tap = postOb.find((c) =>
+          c.ts >= swept.ts && c.low <= candidateOb.high && c.high >= candidateOb.low);
+        if (tap) {
+          selectedLifecycle = { ob: candidateOb, idm: candidate, swept, tap };
+          break;
+        }
+      }
+      if (selectedLifecycle) break;
+    }
+
+    if (!selectedLifecycle && orderedCandidateObs.length &&
+        orderedCandidateObs.every((ob) => ob.mitigated)) {
+      // A mitigated OB can remain in the search set to preserve an already
+      // forming IDM→tap→confirmation lifecycle, but cannot start a fresh one.
+      blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
+    } else if (!rangeIsValid) {
+      blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
+    } else if (!sawIdmCandidate) {
+      blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
+    } else if (!selectedLifecycle) {
+      blockedReasons.push("No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.");
+    } else {
+      activeOb = selectedLifecycle.ob;
+      const { idm, swept, tap } = selectedLifecycle;
+      inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
+      poiTapTs = tap.ts;
+      const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
+      if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
+      else if (confirmation.ts !== execution.at(-1)?.ts) blockedReasons.push("LTF confirmation is not on the latest closed execution candle.");
+      else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
+      else {
+        ltfConfirmationTs = confirmation.ts;
+        const entry = confirmation.close;
+        const stopAnchor = direction === "LONG" ? activeOb.low : activeOb.high;
+        const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
+        const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
+        const risk = Math.abs(entry - stopLoss);
+        const inCorrectArray = direction === "LONG"
+          ? rangeIsValid && entry < equilibrium
+          : rangeIsValid && entry > equilibrium;
+        if (!inCorrectArray) blockedReasons.push(direction === "LONG"
+          ? "Market close is not in discount within the confirmed external dealing range."
+          : "Market close is not in premium within the confirmed external dealing range.");
+        const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
+          ? rangeTp2Pivot
+          : undefined;
+        if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) {
+          blockedReasons.push("No valid structural stop or external liquidity TP2.");
+        } else if (inCorrectArray) {
+          const tp2 = tp2Pivot.price;
+          const rr = Math.abs(tp2 - entry) / risk;
+          const opposingFvg = findOpposingFvg(execution, entry, tp2, direction, confirmation.ts);
+          const twoR = direction === "LONG" ? entry + 2 * risk : entry - 2 * risk;
+          const tp1 = opposingFvg ?? (direction === "LONG" ? Math.min(twoR, tp2) : Math.max(twoR, tp2));
+          if (rr < config.minRiskReward) {
+            blockedReasons.push(`TP2 structural liquidity offers only ${rr.toFixed(2)}R; minimum is ${config.minRiskReward.toFixed(2)}R.`);
+          } else {
+            plan = {
+              direction, entry, stopLoss, tp1, tp2,
+              tp1Source: opposingFvg != null ? "OPPOSING_INTERNAL_FVG" : "TWO_R_FALLBACK",
+              tp2Ts: tp2Pivot.ts,
+              riskReward: rr,
+              entryTs: confirmation.ts,
+              ob: activeOb,
+              inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
+            };
+          }
+        }
+      }
+    }
+  } else if (orderedCandidateObs.length) {
     blockedReasons.push("No execution-timeframe candles supplied.");
   }
+
 
   return {
     trend, protectedHigh, protectedLow, externalDealingRange, pivots, weakHighs, weakLows,
