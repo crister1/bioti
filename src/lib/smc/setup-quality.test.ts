@@ -13,7 +13,7 @@ const modules: ConfluenceModule[] = [
 const base = {
   modules,
   poiStatus: "VALID_PROTECTED" as const,
-  ltfTrigger: "SCOB" as const,
+  ltfTrigger: "CHOCH" as const,
   setupState: "TRACKING",
   score: 100,
   threshold: 70,
@@ -55,7 +55,7 @@ describe("classifySetupQuality", () => {
     const result = classifySetupQuality({ ...base, ltfTrigger: "NONE", score: 55 });
     expect(result.grade).toBe("C");
     expect(result.status).toBe("FORMING");
-    expect(result.reasons).toContain("LTF CHoCH or SCOB confirmation is still missing.");
+    expect(result.reasons).toContain("LTF CHoCH confirmation is still missing.");
   });
 
   it("blocks invalid POIs regardless of score", () => {
