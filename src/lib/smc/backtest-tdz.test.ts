@@ -154,7 +154,7 @@ describe("runBacktest setup diagnostics", () => {
       volume: 1,
     }));
     // The trade fills on candle 200. TP2 is printed at 202 and must resolve it,
-    // even though the deprecated holdWindow option is set to two candles.
+    // despite the former fixed holding-window behavior.
     candles[202] = { ...candles[202], high: 107, close: 106 };
 
     processSMCStreamMock.mockReturnValue({
@@ -174,9 +174,8 @@ describe("runBacktest setup diagnostics", () => {
         label: "Protected Low",
         ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 },
       },
-      ltfTrigger: "SCOB",
-      scob: { phase: "PRE_ENTRY", candle1Ts: candles[199].ts },
-      choch: { valid: false, validationType: "NONE", message: "not used" },
+      ltfTrigger: "CHOCH",
+      choch: { valid: true, validationType: "BODY_CHOCH_STRICT", ts: candles[199].ts, direction: "LONG", message: "fixture" },
       liquiditySweep: { swept: true, message: "fixture" },
       htfBias: "LONG",
       mtfBias: "LONG",
@@ -197,7 +196,6 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_C,
       mode: "strict",
       candles,
-      fillWindow: 1,
       minNetTargetR: 0.9,
     });
 
@@ -242,9 +240,8 @@ describe("runBacktest setup diagnostics", () => {
         label: "Protected Low",
         ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 },
       },
-      ltfTrigger: "SCOB",
-      scob: { phase: "PRE_ENTRY", candle1Ts: candles[199].ts },
-      choch: { valid: false, validationType: "NONE", message: "not used" },
+      ltfTrigger: "CHOCH",
+      choch: { valid: true, validationType: "BODY_CHOCH_STRICT", ts: candles[199].ts, direction: "LONG", message: "fixture" },
       liquiditySweep: { swept: true, message: "fixture" },
       htfBias: "LONG",
       mtfBias: "LONG",
@@ -265,8 +262,6 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_C,
       mode: "strict",
       candles,
-      holdWindow: 5,
-      fillWindow: 1,
       minNetTargetR: 1,
     });
 
@@ -316,9 +311,8 @@ describe("runBacktest setup diagnostics", () => {
         label: "Protected Low",
         ob: { high: 101, low: 99, mid: 100, direction: "LONG", ts: 0 },
       },
-      ltfTrigger: "SCOB",
-      scob: { phase: "PRE_ENTRY", candle1Ts: candles[199].ts },
-      choch: { valid: false, validationType: "NONE", message: "not used" },
+      ltfTrigger: "CHOCH",
+      choch: { valid: true, validationType: "BODY_CHOCH_STRICT", ts: candles[199].ts, direction: "LONG", message: "fixture" },
       liquiditySweep: { swept: true, message: "fixture" },
       htfBias: "LONG",
       mtfBias: "LONG",
@@ -339,7 +333,6 @@ describe("runBacktest setup diagnostics", () => {
       matrix: MATRIX_C,
       mode: "strict",
       candles,
-      fillWindow: 1,
       minNetTargetR: 0.9,
     });
 
