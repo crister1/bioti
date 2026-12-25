@@ -561,10 +561,41 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // even if the limit never fills; a later CHoCH cannot submit a duplicate order.
     seenSetups.add(setupKey);
 
-    // The institutional signal is a confirmed LTF close after the first OB tap.
-    // Execute at that signal close on the next available candle; do not wait for
-    // a legacy OB-mid limit retest that is not part of the replacement entry model.
-    const fillIdx = i;
+    // Confirmation arms a resting OB-midpoint limit. Only subsequent closed
+    // candles may fill it; a signal candle can never also be the fill candle.
+    // If price closes through the structural stop before entry, cancel the order.
+    // If one OHLC candle spans both entry and stop, intrabar order is unknowable:
+    // conservatively classify it as ambiguous/no-fill rather than inventing a path.
+    let fillIdx = -1;
+    let cancelledBeforeFill = false;
+    for (let j = i + 1; j < candles.length; j++) {
+      const c = candles[j];
+      const stopCloseInvalidation = dir === "LONG" ? c.close <= sl : c.close >= sl;
+      if (stopCloseInvalidation) {
+        cancelledBeforeFill = true;
+        break;
+      }
+      const entryTouched = dir === "LONG"
+        ? c.low <= entry && c.high >= entry
+        : c.high >= entry && c.low <= entry;
+      const stopTouched = dir === "LONG" ? c.low <= sl : c.high >= sl;
+      if (entryTouched && stopTouched) {
+        cancelledBeforeFill = true;
+        diagnostic.detail = "Ambiguous OHLC path crossed both resting entry and stop before fill; conservatively cancelled.";
+        break;
+      }
+      if (entryTouched) {
+        fillIdx = j;
+        break;
+      }
+    }
+    if (fillIdx < 0) {
+      consumedPoiKeys.add(poiLifecycleKey);
+      diagnostic.status = cancelledBeforeFill ? "CANCELLED_UNFILLED" : "PENDING";
+      diagnostic.detail ??= "Resting OB-midpoint limit was not touched in the available subsequent candle history.";
+      diagnostic.fillTs = undefined;
+      continue;
+    }
     let exitReason: ExitReason | null = null;
     let exit = entry;
     let exitTs = candles[fillIdx].ts;
