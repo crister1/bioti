@@ -12,6 +12,27 @@ import { MATRIX_A, MATRIX_C } from "./matrix";
 import { runBacktest } from "./backtest";
 
 describe("runBacktest setup diagnostics", () => {
+  it("evaluates available history without imposing a fixed 200-candle warm-up", () => {
+    processSMCStreamMock.mockReset();
+    processSMCStreamMock.mockReturnValue({
+      confluence: { total: 0, threshold: 60, triggered: false, modules: [] },
+      tradeStatus: "Waiting For Entry",
+      setupQuality: { reasons: [] },
+      institutionalEngine: { trend: 0, blockedReasons: [] },
+    });
+    const now = Date.now();
+    const candles: Candle[] = Array.from({ length: 40 }, (_, index) => ({
+      ts: now - (40 - index) * 5 * 60_000,
+      open: 100, high: 101, low: 99, close: 100, volume: 1,
+    }));
+
+    const result = runBacktest({
+      symbol: "BTCUSDT", matrix: MATRIX_A, mode: "strict", candles,
+    });
+
+    expect(result.signalsScored).toBe(34);
+  });
+
   it("aggregates institutional engine blocking reasons before downstream authorization gates", () => {
     processSMCStreamMock.mockReset();
     const now = Date.now();
