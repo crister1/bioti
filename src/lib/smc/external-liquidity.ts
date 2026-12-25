@@ -1,5 +1,5 @@
 import type { Candle } from "./types";
-import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, wasPoolAlreadySwept, type ProtectedLevels, type StructuralLevel } from "./institutional";
+import { findProtectedBosIndex, findProtectedRejectionIndex, sweepsLiquidityPool, wasPoolAlreadySwept, type ProtectedLevels, type StructuralLevel } from "./institutional-structure";
 import { findSwings } from "./liquidity";
 
 function pipSize(price: number): number {
