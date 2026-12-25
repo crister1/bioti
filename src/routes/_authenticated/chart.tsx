@@ -627,7 +627,7 @@ function ChartPage() {
       mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode }), result, runCoverage);
       const selectedKey = ledgerKey({ symbol, matrix: matrix.name, mode });
       const l = loadLedger(selectedKey);
-      setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null);
+      setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups }) : null);
       setCumulativeAt(l?.updatedAt ?? 0);
     } catch (e) {
       // Keep the full runtime stack visible to users on mobile, where DevTools
