@@ -64,6 +64,8 @@ export interface InstitutionalTradePlan {
   riskReward: number;
   entryTs: number;
   ob: InstitutionalOrderBlock;
+  /** Exact external-liquidity wick swept to create this OB; the stop must sit beyond it. */
+  sweptLiquidity: InstitutionalSweep;
   inducement: { level: number; sweptTs: number; pivotTs: number };
 }
 
@@ -626,10 +628,20 @@ export function evaluateInstitutionalSMC(
       else {
         ltfConfirmationTs = confirmation.ts;
         const entry = confirmation.close;
-        const stopAnchor = direction === "LONG" ? activeOb.low : activeOb.high;
-        const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
-        const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
-        const risk = Math.abs(entry - stopLoss);
+        // The structural stop is anchored beyond the external-liquidity wick
+        // that qualified this OB, never at the OB boundary itself.
+        const requiredSweepSide = direction === "LONG" ? "SSL" : "BSL";
+        const sweptLiquidity = sweeps.find((sweep) =>
+          sweep.index === activeOb.sweepIndex && sweep.side === requiredSweepSide
+        );
+        const stopAnchor = sweptLiquidity?.wick ?? Number.NaN;
+        const buffer = Number.isFinite(stopAnchor)
+          ? Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent)
+          : 0;
+        const stopLoss = Number.isFinite(stopAnchor)
+          ? direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer
+          : Number.NaN;
+        const risk = Number.isFinite(stopLoss) ? Math.abs(entry - stopLoss) : Number.NaN;
         const inCorrectArray = direction === "LONG"
           ? rangeIsValid && entry < equilibrium
           : rangeIsValid && entry > equilibrium;
@@ -639,8 +651,8 @@ export function evaluateInstitutionalSMC(
         const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
           ? rangeTp2Pivot
           : undefined;
-        if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) {
-          blockedReasons.push("No valid structural stop or external liquidity TP2.");
+        if (!sweptLiquidity || !(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) {
+          blockedReasons.push("No valid external-sweep-wick stop or external liquidity TP2.");
         } else if (inCorrectArray) {
           const tp2 = tp2Pivot.price;
           const rr = Math.abs(tp2 - entry) / risk;
@@ -657,6 +669,7 @@ export function evaluateInstitutionalSMC(
               riskReward: rr,
               entryTs: confirmation.ts,
               ob: activeOb,
+              sweptLiquidity,
               inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
             };
           }
