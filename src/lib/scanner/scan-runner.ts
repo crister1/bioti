@@ -4,7 +4,7 @@
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, CONFLUENCE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -144,13 +144,10 @@ async function monitor() {
         await dropSetup(s);
         continue;
       }
-      // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
+      // Refresh historical statistics for display only. A thin or losing historical
+      // sample cannot revoke a setup; current V2 Core SMC structure controls validity.
       const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-      if (bt.totalTrades === 0 || winRate < WIN_RATE_MIN) {
-        await dropSetup(s);
-        continue;
-      }
       if (score !== s.score || winRate !== s.winRate) {
         await updateSetupScore(s.id, score, winRate);
         state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, score, winRate } : p));
