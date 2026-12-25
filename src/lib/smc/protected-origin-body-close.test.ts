@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findProtectedBosIndex, findProtectedRejectionIndex } from "./institutional";
+import { findProtectedBosIndex, findProtectedRejectionIndex } from "./institutional-structure";
 import type { Candle } from "./types";
 
 const c = (close: number): Candle => ({
