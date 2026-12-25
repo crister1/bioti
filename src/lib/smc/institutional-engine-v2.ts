@@ -408,9 +408,15 @@ export function evaluateInstitutionalSMC(
         }
       }
 
-      for (const ob of orderBlocks) {
+      for (let obIndex = orderBlocks.length - 1; obIndex >= 0; obIndex--) {
+        const ob = orderBlocks[obIndex];
+        if (ob.direction === "LONG" && current.close < ob.low) {
+          // A bullish OB is no longer a valid POI once a candle closes
+          // completely below its low. Remove it from the active OB array.
+          orderBlocks.splice(obIndex, 1);
+          continue;
+        }
         if (ob.invalidated) continue;
-        if (ob.direction === "LONG" && current.close < ob.low) ob.invalidated = true;
         if (ob.direction === "SHORT" && current.close > ob.high) ob.invalidated = true;
         if (i > ob.index && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
       }
