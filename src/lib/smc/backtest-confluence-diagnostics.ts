@@ -1,3 +1,5 @@
+import { CONFLUENCE_THRESHOLD } from "./confluence";
+
 export interface ConfluenceModuleInput {
   key: string;
   label: string;
@@ -39,7 +41,7 @@ export function recordConfluenceEvaluation(
   score: number,
   modules: ConfluenceModuleInput[],
   checklist: ChecklistInput[],
-  threshold = 70,
+  threshold = CONFLUENCE_THRESHOLD,
   blockedReasons: string[] = [],
 ): void {
   diagnostics.evaluations++;
