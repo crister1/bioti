@@ -147,9 +147,7 @@ function AnalysisPage() {
   const scoreLabel = analysis.confluence.triggered
     ? `Core SMC Authorized · Confluence ${analysis.confluence.total}/100`
     : `Core SMC Blocked · Confluence ${analysis.confluence.total}/100 (advisory)`;
-    const ltfTriggerLabel = analysis.ltfTrigger === "SCOB"
-    ? `4-Candle SCOB (${analysis.scob?.phase ?? "PRE_ENTRY"})`
-    : analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
+    const ltfTriggerLabel = analysis.ltfTrigger === "CHOCH" ? "LTF CHoCH Confirmed" : "Awaiting LTF Confirmation";
 
   return (
     <AppShell
@@ -285,7 +283,7 @@ function AnalysisPage() {
             <Row label="Liquidity raid"><span>{analysis.liquiditySweep?.swept ? `${analysis.liquiditySweep.timeframe ?? "—"} · level ${fmt(analysis.liquiditySweep.level ?? 0)} · wick ${fmt(analysis.liquiditySweep.price ?? 0)}` : "not confirmed"}</span></Row>
             <Row label="Body-close CHoCH"><span>{analysis.choch.valid ? `${analysis.choch.validationType} · level ${fmt(analysis.choch.preRaidLevel ?? 0)}` : analysis.choch.message}</span></Row>
             <Row label="Setup lifecycle"><span>{analysis.setupModel ?? "NONE"} · {analysis.setupState ?? "—"}</span></Row>
-            <Row label="LTF confirmation"><span>{analysis.ltfTrigger ?? "NONE"} · {analysis.scob?.phase ?? "—"}</span></Row>
+            <Row label="LTF confirmation"><span>{analysis.ltfTrigger ?? "NONE"}</span></Row>
             <Row label="TP2 provenance"><span>{analysis.targetAudit?.tp2Source ?? "not available"} · {analysis.targetAudit?.targetTimeframe ?? "—"}</span></Row>
           </dl>
           {analysis.institutional ? (
