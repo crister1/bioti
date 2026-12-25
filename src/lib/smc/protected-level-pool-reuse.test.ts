@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wasPoolAlreadySwept } from "./institutional";
+import { wasPoolAlreadySwept } from "./institutional-structure";
 
 describe("fallback protected-level pool reuse", () => {
   it("rejects a LOW pool already swept by a later wick before the candidate", () => {
