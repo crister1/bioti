@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineStructureCache, processSMCStream, type PipelineStructureCache } from "./pipeline";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
-import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
+import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
@@ -184,18 +184,6 @@ export interface BacktestResult {
   confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
   /** Per-module, score-distribution and checklist failure counts across every scored candle. */
   confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
-  /** Counterfactual Strict-mode outcomes for below-threshold candles where Core SMC passed. */
-  coreSMCShadow?: {
-    candidateEvaluations: number;
-    qualifiedSetups: number;
-    trades: number;
-    wins: number;
-    losses: number;
-    noFills: number;
-    winRate: number;
-    netR: number;
-    avgR: number;
-  };
   /** First 50 unique qualified setups with their exact execution-stage outcome. */
   setupDiagnostics?: BacktestSetupDiagnostic[];
   /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
@@ -230,10 +218,6 @@ export interface BacktestOptions {
   maxFrictionShareOfTarget?: number;
   /** Shared structural cache for identical historical snapshots across comparison passes. */
   structureCache?: PipelineStructureCache;
-  /** Diagnostic-only run: evaluate sub-threshold candles only when Core SMC passed. Never used by live execution. */
-  shadowCoreSMCOnly?: boolean;
-  /** Diagnostic-only run qualifying solely on the 60-point Core SMC module. */
-  coreSMCOnly?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -419,20 +403,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       stat.points += module.points;
       confluenceModules[module.key] = stat;
     }
-    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], CONFLUENCE_THRESHOLD, res.setupQuality?.reasons ?? []);
-    if (opts.coreSMCOnly) {
-      if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) { rejectedConfluence++; continue; }
-    } else if (opts.shadowCoreSMCOnly) {
-      // The shadow pass isolates only sub-70 candidates whose Core SMC module passed.
-      if (!isCoreSMCShadowCandidate(res.confluence.total, res.confluence.modules ?? [], CONFLUENCE_THRESHOLD)) { rejectedConfluence++; continue; }
-    } else if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) {
+    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], res.setupQuality?.reasons ?? []);
+    if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) {
       rejectedConfluence++;
       continue;
     }
-    // Standard backtests must honor the same complete live execution authorization.
-    // Diagnostic Core-SMC/shadow passes remain explicitly counterfactual.
-    if (!opts.coreSMCOnly && !opts.shadowCoreSMCOnly &&
-        res.tradeStatus != null && res.tradeStatus !== "Execution Triggered") {
+    // Backtests use the same V2 authorization result as live analysis and scanning.
+    if (res.tradeStatus != null && res.tradeStatus !== "Execution Triggered") {
       rejectedConfluence++;
       continue;
     }
