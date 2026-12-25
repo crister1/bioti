@@ -760,7 +760,7 @@ function ChartPage() {
                 <p className="font-medium text-foreground">Pre-qualification rejection funnel</p>
                 <p>
                   Confluence below threshold: {backtest.rejectedConfluence ?? 0} · HTF-bias rule: {backtest.rejectedHtfBias ?? 0} ·
-                  Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH/SCOB: {backtest.rejectedPrematureLtf ?? 0} ·
+                  Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH: {backtest.rejectedPrematureLtf ?? 0} ·
                   POI tap/chronology: {backtest.rejectedPoiTap ?? 0} · Duplicate/consumed setup: {backtest.rejectedDuplicateSetup ?? 0}
                 </p>
                 <details className="mt-1">
@@ -839,29 +839,8 @@ function ChartPage() {
                         {setup.choch ? <p>
                           CHoCH: {setup.choch.valid ? "valid" : "not valid"} · {setup.choch.validationType} · {setup.choch.message}
                         </p> : null}
-                        {setup.scob ? <div>
-                          <p>SCOB: {setup.scob.phase} · {setup.scob.reason}</p>
-                          {setup.scob.candles?.length ? <p>SCOB candles: {setup.scob.candles.map((c) => `${c.label} ${new Date(c.ts).toLocaleString()} O ${c.open.toPrecision(7)} H ${c.high.toPrecision(7)} L ${c.low.toPrecision(7)} C ${c.close.toPrecision(7)}`).join(" · ")}</p> : null}
-                          {setup.setup2?.raidTs != null && setup.scob.candles?.length ? <p>Setup 2 / SCOB order: {setup.scob.candles[0].ts > setup.setup2.raidTs ? "SCOB sequence starts after the selected raid" : setup.scob.candles[setup.scob.candles.length - 1].ts < setup.setup2.raidTs ? "SCOB sequence precedes the selected raid" : "selected raid overlaps the SCOB sequence"}</p> : null}
-                        </div> : null}
                         {setup.setup1Lifecycle ? <p>Setup 1 lifecycle audit (diagnostic only): POI age {setup.setup1Lifecycle.poiAgeBars} LTF bars · POI key {setup.setup1Lifecycle.poiKey} · generic sweep {setup.setup1Lifecycle.sweepTs != null ? new Date(setup.setup1Lifecycle.sweepTs).toLocaleString() : "not selected"} ({setup.setup1Lifecycle.sweepTimeframe ?? "unknown TF"}) · sweep key {setup.setup1Lifecycle.sweepKey ?? "—"} · stop beyond protected level {setup.setup1Lifecycle.stopBeyondProtectedLevel == null ? "unknown" : setup.setup1Lifecycle.stopBeyondProtectedLevel ? "YES" : "NO"}</p> : null}
-                        {setup.setup2 ? <p>Setup 2 chronology: protected level {setup.setup2.protectedLevel?.toPrecision(7) ?? "—"} · active {setup.setup2.protectedLevelTs != null ? new Date(setup.setup2.protectedLevelTs).toLocaleString() : "—"} · raid {setup.setup2.raidTs != null ? new Date(setup.setup2.raidTs).toLocaleString() : "—"} · raid extreme {setup.setup2.raidExtreme?.toPrecision(7) ?? "—"} · chronology {setup.setup2.protectedLevelTs != null && setup.setup2.raidTs != null ? (setup.setup2.raidTs > setup.setup2.protectedLevelTs ? "PASS" : "FAIL") : "INCOMPLETE"}</p> : null}
-                        {setup.setup2?.raidCandle ? <p>Setup 2 selected raid candle: {new Date(setup.setup2.raidCandle.ts).toLocaleString()} · O {setup.setup2.raidCandle.open.toPrecision(7)} H {setup.setup2.raidCandle.high.toPrecision(7)} L {setup.setup2.raidCandle.low.toPrecision(7)} C {setup.setup2.raidCandle.close.toPrecision(7)}</p> : null}
                         {setup.sweep?.candle ? <p>Generic liquidity sweep ({setup.sweep.timeframe ?? "unknown TF"}): {new Date(setup.sweep.candle.ts).toLocaleString()} · O {setup.sweep.candle.open.toPrecision(7)} H {setup.sweep.candle.high.toPrecision(7)} L {setup.sweep.candle.low.toPrecision(7)} C {setup.sweep.candle.close.toPrecision(7)} · level {setup.sweep.level?.toPrecision(7) ?? "—"} · wick {setup.sweep.price?.toPrecision(7) ?? "—"}</p> : null}
-                        {setup.setup2?.raidCandle && setup.sweep?.candle ? <p>Raid comparison: {setup.setup2.raidCandle.ts === setup.sweep.candle.ts ? "same timestamp" : setup.setup2.raidCandle.ts < setup.sweep.candle.ts ? "Setup 2 raid earlier" : "generic sweep earlier"} · wick-price difference {Math.abs((setup.setup2.raidExtreme ?? 0) - (setup.sweep.price ?? 0)).toPrecision(7)}</p> : null}
-                        {setup.scob?.candles?.length === 4 ? (() => {
-                          const [, c2, c3, c4] = setup.scob.candles;
-                          const bodyBoundary = setup.direction === "LONG" ? Math.max(c2.open, c2.close) : Math.min(c2.open, c2.close);
-                          const confirmationMargin = setup.direction === "LONG" ? c3.close - bodyBoundary : bodyBoundary - c3.close;
-                          const c4Directional = setup.direction === "LONG" ? c4.close > c4.open : c4.close < c4.open;
-                          const c4VsC2Open = setup.direction === "LONG" ? c4.close - c2.open : c2.open - c4.close;
-                          const chochBeforeScob = setup.choch?.valid && setup.choch.ts != null && setup.choch.ts <= c4.ts;
-                          return <div>
-                            <p>SCOB C3 confirmation margin: {confirmationMargin.toPrecision(7)} · {confirmationMargin > 0 ? "beyond C2 body" : "not beyond C2 body"}</p>
-                            <p>SCOB C4 close direction: {c4Directional ? "with trade direction" : "against trade direction"} · C4 close vs C2 open: {c4VsC2Open.toPrecision(7)} {c4VsC2Open >= 0 ? "favourable side" : "adverse side"}</p>
-                            <p>CHoCH relationship: {setup.choch?.valid ? (chochBeforeScob ? "valid CHoCH timestamp is on/before C4" : "valid CHoCH timestamp is after C4") : "no valid CHoCH at this signal"} · {setup.choch?.ts != null ? new Date(setup.choch.ts).toLocaleString() : "no valid CHoCH timestamp"}</p>
-                          </div>;
-                        })() : null}
                         {setup.checklist?.length ? <div>
                           {setup.checklist.map((rule) => (
                             <p key={rule.key}>
