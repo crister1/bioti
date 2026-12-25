@@ -3,6 +3,7 @@ import type { ProcessInput } from "./pipeline";
 import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institutional-engine-v2";
 import { hasHorizontalSR, hasPostTapCRTRecovery, hasStructuralBreakoutRetest, isVolumeBackedSupplyDemandWick, scoreConfluence } from "./confluence";
 import { fibLevel as calculateFibLevel, fibZone as classifyFibZone } from "./fib";
+import { atr } from "./atr";
 
 function timeframeMs(tf: ProcessInput["matrix"]["ltf"]): number {
   switch (tf) {
@@ -97,7 +98,8 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
   const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
   const currentPrice = last.close;
-  const activeOb = [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
+  const activeOb = state.plan?.ob
+    ?? [...state.orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated);
   const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
   const stopLoss = state.plan?.stopLoss ?? (direction === "LONG" ? (state.protectedLow?.price ?? activeOb?.low ?? currentPrice) : (state.protectedHigh?.price ?? activeOb?.high ?? currentPrice));
   const tp1 = state.plan?.tp1 ?? currentPrice;
@@ -214,7 +216,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     direction,
     currentPrice,
     dealingRange: rangeValid ? { high: rangeHigh!, low: rangeLow!, equilibrium } : undefined,
-    atr14: 0,
+    atr14: atr(execution, 14),
     entryAggressive: entry,
     entryConservative: entry,
     stopLoss,
