@@ -9,7 +9,6 @@ on:
       - fix/matrix-report-runtime
       - fix/provider-native-backtest-coverage
       - feat/matrix-a-m3-ltf
-      - test/include-setup2-forensics-ci
       - phase5/setup-quality-classification
       - phase6/market-regime-classification
       - phase7/empirical-win-probability
