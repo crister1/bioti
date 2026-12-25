@@ -432,10 +432,6 @@ export function evaluateInstitutionalSMC(
     externalDealingRange = { high: rangeTp2Pivot, low: protectedLow };
   } else if (direction === "SHORT" && protectedHigh && rangeTp2Pivot) {
     externalDealingRange = { high: protectedHigh, low: rangeTp2Pivot };
-  } else if (direction) {
-    // A directional setup without both its protected anchor and a confirmed
-    // TP2 pivot has no valid dealing range and cannot pass array validation.
-    externalDealingRange = null;
   }
   const activeOb = direction
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
@@ -454,8 +450,13 @@ export function evaluateInstitutionalSMC(
     // cannot count as a post-qualification IDM sweep or POI retest.
     const postOb = execution.filter((c) => c.ts > activeOb.displacementTs);
     const idmCandidates: ConfirmedPivot[] = [];
-    const rangeIsValid = externalDealingRange != null &&
-      externalDealingRange.high.price > externalDealingRange.low.price;
+    const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
+      externalDealingRange.high.price > externalDealingRange.low.price &&
+      (direction === "LONG"
+        ? protectedLow?.price === externalDealingRange.low.price &&
+          rangeTp2Pivot.price === externalDealingRange.high.price
+        : protectedHigh?.price === externalDealingRange.high.price &&
+          rangeTp2Pivot.price === externalDealingRange.low.price);
     const equilibrium = rangeIsValid
       ? externalDealingRange!.low.price +
         0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
@@ -520,8 +521,13 @@ export function evaluateInstitutionalSMC(
           const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
           const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
           const risk = Math.abs(entry - stopLoss);
-          const rangeIsValid = externalDealingRange != null &&
-            externalDealingRange.high.price > externalDealingRange.low.price;
+          const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
+            externalDealingRange.high.price > externalDealingRange.low.price &&
+            (direction === "LONG"
+              ? protectedLow?.price === externalDealingRange.low.price &&
+                rangeTp2Pivot.price === externalDealingRange.high.price
+              : protectedHigh?.price === externalDealingRange.high.price &&
+                rangeTp2Pivot.price === externalDealingRange.low.price);
           const equilibrium = rangeIsValid
             ? externalDealingRange!.low.price +
               0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
