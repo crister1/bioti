@@ -496,6 +496,33 @@ describe("institutional SMC engine v2", () => {
     expect(result.poiTapTs).toBe(19);
   });
 
+  it("does not skip the first qualifying IDM when a later IDM has a valid sweep and OB tap", () => {
+    const execution = [
+      candle(14, 99, 100, 97, 98),       // before first IDM
+      candle(15, 98, 99, 96, 97),        // first qualifying discount IDM
+      candle(16, 97, 99, 97, 98),        // confirms first IDM
+      candle(17, 98, 100, 99, 99.5),
+      candle(18, 99, 100, 98, 99),       // later qualifying IDM
+      candle(19, 99, 100, 99, 99.5),     // confirms later IDM
+      candle(20, 99.5, 100, 97.5, 98),   // sweeps later IDM, not first IDM
+      candle(21, 94, 94.5, 92.5, 93),    // subsequent tap of the OB
+    ];
+    const result = evaluateInstitutionalSMC([], execution, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      candleDurationMs: 1,
+    }, stopAnchorStructure("LONG"));
+
+    // The first qualifying IDM at 96 remains unswept. The later IDM at 98
+    // must not be promoted to authorize a trade just because its own chain passes.
+    expect(result.inducement).toBeNull();
+    expect(result.poiTapTs).toBeUndefined();
+    expect(result.authorized).toBe(false);
+    expect(result.blockedReasons).toContain(
+      "No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.",
+    );
+  });
+
   it("anchors LONG stops beyond the external SSL sweep wick, not the OB edge", () => {
     const execution = [
       candle(14, 94.8, 95, 94.5, 94.7),
