@@ -498,7 +498,7 @@ function ChartPage() {
   useEffect(() => {
     const l = loadLedger(currentKey);
     setCumulative(
-      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups }) : null,
     );
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
@@ -740,17 +740,14 @@ function ChartPage() {
                 <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
                 <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
               </div>
-              <div className="mt-2 grid grid-cols-5 gap-2 text-center text-xs">
+              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
                 <Stat label="SL hits" value={String(backtest.slHits)} accent="red" />
-                <Stat label="TP1 exits" value={String(backtest.tp1Hits)} accent="green" />
+                <Stat label="TP1 touches" value={String(backtest.tp1Touches)} accent="green" />
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
-                <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
-                <Stat label="No fill" value={String(backtest.noFillSetups)} />
-                <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                   {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} Core SMC-qualified setups →{" "}
-                {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
+                {backtest.filteredSetups} rejected → {backtest.totalTrades} executed trades.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
                 Confirmed LTF entry after first unmitigated OB tap · one position at a time · TP1 touched on{" "}
@@ -786,7 +783,7 @@ function ChartPage() {
                 </details>
                 <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
                 <p>
-                  Entry distance: {backtest.rejectedEntryDistance ?? 0} · Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
+                  Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
                   Target reward/distance: {backtest.rejectedTargetReward ?? 0} · Friction: {backtest.rejectedFriction ?? 0} ·
                   Invalid risk: {backtest.rejectedInvalidRisk ?? 0} · Wrong-side stop/target: {backtest.rejectedDirectionalGeometry ?? 0}
                 </p>
