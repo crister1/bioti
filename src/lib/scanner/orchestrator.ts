@@ -66,9 +66,8 @@ export interface ValidatedSetup {
   tp2: number;
   rr: number;
   at: number;
-  /** 3-Bar SCOB lifecycle: Pre-Entry → Confirmed, or ❌ ⚠️ CANCELLED TRADE (held 120 s). */
-  phase?: "PRE_ENTRY" | "CONFIRMED" | "CANCELLED";
-  cancelledAt?: number;
+  /** V2 emits only setups with a confirmed closed-candle CHoCH. */
+  phase?: "CONFIRMED";
 }
 
 export interface ScanMetrics {
@@ -254,10 +253,6 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (l.length < 60) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-        // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
-        const rawLast = ltf.candles.at(-1);
-        const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
-
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         const analysis = processSMCStream({
           btc,
@@ -268,7 +263,6 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           mtfCandles: m,
           htfCandles: h,
           volumeMultiplier,
-          formingCandle,
           assetType: asset.type,
         });
                 // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
@@ -304,7 +298,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           tp2: analysis.tp2,
           rr: analysis.rr.rr,
           at: Date.now(),
-          phase: analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY" ? "PRE_ENTRY" : "CONFIRMED",
+          phase: "CONFIRMED",
         };
         share(true, setup);
         push({ type: "setup", metrics: snapshot(), setup });
