@@ -5,7 +5,7 @@ import {
   isAnchorEqualLevelTrap,
   isStopBeyondProtectedLevel,
   riskBuffer,
-} from "./institutional";
+} from "./institutional-risk";
 
 function candle(ts: number, high: number, low: number, close = (high + low) / 2): Candle {
   return { ts, open: close, high, low, close, volume: 1 };
