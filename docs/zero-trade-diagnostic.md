@@ -1,32 +1,52 @@
-# BIÓTI zero-trade diagnosis and repair
+# BIÓTI V2 institutional backtest diagnosis
 
-## What was repaired
+## Authoritative strategy path
 
-1. **Historical POI reachability** — backtests default to `requirePoiReach: false`. The live pipeline can retain its proximity gate, while historical reachability is proven by forward OHLC candles and the limit-fill simulation.
-2. **POI track consistency** — when the pipeline selects the MTF decisional POI, Setup 1 is evaluated against that selected POI and its own LTF inducement stream. The Extreme-only liquidity-raid fallback cannot overwrite a selected Decisional track.
-3. **First forward candle** — the first candle after the signal's closed-candle cutoff is eligible to fill the limit.
-4. **Setup lifecycle** — a setup is consumed only after a fill, or after its forward fill window expires, price runs through target, or pre-entry invalidation occurs. A temporary no-fill does not permanently suppress future opportunities.
-5. **No fabricated scanner performance** — zero historical trades are unvalidated; they are never converted into an invented win rate or presented as a passing historical result.
-6. **Rejection funnel** — diagnostics record below-threshold confluence, missing POI tap, confluence score distribution and per-module pass/fail/point totals alongside bias, POI, LTF, geometry, target, friction and fill counters.
+All live analysis, scanning and backtests route through `processSMCStream()` to `institutional-analysis-v2.ts` and the sole trade-authorization state machine in `institutional-engine-v2.ts`.
 
-The confluence threshold remains **70**. The threshold was not lowered to manufacture more trades.
+A trade must pass this sequence in order:
 
-## Historical backtest data policy
+1. Confirmed HTF external structure and directional bias.
+2. Valid protected external level and its anchored external dealing range.
+3. Qualified directional order block formed by sweep, displacement, FVG and body-close structure break.
+4. First qualifying directional IDM in the required Premium/Discount half.
+5. Confirmed IDM sweep.
+6. Subsequent tap of the selected, still-valid OB.
+7. Closed-candle LTF CHoCH/engulfing confirmation after the tap.
+8. TP2 at the exact opposing external dealing-range boundary.
+9. Gross TP2 reward of at least 3R.
 
-The backtester uses provider-supplied OHLCV history. It requests a 30-day window plus timeframe warm-up and validates minimum historical coverage before running. If the required provider history is unavailable, the run must stop and report insufficient coverage rather than silently substituting fabricated candles.
+The protected boundary and TP2 must be the same confirmed external dealing-range pivots used to define the range. If that range is unavailable or mismatched, there is no valid TP2 and the setup cannot be authorized.
 
-Provider history is subject to each provider's actual endpoint limits and available market history. A 30-day request is not proof that every symbol, timeframe, or provider can supply the full window; inspect the coverage diagnostics for each run.
+Legacy dual-setup, SCOB, legacy POI/zone selection, ATR-distance reach filters and MTF-alignment gates are not part of this execution path. MTF alignment is optional. Kill zones are advisory only and never block an otherwise valid V2 setup.
 
-**No synthetic 90-day performance matrix is maintained or used.** Synthetic candles are not exchange history and must not be used to make profitability claims.
+## Historical candle policy
+
+- Use native provider OHLCV candles only. Never synthesize, pad, or resample candles.
+- Use the complete available closed-candle history by default. There is no fixed 200-candle warm-up, rolling history cap, or skipped final-five-candle window.
+- The backtest evaluates every eligible closed-candle cutoff. An explicit `window` is reserved for deliberate diagnostic runs.
+- MTF and HTF streams are independently filtered to candles that had closed at each historical cutoff; no lookahead is permitted.
+- The signal is generated from closed candles. Forward outcome resolution uses the subsequent available candles and does not manufacture a timeout exit.
+
+A requested 30-day window is only as complete as the provider's available native history. Report actual coverage for each symbol, matrix and timeframe; never imply missing provider candles were present.
 
 ## Interpreting zero-trade results
 
-A zero-trade result is not a win, a loss, or evidence of profitability. Treat it as an unvalidated sample and inspect the rejection funnel in order:
+Zero trades means the evaluated history did not produce a setup that passed the complete V2 lifecycle and execution checks. It is not a win, a loss, or evidence of profitability.
 
-- Confirm the requested symbol, market type and timeframe data loaded.
-- Confirm each required timeframe has sufficient closed-candle coverage.
-- Inspect bias and POI selection/reachability.
-- Inspect LTF confirmation and confluence score distributions.
-- Inspect geometry, target, friction and limit-fill rejections.
+Inspect the rejection funnel in this order:
 
-Do not loosen strategy thresholds solely to force trades. First identify the exact stage rejecting valid setups, then test a narrowly scoped change against real provider candles.
+- HTF trend, confirmed protected high/low and external dealing-range availability.
+- Qualified OB anatomy, directional POI geometry and invalidation state.
+- Correct IDM location, confirmation, sweep and sweep-to-subsequent-tap chronology.
+- Closed-candle LTF confirmation after the selected POI tap.
+- Correct Premium/Discount location, external TP2 geometry and minimum 3R.
+- Directional stop/target geometry and execution friction.
+
+POI distance from current price is diagnostic only; it does not disqualify a structurally valid setup. Do not loosen structural rules merely to increase trade count.
+
+## Confluence and empirical calibration
+
+Core Institutional SMC is the sole authorization gate and currently contributes 60 points to the 60-point threshold. The retained checklist modules remain advisory and cannot create a trade when Core SMC fails.
+
+Empirical win-rate output is withheld until there are at least 30 resolved outcomes for the exact symbol, matrix and mode. Unresolved runners and legacy records without valid chronology are excluded.
