@@ -189,6 +189,34 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow?.price).toBe(result.orderBlocks[0].low);
   });
 
+  it("does not authorize a previously mitigated HTF order block as a fresh POI", () => {
+    const candles = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 100),
+      candle(7, 99, 100.5, 98.8, 100),
+      candle(8, 100, 103.5, 102, 103),
+      candle(9, 103, 106, 102.5, 105),
+      // This later HTF candle taps the bullish OB without invalidating it.
+      candle(10, 101.2, 102, 101, 101.5),
+    ];
+
+    const result = evaluateInstitutionalSMC(candles, candles, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      structureCandleDurationMs: 4,
+    });
+
+    expect(result.orderBlocks).toHaveLength(1);
+    expect(result.orderBlocks[0]).toMatchObject({ direction: "LONG", mitigated: true });
+    expect(result.authorized).toBe(false);
+    expect(result.blockedReasons).toContain("No valid sweep + displacement + FVG + structure Order Block.");
+  });
+
   it("removes a bullish OB from the active array after a candle closes below its low", () => {
     const candles = [
       candle(0, 102, 104, 101, 103),
