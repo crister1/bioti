@@ -70,31 +70,26 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     }
   }
   const state = evaluateInstitutionalSMC(structure, execution, engineConfig, confirmedStructure);
-  // A neutral HTF state is not a directional setup. Keep the display
-  // direction neutral rather than silently manufacturing a LONG bias.
-  const direction: Direction | null = state.trend === 1 ? "LONG" : state.trend === -1 ? "SHORT" : null;
-  // Compatibility-only orientation for non-trading display calculations.
-  // Authorization remains false while direction is null, and the public
-  // analysis result reports RANGING rather than this display placeholder.
-  const tradeDirection: Direction = direction ?? "LONG";
+  const direction: Direction = state.trend === -1 ? "SHORT" : "LONG";
+  const hasDirectionalBias = state.trend !== 0;
   const currentPrice = last.close;
   const externalRange = state.externalDealingRange;
   const hasAnchoredRange = !!externalRange &&
     externalRange.high.price > externalRange.low.price &&
-    (tradeDirection === "LONG"
+    (direction === "LONG"
       ? state.protectedLow?.price === externalRange.low.price &&
         externalRange.high.kind === "HIGH"
       : state.protectedHigh?.price === externalRange.high.price &&
         externalRange.low.kind === "LOW");
-  const activeOb = state.plan?.ob
+  const activeOb = hasDirectionalBias ? (state.plan?.ob
     ?? [...state.orderBlocks].reverse().find((ob) =>
-      ob.tradeDirection === tradeDirection && !ob.invalidated && hasAnchoredRange && externalRange &&
-      (tradeDirection === "LONG"
+      ob.direction === direction && !ob.invalidated && hasAnchoredRange && externalRange &&
+      (direction === "LONG"
         ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
-        : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price));
+        : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price))) : undefined;
   const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
   const stopLoss = state.plan?.stopLoss ?? (activeOb
-    ? (tradeDirection === "LONG" ? activeOb.low : activeOb.high)
+    ? (direction === "LONG" ? activeOb.low : activeOb.high)
     : currentPrice);
   const tp1 = state.plan?.tp1 ?? currentPrice;
   const tp2 = state.plan?.tp2 ?? currentPrice;
@@ -114,13 +109,13 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const fibZone: AnalysisResult["fibZone"] = !rangeValid
     ? "EQUILIBRIUM"
     : classifyFibZone(fibLevel);
-  const inCorrectArray = tradeDirection === "LONG"
+  const inCorrectArray = direction === "LONG"
     ? rangeValid && fibLevel < 0.5
     : rangeValid && fibLevel > 0.5;
   const latestExecutionTs = execution.at(-1)?.ts;
   const ltfConfirmationCurrent = state.ltfConfirmationTs != null && state.ltfConfirmationTs === latestExecutionTs;
-  const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (tradeDirection === "LONG" ? "SSL" : "BSL"));
-  const unsweptBeyondStop = tradeDirection === "LONG"
+  const relevantSweep = [...state.sweeps].reverse().find((sweep) => sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+  const unsweptBeyondStop = direction === "LONG"
     ? state.weakLows.filter((pivot) => pivot.price < stopLoss).length
     : state.weakHighs.filter((pivot) => pivot.price > stopLoss).length;
   const signalTime = (state.ltfConfirmationTs ?? last.ts) + timeframeMs(input.matrix.ltf);
@@ -137,19 +132,19 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     horizontalSR: false,
   });
   const checklist = [
-    { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${tradeDirection} · confirmed structural tradeDirection` },
-    { key: "liq_sweep", label: tradeDirection === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
+    { key: "htf_bias", label: "HTF Bias Alignment", passed: state.trend !== 0, detail: state.trend === 0 ? "No confirmed directional HTF body-close structure" : `${input.matrix.htf} ${direction} · confirmed structural direction` },
+    { key: "liq_sweep", label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
     { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationCurrent, detail: ltfConfirmationCurrent ? "Fresh LTF CHoCH / engulfing on the latest closed candle" : "Waiting for a fresh LTF shift after POI tap" },
     { key: "loading_zone", label: "Loading Zone + Inducement", passed: state.inducement != null && state.poiTapTs != null, detail: state.inducement ? `IDM ${state.inducement.level} swept before OB tap` : "Awaiting confirmed inducement sweep and subsequent OB tap" },
-    { key: "premium_discount", label: tradeDirection === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
+    { key: "premium_discount", label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyondStop === 0, detail: unsweptBeyondStop ? `${unsweptBeyondStop} opposing pool(s) beyond structural stop` : "No identified weak liquidity beyond SL" },
   ];
   const poi = {
     ob: activeOb
-      ? { high: activeOb.high, low: activeOb.low, mid: (activeOb.high + activeOb.low) / 2, tradeDirection, ts: activeOb.ts }
-      : { high: 0, low: 0, mid: 0, tradeDirection, ts: 0 },
+      ? { high: activeOb.high, low: activeOb.low, mid: (activeOb.high + activeOb.low) / 2, direction, ts: activeOb.ts }
+      : { high: 0, low: 0, mid: 0, direction, ts: 0 },
     status: activeOb ? "VALID_PROTECTED" as const : "PENDING" as const,
-    label: tradeDirection === "LONG" ? "Protected Low" as const : "Protected High" as const,
+    label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
     inducementPrice: state.inducement?.level,
     inducementTs: state.inducement?.pivotTs,
   };
@@ -165,16 +160,16 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
         message: "Confirmed lower-timeframe CHoCH / engulfing after inducement sweep and first OB tap",
         index: confirmationIndex,
         ts: state.ltfConfirmationTs,
-        tradeDirection,
+        direction,
       }
     : {
         valid: false,
         validationType: "NONE" as const,
         preRaidLevel: latestChoch?.level,
-        message: latestChoch ? `HTF CHoCH ${latestChoch.tradeDirection}; awaiting LTF confirmation` : "No confirmed CHoCH event",
+        message: latestChoch ? `HTF CHoCH ${latestChoch.direction}; awaiting LTF confirmation` : "No confirmed CHoCH event",
         index: latestChoch?.index,
         ts: latestChoch?.ts,
-        tradeDirection: latestChoch?.tradeDirection,
+        direction: latestChoch?.direction,
       };
   const reasons = [...state.blockedReasons];
   if (!inCorrectArray && !reasons.some((reason) => reason.includes("premium") || reason.includes("discount"))) reasons.push("Market is outside the required Premium/Discount array.");
@@ -192,24 +187,24 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   };
   const marketRegime = {
     regime: state.trend === 0 ? "UNKNOWN" as const : "TRENDING" as const,
-    tradeDirection: state.trend === 0 ? null : tradeDirection,
+    direction: state.trend === 0 ? null : direction,
     volatility: "UNKNOWN" as const,
     confidence: state.trend === 0 ? "LOW" as const : "MEDIUM" as const,
     efficiencyRatio: null,
     volatilityRatio: null,
-    htfBias: state.trend === 0 ? "RANGING" as const : tradeDirection,
+    htfBias: state.trend === 0 ? "RANGING" as const : direction,
     mtfBias: "RANGING" as const,
     htfSamples: structure.length,
     mtfSamples: input.mtfCandles?.length ?? 0,
     reason: "Derived from confirmed OHLC structure only.",
   };
   const risk = Math.abs(entry - stopLoss);
-  const tp1GeometryValid = tradeDirection === "LONG" ? tp1 > entry && tp1 < tp2 : tp1 < entry && tp1 > tp2;
+  const tp1GeometryValid = direction === "LONG" ? tp1 > entry && tp1 < tp2 : tp1 < entry && tp1 > tp2;
   return {
     symbol: input.symbol,
     matrix: input.matrix,
     mode: input.mode,
-    direction: direction ?? "RANGING",
+    direction: hasDirectionalBias ? direction : "RANGING",
     currentPrice,
     dealingRange: rangeValid ? { high: rangeHigh!, low: rangeLow!, equilibrium } : undefined,
     atr14: atr(execution, 14),
@@ -227,7 +222,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
       targetTimeframe: input.matrix.htf,
       targetLiquidityTs: state.plan?.tp2Ts,
       targetLiquidityPrice: state.plan?.tp2,
-      availableOpposingPools: tradeDirection === "LONG" ? state.weakHighs.length : state.weakLows.length,
+      availableOpposingPools: direction === "LONG" ? state.weakHighs.length : state.weakLows.length,
     },
     bsl,
     ssl,
@@ -235,8 +230,8 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     sslDistancePct: currentPrice ? Math.abs((ssl - currentPrice) / currentPrice) * 100 : 0,
     unsweptPools: unsweptBeyondStop,
     killzone,
-    htfBias: state.trend === 0 ? "RANGING" : tradeDirection,
-    biasReason: state.trend === 0 ? "Awaiting confirmed HTF BOS/CHoCH" : `Confirmed ${tradeDirection} structure`,
+    htfBias: state.trend === 0 ? "RANGING" : direction,
+    biasReason: state.trend === 0 ? "Awaiting confirmed HTF BOS/CHoCH" : `Confirmed ${direction} structure`,
     biasTimeframe: input.matrix.htf,
     counterTrendAllowed: false,
     counterTrendReason: "Counter-trend override is not part of the institutional authorization model.",
