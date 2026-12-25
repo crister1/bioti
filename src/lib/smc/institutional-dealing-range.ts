@@ -1,5 +1,5 @@
 import { Candle, Direction } from "./types";
-import { pipSize } from "./institutional";
+import { pipSize } from "./institutional-structure";
 import { findSwings } from "./liquidity";
 import { DealingRangeState, InducementState } from "./institutional-types";
 
