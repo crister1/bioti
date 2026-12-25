@@ -4,7 +4,7 @@
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, CONFLUENCE_MIN, scannerHistoryLimit, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -117,17 +117,20 @@ async function monitor() {
     if (!matrix) continue;
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
-            const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 1000 } }),
+      const ltfLimit = scannerHistoryLimit(matrix.ltf);
+      const mtfLimit = scannerHistoryLimit(matrix.mtf);
+      const htfLimit = scannerHistoryLimit(matrix.htf);
+      const [ltf, mtf, htf] = await Promise.all([
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: ltfLimit } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: mtfLimit } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: htfLimit } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
       // Use all provider-returned closed candles; structure validation belongs to V2.
       const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
       const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-      const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+      const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: ltfLimit, inter: mtfLimit, macro: htfLimit }).catch(() => undefined) : undefined;
       const analysis = processSMCStream({
         btc,
         symbol: s.symbol,
