@@ -411,7 +411,7 @@ export function evaluateInstitutionalSMC(
           // instead of accidentally selecting a later counter candle before BOS.
           const originIndex = lastOpposingCandle(
             candles,
-            fvgIndex - 1,
+            fvgIndex,
             event.direction,
             sweep.index,
           );
