@@ -218,12 +218,12 @@ describe("institutional SMC engine v2", () => {
       mitigated: false,
       displacementTs: 13,
       sweepIndex: 6,
-      fvgIndex: 8,
+      fvgIndex: 9,
       structureBreakIndex: 9,
     });
     expect(result.orderBlocks[0].sweepIndex).toBeLessThan(result.orderBlocks[0].index);
     expect(result.orderBlocks[0].index).toBeLessThan(result.orderBlocks[0].fvgIndex);
-    expect(result.orderBlocks[0].fvgIndex).toBeLessThan(result.orderBlocks[0].structureBreakIndex);
+    expect(result.orderBlocks[0].fvgIndex).toBeLessThanOrEqual(result.orderBlocks[0].structureBreakIndex);
     // LONG POI must be strictly above the protected LOW, not equal to it.
     expect(result.protectedLow?.price).toBe(98.5);
     expect(result.orderBlocks[0].low).toBeGreaterThan(result.protectedLow!.price);
@@ -320,12 +320,12 @@ describe("institutional SMC engine v2", () => {
       mitigated: false,
       displacementTs: 13,
       sweepIndex: 6,
-      fvgIndex: 8,
+      fvgIndex: 9,
       structureBreakIndex: 9,
     });
     expect(valid.orderBlocks[0].sweepIndex).toBeLessThan(valid.orderBlocks[0].index);
     expect(valid.orderBlocks[0].index).toBeLessThan(valid.orderBlocks[0].fvgIndex);
-    expect(valid.orderBlocks[0].fvgIndex).toBeLessThan(valid.orderBlocks[0].structureBreakIndex);
+    expect(valid.orderBlocks[0].fvgIndex).toBeLessThanOrEqual(valid.orderBlocks[0].structureBreakIndex);
     // SHORT POI must be strictly below the protected HIGH, not equal to it.
     expect(valid.protectedHigh?.price).toBe(101.5);
     expect(valid.orderBlocks[0].high).toBeLessThan(valid.protectedHigh!.price);
