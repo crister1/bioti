@@ -28,6 +28,12 @@ export interface InstitutionalOrderBlock {
   mitigated: boolean;
   invalidated: boolean;
   displacementTs: number;
+  /** External-liquidity sweep that anchors this OB's displacement leg. */
+  sweepIndex: number;
+  /** Confirmed directional FVG completing the same displacement leg. */
+  fvgIndex: number;
+  /** BOS/CHoCH candle that confirms the displacement leg. */
+  structureBreakIndex: number;
 }
 
 export interface InstitutionalStructureEvent {
@@ -409,6 +415,8 @@ export function evaluateInstitutionalSMC(
           .sort((a, b) => b.index - a.index);
 
         let qualifiedOriginIndex = -1;
+        let qualifiedSweepIndex = -1;
+        let qualifiedFvgIndex = -1;
         for (const sweep of qualifyingSweeps) {
           const fvgIndex = displacementFvgForBreak(candles, i, sweep.index, event.direction);
           if (fvgIndex < 0) continue;
@@ -422,8 +430,14 @@ export function evaluateInstitutionalSMC(
             event.direction,
             sweep.index,
           );
-          if (originIndex >= sweep.index) {
+          // Keep explicit provenance for the complete institutional chain:
+          // sweep < opposing origin < directional FVG completion. The FVG
+          // may complete on the same HTF candle whose close confirms BOS/CHoCH;
+          // both become knowable together at that candle close.
+          if (originIndex >= sweep.index && originIndex < fvgIndex && fvgIndex <= i) {
             qualifiedOriginIndex = originIndex;
+            qualifiedSweepIndex = sweep.index;
+            qualifiedFvgIndex = fvgIndex;
             break;
           }
         }
@@ -443,6 +457,9 @@ export function evaluateInstitutionalSMC(
             // current.ts admitted LTF candles from inside the still-forming
             // HTF candle into IDM-sweep and OB-tap chronology.
             displacementTs: current.ts + config.structureCandleDurationMs,
+            sweepIndex: qualifiedSweepIndex,
+            fvgIndex: qualifiedFvgIndex,
+            structureBreakIndex: i,
           });
         }
       }
