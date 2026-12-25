@@ -59,25 +59,17 @@ export interface BacktestTrade {
 /** Stable identity for a qualified setup lifecycle. A new POI or new sweep creates a new identity. */
 export function setupLifecycleKey(input: {
   direction: "LONG" | "SHORT";
-  setup2?: boolean;
   poiTs: number;
   poiHigh: number;
   poiLow: number;
   sweepTs?: number;
   sweepTimeframe?: string;
   sweepLevel?: number;
-  setup2ProtectedLevelTs?: number;
-  setup2RaidTs?: number;
   setup1IdmTs?: number;
   setup1SweepTs?: number;
   setup1IdmTf?: string;
 }): string {
   const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
-  // Retain the exported key helper's compatibility shape for old diagnostic records.
-  // The V2 runtime no longer creates or evaluates Setup 2.
-  if (input.setup2) {
-    return `${input.direction}|LEGACY_SETUP2|${input.setup2ProtectedLevelTs ?? "na"}|${input.setup2RaidTs ?? "na"}`;
-  }
   return [
     input.direction, "SETUP",
     input.poiTs, price(input.poiHigh), price(input.poiLow),
@@ -87,7 +79,6 @@ export function setupLifecycleKey(input: {
     price(input.sweepLevel),
   ].join("|");
 }
-
 export interface BacktestSetupDiagnostic {
   ts: number;
   direction: "LONG" | "SHORT";
@@ -510,7 +501,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
     const setupKey = setupLifecycleKey({
       direction: res.direction,
-      setup2: false,
       poiTs: res.poi.ob.ts,
       poiHigh: res.poi.ob.high,
       poiLow: res.poi.ob.low,
