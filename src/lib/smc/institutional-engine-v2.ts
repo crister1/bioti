@@ -65,6 +65,8 @@ export interface InstitutionalTradePlan {
   entryTs: number;
   ob: InstitutionalOrderBlock;
   inducement: { level: number; sweptTs: number; pivotTs: number };
+  /** Exact external-liquidity sweep that formed this OB's displacement leg. */
+  sweptLiquidity: InstitutionalSweep;
 }
 
 export interface InstitutionalSMCResult {
@@ -626,7 +628,15 @@ export function evaluateInstitutionalSMC(
       else {
         ltfConfirmationTs = confirmation.ts;
         const entry = confirmation.close;
-        const stopAnchor = direction === "LONG" ? activeOb.low : activeOb.high;
+        // Stop risk belongs beyond the exact external-liquidity wick that
+        // anchored this OB's displacement leg, not at the OB boundary.
+        const sweptLiquidity = sweeps.find((sweep) =>
+          sweep.index === activeOb.sweepIndex &&
+          sweep.side === (direction === "LONG" ? "SSL" : "BSL"));
+        if (!sweptLiquidity) {
+          blockedReasons.push("The selected OB has no matching external-liquidity sweep for structural stop anchoring.");
+        }
+        const stopAnchor = sweptLiquidity?.wick ?? NaN;
         const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
         const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
         const risk = Math.abs(entry - stopLoss);
@@ -639,7 +649,7 @@ export function evaluateInstitutionalSMC(
         const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
           ? rangeTp2Pivot
           : undefined;
-        if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) {
+        if (!sweptLiquidity || !(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) {
           blockedReasons.push("No valid structural stop or external liquidity TP2.");
         } else if (inCorrectArray) {
           const tp2 = tp2Pivot.price;
@@ -658,6 +668,7 @@ export function evaluateInstitutionalSMC(
               entryTs: confirmation.ts,
               ob: activeOb,
               inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
+              sweptLiquidity,
             };
           }
         }
