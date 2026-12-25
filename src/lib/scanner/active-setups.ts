@@ -29,8 +29,7 @@ function toRow(r: Record<string, unknown>): ActiveSetupRow {
     tp2: Number(r.tp2),
     rr: Number(r.rr),
     at: new Date(String(r.updated_at ?? r.created_at)).getTime(),
-    phase: (r.phase as ValidatedSetup["phase"]) ?? "CONFIRMED",
-    cancelledAt: r.cancelled_at ? new Date(String(r.cancelled_at)).getTime() : undefined,
+    phase: "CONFIRMED",
   };
 }
 
@@ -55,8 +54,8 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
         user_id: userId,
         setup_key: s.setupKey,
         poi_key: s.poiKey,
-        phase: s.phase ?? "CONFIRMED",
-        cancelled_at: s.cancelledAt ? new Date(s.cancelledAt).toISOString() : null,
+        phase: "CONFIRMED",
+        cancelled_at: null,
         symbol: s.symbol,
         asset_type: s.assetType,
         pyth_symbol: s.pythSymbol ?? null,
@@ -79,13 +78,6 @@ export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetup
     .single();
   if (error) throw error;
   return toRow(data as Record<string, unknown>);
-}
-
-/** Persist only real lifecycle transitions; no per-candle phase writes. */
-export async function updateActiveSetupPhase(id: string, phase: NonNullable<ValidatedSetup["phase"]>, cancelledAt?: number): Promise<void> {
-  const patch = { phase, cancelled_at: cancelledAt ? new Date(cancelledAt).toISOString() : null, updated_at: new Date().toISOString() };
-  const { error } = await (supabase as any).from("active_setups").update(patch).eq("id", id);
-  if (error) throw error;
 }
 
 /** Release a claim only when the same caller failed to persist its setup after claiming. */
