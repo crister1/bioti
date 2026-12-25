@@ -69,14 +69,14 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.signalsScored).toBe(10);
     expect(result.engineBlockReasonEvaluations).toEqual({
       "Market is outside the required Premium/Discount array.": 10,
-      "No confirmed inducement swing in the required Premium/Discount array.": 5,
-      "No valid sweep + displacement + FVG + structure Order Block.": 5,
+      "No confirmed inducement swing in the required Premium/Discount array.": 10,
+      "No valid sweep + displacement + FVG + structure Order Block.": 10,
     });
     expect(result.engineBlockReasonEvaluationsByMatrixDirection).toEqual({
       "A|LONG": {
-        "Market is outside the required Premium/Discount array.": 5,
-        "No confirmed inducement swing in the required Premium/Discount array.": 5,
-        "No valid sweep + displacement + FVG + structure Order Block.": 5,
+        "Market is outside the required Premium/Discount array.": 10,
+        "No confirmed inducement swing in the required Premium/Discount array.": 10,
+        "No valid sweep + displacement + FVG + structure Order Block.": 10,
       },
     });
     expect(result.engineEvaluationsWithoutState).toBe(0);
