@@ -5,7 +5,7 @@ import { createConfluenceDiagnostics, isCoreSMCShadowCandidate, recordConfluence
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
 
-export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1" | "TIMEOUT";
+export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1";
 
 export interface BacktestTrade {
   ts: number;
@@ -24,14 +24,8 @@ export interface BacktestTrade {
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
   tp1Touched: boolean;
-  /** True when the trade was closed AT TP1 (M5 / M30 fast-target rule). */
-  hitTP1: boolean;
-  /** Always false: trades are no longer force-closed by a holding timeout. */
-  timedOut: boolean;
   /** True when TP1 was banked but the remaining runner had no later SL/TP2 resolution in the available data. */
   runnerOpen?: boolean;
-    /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
-  unfilledRunner: boolean;
   r: number;
   pnlR?: number;
   barsHeld?: number;
@@ -96,7 +90,7 @@ export interface BacktestSetupDiagnostic {
   targetDistanceAtr?: number;
   targetAudit?: AnalysisResult["targetAudit"];
   frictionR?: number;
-  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_ENTRY_DISTANCE" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "NO_FILL" | "UNFILLED_RUNNER" | "TRADED";
+  status: "PENDING" | "REJECTED_INVALID_RISK" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "TRADED";
   detail?: string;
   fillTs?: number;
   exitReason?: ExitReason;
@@ -168,18 +162,10 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Qualified setups that failed to produce a valid forward execution. */
-  noFillSetups: number;
   slHits: number;
-  /** Trades closed AT TP1 (M5 / M30 timeframes). */
-  tp1Hits: number;
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
   tp2Hits: number;
-    /** Trades force-closed at market after the holding window expired. */
-  timedOutTrades: number;
-  /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
-  unfilledRunners: number;
   winningTrades?: number;
   losingTrades?: number;
   rejectedHtfBias?: number;
@@ -188,7 +174,6 @@ export interface BacktestResult {
   rejectedDirectionalGeometry?: number;
   rejectedPoi?: number;
   rejectedPrematureLtf?: number;
-  rejectedEntryDistance?: number;
   rejectedStopGeometry?: number;
   rejectedTargetReward?: number;
   rejectedFriction?: number;
@@ -341,16 +326,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let scored = 0;
   let qualified = 0;
   let filtered = 0;
-  let noFill = 0;
-  let timedOut = 0;
-  let unfilledRunners = 0;
   let rejectedHtfBias = 0;
   let rejectedDuplicateSetup = 0;
   let rejectedInvalidRisk = 0;
   let rejectedDirectionalGeometry = 0;
   let rejectedPoi = 0;
   let rejectedPrematureLtf = 0;
-  let rejectedEntryDistance = 0;
   let rejectedStopGeometry = 0;
   let rejectedTargetReward = 0;
   let rejectedFriction = 0;
@@ -688,8 +669,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         trades.push({
           ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: tp1Ts ?? exitTs,
           direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
-          exitReason: "TP1", tp1Touched: true, hitTP1: false, timedOut: false,
-          runnerOpen: true, unfilledRunner: false, r: partialNetR, pnlR: partialNetR,
+          exitReason: "TP1", tp1Touched: true,
+          runnerOpen: true, r: partialNetR, pnlR: partialNetR,
           barsHeld: lastIdx - fillIdx, ltfModel: res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
           htfBias: res.htfBias, marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
           biasTimeframe: res.biasTimeframe, poiTrack: res.poiTrack, poiStatus: res.poi.status,
@@ -729,9 +710,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       outcome,
       exitReason: exitReason!,
       tp1Touched,
-      hitTP1: exitReason === "TP1",
-      timedOut: false,
-      unfilledRunner: false,
       r,
       pnlR: r,
       barsHeld: exitIdx - fillIdx,
@@ -775,20 +753,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     qualifiedSignals: qualified,
     filteredSetups: filtered,
-    noFillSetups: noFill,
     slHits: trades.filter((t) => t.exitReason === "SL").length,
-    tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
-    timedOutTrades: timedOut,
-    unfilledRunners,
     rejectedHtfBias,
     rejectedDuplicateSetup,
     rejectedInvalidRisk,
     rejectedDirectionalGeometry,
     rejectedPoi,
     rejectedPrematureLtf,
-    rejectedEntryDistance,
     rejectedStopGeometry,
     rejectedTargetReward,
     rejectedFriction,
