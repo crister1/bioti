@@ -13,6 +13,40 @@ import { runBacktest } from "./backtest";
 import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
 describe("runBacktest setup diagnostics", () => {
+  it("aggregates institutional engine blocking reasons before downstream authorization gates", () => {
+    processSMCStreamMock.mockReset();
+    const now = Date.now();
+    const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
+      ts: now - (210 - index) * 5 * 60_000,
+      open: 100, high: 101, low: 99, close: 100, volume: 1,
+    }));
+    processSMCStreamMock.mockReturnValue({
+      confluence: {
+        total: 35, threshold: 35, triggered: true,
+        modules: [{ key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: true, points: 35, detail: "Core SMC passed" }],
+      },
+      tradeStatus: "Waiting For Entry",
+      institutionalEngine: {
+        blockedReasons: [
+          "No confirmed inducement swing in the required Premium/Discount array.",
+          "No valid sweep + displacement + FVG + structure Order Block.",
+        ],
+      },
+    });
+
+    const result = runBacktest({
+      symbol: "BTCUSDT", matrix: MATRIX_A, mode: "strict", candles, window: 200,
+    });
+
+    expect(result.signalsScored).toBe(5);
+    expect(result.engineBlockReasonEvaluations).toEqual({
+      "No confirmed inducement swing in the required Premium/Discount array.": 5,
+      "No valid sweep + displacement + FVG + structure Order Block.": 5,
+    });
+    expect(result.engineEvaluationsWithoutState).toBe(0);
+    expect(result.totalTrades).toBe(0);
+  });
+
   it("records ATR for a qualified setup without a temporal-dead-zone error", () => {
     const now = Date.now();
     const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
