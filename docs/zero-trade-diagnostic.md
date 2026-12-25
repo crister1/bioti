@@ -13,8 +13,9 @@ A trade must pass this sequence in order:
 5. Confirmed IDM sweep.
 6. Subsequent tap of the selected, still-valid OB.
 7. Closed-candle LTF CHoCH/engulfing confirmation after the tap.
-8. TP2 at the exact opposing external dealing-range boundary.
-9. Gross TP2 reward of at least 3R.
+8. Stop-loss beyond the exact external-liquidity sweep wick that qualified the selected OB.
+9. TP2 at the exact opposing external dealing-range boundary.
+10. Gross TP2 reward of at least 3R.
 
 The protected boundary and TP2 must be the same confirmed external dealing-range pivots used to define the range. If that range is unavailable or mismatched, there is no valid TP2 and the setup cannot be authorized.
 
