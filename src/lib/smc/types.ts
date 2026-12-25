@@ -198,7 +198,7 @@ export interface AnalysisResult {
   setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
   setupState?: "AWAITING_LTF_CONFIRMATION" | "TRACKING" | "INVALIDATED" | "AUTHORIZED";
   /** Which LTF confirmation won the race. */
-  ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
+  ltfTrigger?: "CHOCH" | "NONE";
   /** Exact selected POI source used for this signal. */
   poiOrigin?: "HTF" | "MTF";
   /** Actual directional liquidity sweep used by the pipeline. */
@@ -216,14 +216,6 @@ export interface AnalysisResult {
   };
   /** Raw MTF structure read, retained separately from the final tradable direction. */
   mtfBias?: BiasDirection;
-  scob?: {
-    phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED";
-    reason: string;
-    entry?: number;
-    anchor?: number;
-    candle1Ts?: number;
-    candles?: Array<{ label: "C1" | "C2" | "C3" | "C4"; ts: number; open: number; high: number; low: number; close: number }>;
-  };
   /** V2 Setup 1 IDM → sweep → subsequent POI-tap lifecycle. */
   setup1Lifecycle?: {
     idm?: number;
@@ -238,7 +230,7 @@ export interface AnalysisResult {
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
+    anchorSource: "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;
