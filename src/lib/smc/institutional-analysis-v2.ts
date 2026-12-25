@@ -249,7 +249,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     poi,
     poiTrack: "EXTREME",
     setupModel: activeOb ? "SETUP_1_INDUCED_OB" : "NONE",
-    setupState: state.authorized ? "VALID_LIQUIDITY_RAID" : "TRACKING",
+    setupState: state.authorized ? "AUTHORIZED" : "TRACKING",
     setup1Lifecycle: state.inducement ? {
       idm: state.inducement.level,
       idmTf: input.matrix.ltf,
