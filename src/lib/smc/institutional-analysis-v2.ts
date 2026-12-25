@@ -106,9 +106,12 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const ssl = nearestBelow(state.weakLows.map((p) => p.price), currentPrice);
   const protectedHigh = state.protectedHigh?.price;
   const protectedLow = state.protectedLow?.price;
-  const rangeValid = protectedHigh != null && protectedLow != null && protectedHigh > protectedLow;
-  const equilibrium = rangeValid ? protectedLow! + 0.5 * (protectedHigh! - protectedLow!) : NaN;
-  const fibLevel = rangeValid ? (protectedHigh! - currentPrice) / (protectedHigh! - protectedLow!) : 0.5;
+  const externalRange = state.externalDealingRange;
+  const rangeValid = externalRange != null && externalRange.high.price > externalRange.low.price;
+  const rangeHigh = rangeValid ? externalRange!.high.price : undefined;
+  const rangeLow = rangeValid ? externalRange!.low.price : undefined;
+  const equilibrium = rangeValid ? rangeLow! + 0.5 * (rangeHigh! - rangeLow!) : NaN;
+  const fibLevel = rangeValid ? (rangeHigh! - currentPrice) / (rangeHigh! - rangeLow!) : 0.5;
   const fibZone: AnalysisResult["fibZone"] = !rangeValid || currentPrice === equilibrium
     ? "EQUILIBRIUM"
     : currentPrice > equilibrium ? "PREMIUM" : "DISCOUNT";
@@ -134,7 +137,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     { key: "liq_sweep", label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)", passed: !!relevantSweep, detail: relevantSweep ? `${relevantSweep.side} raided @ ${relevantSweep.level}` : "Required directional liquidity sweep not confirmed" },
     { key: "choch", label: "CHoCH + FVG / LTF Confirmation", passed: ltfConfirmationCurrent, detail: ltfConfirmationCurrent ? "Fresh LTF CHoCH / engulfing on the latest closed candle" : "Waiting for a fresh LTF shift after POI tap" },
     { key: "loading_zone", label: "Loading Zone + Inducement", passed: state.inducement != null && state.poiTapTs != null, detail: state.inducement ? `IDM ${state.inducement.level} swept before OB tap` : "Awaiting confirmed inducement sweep and subsequent OB tap" },
-    { key: "premium_discount", label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "Protected high/low range not yet established" },
+    { key: "premium_discount", label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)", passed: inCorrectArray, detail: rangeValid ? `Market ${(fibLevel * 100).toFixed(0)}% (${fibZone}) · EQ ${equilibrium}` : "External HTF dealing range not yet established" },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyondStop === 0, detail: unsweptBeyondStop ? `${unsweptBeyondStop} opposing pool(s) beyond structural stop` : "No identified weak liquidity beyond SL" },
   ];
   const poi = {
@@ -204,7 +207,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     mode: input.mode,
     direction,
     currentPrice,
-    dealingRange: rangeValid ? { high: protectedHigh!, low: protectedLow!, equilibrium } : undefined,
+    dealingRange: rangeValid ? { high: rangeHigh!, low: rangeLow!, equilibrium } : undefined,
     atr14: 0,
     entryAggressive: entry,
     entryConservative: entry,
