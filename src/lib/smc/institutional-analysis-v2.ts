@@ -4,6 +4,7 @@ import { evaluateInstitutionalSMC, type InstitutionalSMCResult } from "./institu
 import { scoreConfluence } from "./confluence";
 import { fibLevel as calculateFibLevel, fibZone as classifyFibZone } from "./fib";
 import { atr } from "./atr";
+import { atrStopBuffer, estimatedSpread } from "./institutional-risk";
 
 function timeframeMs(tf: ProcessInput["matrix"]["ltf"]): number {
   switch (tf) {
@@ -44,11 +45,19 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   const execution = input.ltfCandles;
   const last = execution.at(-1) ?? structure.at(-1);
   if (!last) throw new Error("Institutional SMC requires at least one closed candle.");
+  const executionAtr = atr(execution, 14);
+  // Keep the stop outside the sweep wick by the largest available execution-volatility
+  // or spread allowance. ATR is used only as a price buffer, never as a trend filter.
+  const stopBufferPrice = Math.max(
+    atrStopBuffer(executionAtr, input.symbol, input.assetType),
+    estimatedSpread(last.close, input.symbol, input.assetType),
+  );
 
   const engineConfig = {
     pivotLookback: 3,
     minRiskReward: 3,
     slBufferPercent: 0.0003,
+    stopBufferPrice,
     // Killzone is contextual/advisory only; it must never block an otherwise valid setup.
     enforceKillzones: false,
     candleDurationMs: timeframeMs(input.matrix.ltf),
@@ -209,7 +218,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
     direction: hasDirectionalBias ? direction : "RANGING",
     currentPrice,
     dealingRange: rangeValid ? { high: rangeHigh!, low: rangeLow!, equilibrium } : undefined,
-    atr14: atr(execution, 14),
+    atr14: executionAtr,
     entryAggressive: entry,
     entryConservative: entry,
     stopLoss,
