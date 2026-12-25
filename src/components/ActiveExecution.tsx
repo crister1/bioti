@@ -6,7 +6,7 @@ import { getSymbolUniverse } from "@/lib/market/symbols.functions";
 import { getAutoFavorites, setAutoFavorites } from "@/lib/scanner/auto-favorites";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import type { Mode } from "@/lib/smc";
-import { CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "@/lib/scanner/orchestrator";
+import { CONFLUENCE_MIN, type OhlcvFetcher, type ScanMetrics } from "@/lib/scanner/orchestrator";
 import { configureScanRunner, runScan, subscribeScanRunner } from "@/lib/scanner/scan-runner";
 import type { ActiveSetupRow } from "@/lib/scanner/active-setups";
 import { formatPrice } from "@/lib/format-price";
@@ -95,7 +95,7 @@ export function ActiveExecution({
       </button>
 
       <p className="mt-1 text-[10px] text-muted-foreground">
-        Streams {pairs.length} pair{pairs.length === 1 ? "" : "s"} across all matrices · confirms at ≥{CONFLUENCE_MIN} pts with ≥{WIN_RATE_MIN}% backtest win rate
+        Streams {pairs.length} pair{pairs.length === 1 ? "" : "s"} across all matrices · confirms at ≥{CONFLUENCE_MIN} pts when V2 Core SMC authorizes
       </p>
       {metrics && (
         <p className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">
