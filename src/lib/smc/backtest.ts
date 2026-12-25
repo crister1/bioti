@@ -417,7 +417,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
     const confirmationTs = res.choch.ts;
     // V2 has one active setup model: IDM sweep → subsequent POI tap → LTF shift.
-    // Retain a candle-level chronology assertion without the dormant legacy Setup 2 route.
+    // Retain a candle-level chronology assertion for the V2 sweep → subsequent POI tap → LTF shift lifecycle.
     const poiTapIndex = slice.findIndex((c) =>
       c.ts >= res.poi.ob.ts &&
       c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
