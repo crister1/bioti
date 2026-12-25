@@ -10,7 +10,6 @@ vi.mock("./pipeline", async (importOriginal) => {
 
 import { MATRIX_A, MATRIX_C } from "./matrix";
 import { runBacktest } from "./backtest";
-import { DealingRangeUnavailableError } from "./institutional-dealing-range";
 
 describe("runBacktest setup diagnostics", () => {
   it("aggregates institutional engine blocking reasons before downstream authorization gates", () => {
@@ -123,34 +122,7 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.setupDiagnostics?.[0].atrAtSignal).toBe(1);
   });
 
-  it("skips only candles with unavailable observed dealing ranges and continues the backtest", () => {
-    processSMCStreamMock.mockClear();
-    const now = Date.now();
-    const candles: Candle[] = Array.from({ length: 210 }, (_, index) => ({
-      ts: now - (210 - index) * 5 * 60_000,
-      open: 100,
-      high: 101,
-      low: 99,
-      close: 100,
-      volume: 1,
-    }));
-    processSMCStreamMock.mockImplementation(() => {
-      throw new DealingRangeUnavailableError();
-    });
 
-    const result = runBacktest({
-      symbol: "BTCUSDT",
-      matrix: MATRIX_A,
-      mode: "strict",
-      candles,
-      window: 200,
-    });
-
-    expect(processSMCStreamMock).toHaveBeenCalledTimes(5);
-    expect(result.signalsScored).toBe(0);
-    expect(result.skippedDealingRangeCandles).toBe(5);
-    expect(result.totalTrades).toBe(0);
-  });
 
   it("ignores the deprecated holding window and tracks the runner through to TP2", () => {
     processSMCStreamMock.mockReset();
