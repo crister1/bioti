@@ -431,10 +431,10 @@ export function evaluateInstitutionalSMC(
             sweep.index,
           );
           // Keep explicit provenance for the complete institutional chain:
-          // sweep < opposing origin < directional FVG completion < structure break.
-          // This prevents an OB from being detached from the sweep/displacement
-          // leg that qualified it and makes the chronology auditable downstream.
-          if (originIndex >= sweep.index && originIndex < fvgIndex && fvgIndex < i) {
+          // sweep < opposing origin < directional FVG completion. The FVG
+          // may complete on the same HTF candle whose close confirms BOS/CHoCH;
+          // both become knowable together at that candle close.
+          if (originIndex >= sweep.index && originIndex < fvgIndex && fvgIndex <= i) {
             qualifiedOriginIndex = originIndex;
             qualifiedSweepIndex = sweep.index;
             qualifiedFvgIndex = fvgIndex;
