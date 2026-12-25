@@ -1,5 +1,3 @@
-import { CONFLUENCE_THRESHOLD } from "./confluence";
-
 export interface ConfluenceModuleInput {
   key: string;
   label: string;
@@ -24,7 +22,6 @@ export interface ConfluenceDiagnostics {
   /** Engine authorization blockers, counted independently for every successful analysis evaluation. */
   coreBlockReasons: Record<string, { reason: string; failed: number }>;
   coreSMCPassed: number;
-  coreSMCPassedBelowThreshold: number;
   coreSMCPassedNoSupplementalModules: number;
 }
 const BUCKETS = ["0-39", "40-49", "50-59", "60-69", "70-79", "80-89", "90-100"] as const;
@@ -33,7 +30,7 @@ export function createConfluenceDiagnostics(): ConfluenceDiagnostics {
     evaluations: 0, scoreSum: 0, scoreMax: 0,
     scoreBuckets: Object.fromEntries(BUCKETS.map((key) => [key, 0])),
     modules: {}, checklistFailures: {}, checklistFailureDetails: {}, coreBlockReasons: {},
-    coreSMCPassed: 0, coreSMCPassedBelowThreshold: 0, coreSMCPassedNoSupplementalModules: 0,
+    coreSMCPassed: 0, coreSMCPassedNoSupplementalModules: 0,
   };
 }
 export function recordConfluenceEvaluation(
@@ -41,7 +38,6 @@ export function recordConfluenceEvaluation(
   score: number,
   modules: ConfluenceModuleInput[],
   checklist: ChecklistInput[],
-  threshold = CONFLUENCE_THRESHOLD,
   blockedReasons: string[] = [],
 ): void {
   diagnostics.evaluations++;
@@ -84,20 +80,8 @@ export function recordConfluenceEvaluation(
   const supplemental = modules.filter((module) => module.key !== "CORE_SMC");
   if (core?.passed) {
     diagnostics.coreSMCPassed++;
-    if (safeScore < threshold) diagnostics.coreSMCPassedBelowThreshold++;
     if (supplemental.length > 0 && supplemental.every((module) => !module.passed)) {
       diagnostics.coreSMCPassedNoSupplementalModules++;
     }
   }
-}
-
-/** True only for below-threshold evaluations whose Core SMC anchor passed. */
-export function isCoreSMCShadowCandidate(
-  score: number,
-  modules: ConfluenceModuleInput[],
-  threshold = 70,
-): boolean {
-  return Number.isFinite(score) &&
-    score < threshold &&
-    modules.some((module) => module.key === "CORE_SMC" && module.passed);
 }
