@@ -460,7 +460,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
           : "UNSET";
       const matrixDirectionKey = `${matrix.name}|${engineDirection}`;
       const matrixDirectionReasons = engineBlockReasonEvaluationsByMatrixDirection[matrixDirectionKey] ?? {};
-      for (const rawReason of engineState.blockedReasons ?? []) {
+      // setupQuality.reasons includes adapter-level diagnostics (for example the
+      // Premium/Discount array explanation) as well as engine blockers. Prefer it
+      // so the matrix breakdown matches the reasons actually shown to users.
+      const diagnosticReasons = res.setupQuality?.reasons ?? engineState.blockedReasons ?? [];
+      for (const rawReason of diagnosticReasons) {
         const reason = rawReason.trim();
         if (!reason) continue;
         engineBlockReasonEvaluations[reason] = (engineBlockReasonEvaluations[reason] ?? 0) + 1;
