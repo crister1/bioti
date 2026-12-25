@@ -1,9 +1,52 @@
 import { describe, expect, it } from "vitest";
 import { SMCInstitutionalEngine, evaluateInstitutionalSMC } from "./institutional-engine-v2";
 import type { Candle } from "./types";
+import type { ConfirmedPivot, InstitutionalOrderBlock, InstitutionalSMCResult, InstitutionalSweep } from "./institutional-engine-v2";
 
 function candle(ts: number, open: number, high: number, low: number, close: number): Candle {
   return { ts, open, high, low, close, volume: 100 };
+}
+
+
+function stopAnchorStructure(direction: "LONG" | "SHORT"): InstitutionalSMCResult {
+  const high: ConfirmedPivot = { index: 2, ts: 2, confirmedTs: 3, price: 110, kind: "HIGH" };
+  const low: ConfirmedPivot = { index: 6, ts: 6, confirmedTs: 7, price: 90, kind: "LOW" };
+  const ob: InstitutionalOrderBlock = {
+    direction,
+    high: direction === "LONG" ? 93 : 108,
+    low: direction === "LONG" ? 92 : 107,
+    ts: 12,
+    index: 12,
+    mitigated: false,
+    invalidated: false,
+    displacementTs: 13,
+    sweepIndex: 6,
+    fvgIndex: 14,
+    structureBreakIndex: 14,
+  };
+  const sweep: InstitutionalSweep = {
+    side: direction === "LONG" ? "SSL" : "BSL",
+    level: direction === "LONG" ? 90 : 110,
+    wick: direction === "LONG" ? 90 : 110,
+    index: 6,
+    ts: 6,
+  };
+  return {
+    trend: direction === "LONG" ? 1 : -1,
+    protectedHigh: direction === "SHORT" ? high : null,
+    protectedLow: direction === "LONG" ? low : null,
+    externalDealingRange: { high, low },
+    pivots: [high, low],
+    weakHighs: [],
+    weakLows: [],
+    events: [],
+    sweeps: [sweep],
+    orderBlocks: [ob],
+    inducement: null,
+    plan: null,
+    authorized: false,
+    blockedReasons: [],
+  };
 }
 
 describe("institutional SMC engine v2", () => {
@@ -416,6 +459,48 @@ describe("institutional SMC engine v2", () => {
     expect(result.orderBlocks[0]).toMatchObject({ direction: "LONG", high: 99.8, low: 99.2 });
     expect(result.inducement).toMatchObject({ level: 100, pivotTs: 16, sweptTs: 19 });
     expect(result.poiTapTs).toBe(20);
+  });
+
+  it("anchors LONG stops beyond the external SSL sweep wick, not the OB edge", () => {
+    const execution = [
+      candle(14, 94.8, 95, 94.5, 94.7),
+      candle(15, 94.6, 95, 94, 94.5),
+      candle(16, 94.5, 95, 94.5, 94.8),
+      candle(17, 94.8, 95, 93.8, 94),
+      candle(18, 94.1, 94.5, 92.8, 94.2),
+      candle(19, 94.5, 94.6, 94, 94.1),
+      candle(20, 94, 94.7, 93.9, 94.6),
+    ];
+    const result = evaluateInstitutionalSMC([], execution, {
+      pivotLookback: 1, enforceKillzones: false, slBufferPercent: 0.0003,
+    }, stopAnchorStructure("LONG"));
+
+    expect(result.authorized).toBe(true);
+    expect(result.plan?.sweptLiquidity).toMatchObject({ side: "SSL", wick: 90, index: 6 });
+    expect(result.plan!.stopLoss).toBeLessThan(90);
+    expect(result.plan!.stopLoss).toBeLessThan(result.plan!.ob.low);
+    expect(result.plan!.riskReward).toBeGreaterThanOrEqual(3);
+  });
+
+  it("anchors SHORT stops beyond the external BSL sweep wick, not the OB edge", () => {
+    const execution = [
+      candle(14, 105, 105.5, 104.5, 105.1),
+      candle(15, 105.2, 106, 104.5, 105.5),
+      candle(16, 105.4, 105.5, 104.6, 105),
+      candle(17, 105.7, 106.2, 105.4, 105.9),
+      candle(18, 105.8, 107.2, 105.5, 106.8),
+      candle(19, 105.5, 106, 105.3, 105.8),
+      candle(20, 106, 106.1, 105.2, 105.3),
+    ];
+    const result = evaluateInstitutionalSMC([], execution, {
+      pivotLookback: 1, enforceKillzones: false, slBufferPercent: 0.0003,
+    }, stopAnchorStructure("SHORT"));
+
+    expect(result.authorized).toBe(true);
+    expect(result.plan?.sweptLiquidity).toMatchObject({ side: "BSL", wick: 110, index: 6 });
+    expect(result.plan!.stopLoss).toBeGreaterThan(110);
+    expect(result.plan!.stopLoss).toBeGreaterThan(result.plan!.ob.high);
+    expect(result.plan!.riskReward).toBeGreaterThanOrEqual(3);
   });
 
   it("rejects duplicate or out-of-order websocket candles", () => {
