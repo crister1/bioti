@@ -213,6 +213,59 @@ describe("institutional SMC engine v2", () => {
     expect(result.orderBlocks.some((ob) => ob.direction === "LONG")).toBe(false);
   });
 
+  it("creates a bearish OB at the protected HTF high and removes it after a close above its high", () => {
+    const bullishFixture = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 100),
+      candle(7, 99, 100.5, 98.8, 100),
+      candle(8, 100, 103.5, 102, 103),
+      candle(9, 103, 106, 102.5, 105),
+    ];
+    const bearishFixture = bullishFixture.map((bar) => ({
+      ...bar,
+      open: 200 - bar.open,
+      high: 200 - bar.low,
+      low: 200 - bar.high,
+      close: 200 - bar.close,
+    }));
+
+    const valid = evaluateInstitutionalSMC(bearishFixture, bearishFixture, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      structureCandleDurationMs: 4,
+    });
+
+    expect(valid.events.some((event) =>
+      event.kind === "BOS" && event.direction === "SHORT" && event.ts === 9
+    )).toBe(true);
+    expect(valid.orderBlocks).toHaveLength(1);
+    expect(valid.orderBlocks[0]).toMatchObject({
+      direction: "SHORT",
+      ts: 6,
+      high: 101.5,
+      low: 98.5,
+      mitigated: false,
+      displacementTs: 13,
+    });
+    expect(valid.protectedHigh?.price).toBe(valid.orderBlocks[0].high);
+
+    const invalidatedCandles = [
+      ...bearishFixture,
+      candle(10, 101, 103, 100.5, 102), // close completely above bearish OB high
+    ];
+    const invalidated = evaluateInstitutionalSMC(invalidatedCandles, invalidatedCandles, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      structureCandleDurationMs: 4,
+    });
+    expect(invalidated.orderBlocks.some((ob) => ob.direction === "SHORT")).toBe(false);
+  });
+
   it("does not count an IDM pivot formed before the HTF BOS candle closes", () => {
     const structure = [
       candle(0, 102, 104, 101, 103),
