@@ -567,8 +567,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // If price closes through the structural stop before entry, cancel the order.
     // If one OHLC candle spans both entry and stop, intrabar order is unknowable:
     // conservatively classify it as ambiguous/no-fill rather than inventing a path.
-    const lifecycle = evaluateRestingLimitLifecycle(candles.slice(i + 1), dir, entry, sl, res.poi.ob.high, res.poi.ob.low);
-    const fillIdx = lifecycle.status === "FILLED" && lifecycle.fillIndex != null ? i + 1 + lifecycle.fillIndex : -1;
+    // `i` is the first candle AFTER the signal prefix (slice ends at i - 1).
+    // Include it: starting at i + 1 silently skipped the first eligible fill candle.
+    const lifecycle = evaluateRestingLimitLifecycle(candles.slice(i), dir, entry, sl, res.poi.ob.high, res.poi.ob.low);
+    const fillIdx = lifecycle.status === "FILLED" && lifecycle.fillIndex != null ? i + lifecycle.fillIndex : -1;
     if (fillIdx < 0) {
       consumedPoiKeys.add(poiLifecycleKey);
       diagnostic.status = lifecycle.status === "CANCELLED" ? "CANCELLED_UNFILLED" : "PENDING";
