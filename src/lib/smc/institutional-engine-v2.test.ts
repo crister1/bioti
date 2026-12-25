@@ -59,6 +59,28 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow).toBeNull();
   });
 
+  it("derives the bullish external dealing range from the confirmed intervening HTF high and protected low", () => {
+    const candles = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 104, 105, 99.5, 100.5),
+      candle(3, 100.5, 100.7, 99.8, 100.2),
+      candle(4, 100.2, 101, 99.7, 100),
+      candle(5, 100, 100.3, 99.6, 100.1),
+      candle(6, 100.1, 100.4, 98.5, 99),
+      candle(7, 99, 99.5, 98.8, 99.2),
+      candle(8, 99.2, 106, 99, 105.5),
+      candle(9, 105.5, 107, 104, 106.5),
+    ];
+    const result = evaluateInstitutionalSMC(candles, candles, { pivotLookback: 1, enforceKillzones: false });
+    expect(result.protectedLow?.price).toBe(98.5);
+    expect(result.externalDealingRange).toEqual({
+      high: expect.objectContaining({ price: 105, kind: "HIGH" }),
+      low: expect.objectContaining({ price: 98.5, kind: "LOW" }),
+    });
+    expect(result.protectedHigh).toBeNull();
+  });
+
   it("rejects duplicate or out-of-order websocket candles", () => {
     const engine = new SMCInstitutionalEngine({ pivotLookback: 1 });
     engine.onCandleClose(candle(10, 5, 6, 4, 5));
