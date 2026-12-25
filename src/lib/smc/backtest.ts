@@ -3,6 +3,7 @@ import { createPipelineStructureCache, processSMCStream, type PipelineStructureC
 import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
 import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
+import { evaluateRestingLimitLifecycle } from "./institutional-engine-v2";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1";
 
@@ -566,47 +567,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // If price closes through the structural stop before entry, cancel the order.
     // If one OHLC candle spans both entry and stop, intrabar order is unknowable:
     // conservatively classify it as ambiguous/no-fill rather than inventing a path.
-    let fillIdx = -1;
-    let cancelledBeforeFill = false;
-    for (let j = i + 1; j < candles.length; j++) {
-      const c = candles[j];
-      // The selected OB is the order's source POI. A body close through
-      // its far boundary invalidates that POI even when the wider sweep-based
-      // structural stop has not yet been reached.
-      const obHigh = res.poi?.ob?.high;
-      const obLow = res.poi?.ob?.low;
-      const obCloseInvalidation = Number.isFinite(obHigh) && Number.isFinite(obLow)
-        ? (dir === "LONG" ? c.close < obLow! : c.close > obHigh!)
-        : false;
-      if (obCloseInvalidation) {
-        cancelledBeforeFill = true;
-        diagnostic.detail = "Selected order block invalidated by a closed candle before the limit entry filled.";
-        break;
-      }
-      const stopCloseInvalidation = dir === "LONG" ? c.close <= sl : c.close >= sl;
-      if (stopCloseInvalidation) {
-        cancelledBeforeFill = true;
-        diagnostic.detail = "Structural stop invalidated by a closed candle before the limit entry filled.";
-        break;
-      }
-      const entryTouched = dir === "LONG"
-        ? c.low <= entry && c.high >= entry
-        : c.high >= entry && c.low <= entry;
-      const stopTouched = dir === "LONG" ? c.low <= sl : c.high >= sl;
-      if (entryTouched && stopTouched) {
-        cancelledBeforeFill = true;
-        diagnostic.detail = "Ambiguous OHLC path crossed both resting entry and stop before fill; conservatively cancelled.";
-        break;
-      }
-      if (entryTouched) {
-        fillIdx = j;
-        break;
-      }
-    }
+    const lifecycle = evaluateRestingLimitLifecycle(candles.slice(i + 1), dir, entry, sl, res.poi.ob.high, res.poi.ob.low);
+    const fillIdx = lifecycle.status === "FILLED" && lifecycle.fillIndex != null ? i + 1 + lifecycle.fillIndex : -1;
     if (fillIdx < 0) {
       consumedPoiKeys.add(poiLifecycleKey);
-      diagnostic.status = cancelledBeforeFill ? "CANCELLED_UNFILLED" : "PENDING";
-      diagnostic.detail ??= "Resting OB-midpoint limit was not touched in the available subsequent candle history.";
+      diagnostic.status = lifecycle.status === "CANCELLED" ? "CANCELLED_UNFILLED" : "PENDING";
+      diagnostic.detail = lifecycle.reason ?? "Resting OB-midpoint limit was not touched in the available subsequent candle history.";
       diagnostic.fillTs = undefined;
       continue;
     }
