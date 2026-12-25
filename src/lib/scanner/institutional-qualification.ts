@@ -1,31 +1,15 @@
 /**
  * Institutional scanner qualification.
  *
- * A setup is promoted only when its same-symbol/matrix/mode backtest has enough
- * fully resolved trades, positive net expectancy, profit factor above 1, and a
- * 95% Wilson lower confidence bound of at least 90% for net-positive outcomes.
+ * A setup is promoted only when its same-symbol/matrix/mode backtest has a
+ * minimum resolved sample, at least the strategy's 70% win-rate requirement,
+ * positive net expectancy, and profit factor above 1. Open TP1 runners are
+ * excluded from the resolved sample.
  *
- * Thirty-five consecutive net-positive trades is the smallest sample that can
- * satisfy the 90% lower-bound requirement. Open TP1 runners are excluded.
  * This is a validation gate, not a promise of future performance.
  */
 export const INSTITUTIONAL_MIN_VALIDATION_TRADES = 35;
-export const INSTITUTIONAL_TARGET_WIN_RATE = 90;
-export const INSTITUTIONAL_MIN_WIN_RATE_LOWER_BOUND = 0.9;
-
-const Z_95 = 1.959963984540054;
-
-export function wilsonWinRateLowerBound(wins: number, trades: number): number {
-  if (!Number.isInteger(wins) || !Number.isInteger(trades) || trades <= 0 || wins < 0 || wins > trades) {
-    return 0;
-  }
-  const p = wins / trades;
-  const z2 = Z_95 * Z_95;
-  const denominator = 1 + z2 / trades;
-  const center = (p + z2 / (2 * trades)) / denominator;
-  const margin = (Z_95 * Math.sqrt((p * (1 - p) + z2 / (4 * trades)) / trades)) / denominator;
-  return Math.max(0, center - margin);
-}
+export const INSTITUTIONAL_TARGET_WIN_RATE = 70;
 
 export function qualifiesForInstitutionalScan(trades: Array<{
   r: number;
@@ -52,8 +36,8 @@ export function qualifiesForInstitutionalScan(trades: Array<{
   const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0;
   const avgR = netR / totalTrades;
 
-  if (winRate < INSTITUTIONAL_TARGET_WIN_RATE || !(profitFactor > 1) || !Number.isFinite(avgR) || avgR <= 0) {
-    return false;
-  }
-  return wilsonWinRateLowerBound(wins, totalTrades) >= INSTITUTIONAL_MIN_WIN_RATE_LOWER_BOUND;
+  return winRate >= INSTITUTIONAL_TARGET_WIN_RATE &&
+    profitFactor > 1 &&
+    Number.isFinite(avgR) &&
+    avgR > 0;
 }

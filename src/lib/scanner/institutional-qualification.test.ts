@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   INSTITUTIONAL_MIN_VALIDATION_TRADES,
+  INSTITUTIONAL_TARGET_WIN_RATE,
   qualifiesForInstitutionalScan,
-  wilsonWinRateLowerBound,
 } from "./institutional-qualification";
 
 const sample = (total: number, wins: number, options: { openRunners?: number; badChronology?: boolean } = {}) => {
@@ -20,26 +20,20 @@ const sample = (total: number, wins: number, options: { openRunners?: number; ba
 };
 
 describe("institutional scanner qualification", () => {
-  it("requires a statistically supported 90% lower confidence bound", () => {
+  it("uses the established 70% win-rate gate", () => {
+    expect(INSTITUTIONAL_TARGET_WIN_RATE).toBe(70);
     expect(INSTITUTIONAL_MIN_VALIDATION_TRADES).toBe(35);
-    expect(wilsonWinRateLowerBound(35, 35)).toBeGreaterThanOrEqual(0.9);
-    expect(wilsonWinRateLowerBound(34, 34)).toBeLessThan(0.9);
-    expect(wilsonWinRateLowerBound(96, 100)).toBeGreaterThanOrEqual(0.9);
-    expect(wilsonWinRateLowerBound(95, 100)).toBeLessThan(0.9);
+    expect(qualifiesForInstitutionalScan(sample(35, 25))).toBe(true);
+    expect(qualifiesForInstitutionalScan(sample(35, 24))).toBe(false);
   });
 
-  it("rejects small samples even when their observed win rate is 100%", () => {
+  it("requires the minimum resolved sample even when observed win rate is 100%", () => {
     expect(qualifiesForInstitutionalScan(sample(34, 34))).toBe(false);
   });
 
-  it("accepts only a sufficiently large, high-confidence, profitable sample", () => {
-    expect(qualifiesForInstitutionalScan(sample(35, 35))).toBe(true);
-    expect(qualifiesForInstitutionalScan(sample(100, 96))).toBe(true);
-  });
-
   it("excludes partially banked trades whose runners remain open", () => {
-    expect(qualifiesForInstitutionalScan(sample(40, 35, { openRunners: 5 }))).toBe(true);
-    expect(qualifiesForInstitutionalScan(sample(40, 34, { openRunners: 5 }))).toBe(false);
+    expect(qualifiesForInstitutionalScan(sample(40, 28, { openRunners: 5 }))).toBe(true);
+    expect(qualifiesForInstitutionalScan(sample(40, 27, { openRunners: 5 }))).toBe(false);
   });
 
   it("rejects invalid chronology and samples without positive net expectancy", () => {
