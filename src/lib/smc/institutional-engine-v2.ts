@@ -501,7 +501,7 @@ export function evaluateInstitutionalSMC(
           continue;
         }
         if (ob.invalidated) continue;
-        if (current.ts > ob.displacementTs && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
+        if (current.ts >= ob.displacementTs && current.low <= ob.high && current.high >= ob.low) ob.mitigated = true;
       }
     }
   }
@@ -579,7 +579,7 @@ export function evaluateInstitutionalSMC(
     let selectedLifecycle: { ob: InstitutionalOrderBlock; idm: ConfirmedPivot; swept: Candle; tap: Candle } | undefined;
 
     for (const candidateOb of orderedCandidateObs) {
-      const postOb = execution.filter((c) => c.ts > candidateOb.displacementTs);
+      const postOb = execution.filter((c) => c.ts >= candidateOb.displacementTs);
       const idmCandidates: ConfirmedPivot[] = [];
       if (rangeIsValid) {
         for (let i = radius; i < execution.length - radius; i++) {
@@ -592,7 +592,7 @@ export function evaluateInstitutionalSMC(
               ? price > candidateOb.high
               : price < candidateOb.low;
             if (liesInRequiredArray && liesOnPoiFacingSide &&
-                execution[i].ts > candidateOb.displacementTs) {
+                execution[i].ts >= candidateOb.displacementTs) {
               idmCandidates.push({
                 index: i,
                 ts: execution[i].ts,
@@ -611,14 +611,14 @@ export function evaluateInstitutionalSMC(
       // swing: that changes the required "first qualifying IDM" chronology.
       const candidate = idmCandidates[0];
       if (candidate) {
-        const swept = postOb.find((c) => c.ts > candidate.confirmedTs &&
+        const swept = postOb.find((c) => c.ts >= candidate.confirmedTs &&
           (direction === "LONG" ? c.low < candidate.price : c.high > candidate.price));
         if (swept) {
           // A POI interaction before the IDM pivot is confirmed belongs to an
           // earlier price leg and does not consume this OB. A touch after IDM
           // confirmation but before its sweep invalidates this IDM→sweep→tap chain.
           const touchedBeforeSweep = postOb.some((c) =>
-            c.ts > candidate.confirmedTs &&
+            c.ts >= candidate.confirmedTs &&
             c.ts < swept.ts &&
             c.low <= candidateOb.high &&
             c.high >= candidateOb.low);
