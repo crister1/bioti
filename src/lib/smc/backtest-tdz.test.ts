@@ -27,6 +27,7 @@ describe("runBacktest setup diagnostics", () => {
       },
       tradeStatus: "Waiting For Entry",
       institutionalEngine: {
+        trend: 1,
         blockedReasons: [
           "No confirmed inducement swing in the required Premium/Discount array.",
           "No valid sweep + displacement + FVG + structure Order Block.",
@@ -42,6 +43,12 @@ describe("runBacktest setup diagnostics", () => {
     expect(result.engineBlockReasonEvaluations).toEqual({
       "No confirmed inducement swing in the required Premium/Discount array.": 5,
       "No valid sweep + displacement + FVG + structure Order Block.": 5,
+    });
+    expect(result.engineBlockReasonEvaluationsByMatrixDirection).toEqual({
+      "A|LONG": {
+        "No confirmed inducement swing in the required Premium/Discount array.": 5,
+        "No valid sweep + displacement + FVG + structure Order Block.": 5,
+      },
     });
     expect(result.engineEvaluationsWithoutState).toBe(0);
     expect(result.totalTrades).toBe(0);
