@@ -245,22 +245,55 @@ const MEXC_CONTRACT_TF: Record<TF, string> = {
 async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
   const interval = MEXC_CONTRACT_TF[tf];
   const sym = native.replace(/USDT$/, "_USDT");
-  const end = Math.floor(Date.now() / 1000);
-  const start = end - (TF_MS[tf] / 1000) * Math.min(limit, 2000);
-  const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${interval}&start=${start}&end=${end}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`MEXC-perp ${res.status}`);
-  const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
-  const d = j.data;
-  if (!d?.time?.length) return [];
-  return d.time.map((t, i) => ({
-    ts: t * 1000,
-    open: Number(d.open?.[i]),
-    high: Number(d.high?.[i]),
-    low: Number(d.low?.[i]),
-    close: Number(d.close?.[i]),
-    volume: Number(d.vol?.[i] ?? 0),
-  }));
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const pageSize = 2_000;
+  const pageSpanSeconds = (TF_MS[tf] / 1000) * pageSize;
+  const deadline = Date.now() + 120_000;
+  const byTs = new Map<number, Candle>();
+  let end = Math.floor(Date.now() / 1000);
+
+  // MEXC contract history is requested in bounded time windows. Walk backwards
+  // until the requested native history is collected or the provider has no more.
+  while (byTs.size < target && Date.now() < deadline) {
+    const start = end - pageSpanSeconds;
+    const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${interval}&start=${start}&end=${end}`;
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    } catch (error) {
+      if (byTs.size > 0) break;
+      throw error;
+    }
+    if (!res.ok) {
+      if (byTs.size > 0) break;
+      throw new Error(`MEXC-perp ${res.status}`);
+    }
+    const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
+    const d = j.data;
+    if (!d?.time?.length) break;
+    for (let i = 0; i < d.time.length; i++) {
+      const ts = Number(d.time[i]) * 1000;
+      byTs.set(ts, {
+        ts,
+        open: Number(d.open?.[i]),
+        high: Number(d.high?.[i]),
+        low: Number(d.low?.[i]),
+        close: Number(d.close?.[i]),
+        volume: Number(d.vol?.[i] ?? 0),
+      });
+    }
+    const oldest = Math.min(...d.time.map(Number));
+    if (!Number.isFinite(oldest) || oldest >= end) break;
+    end = oldest - 1;
+    if (byTs.size < target) await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+
+  if (byTs.size < target) {
+    console.warn("[ohlcv] MEXC contract history returned partial native coverage", {
+      symbol: native, timeframe: tf, requested: target, received: byTs.size,
+    });
+  }
+  return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 /** Perp display symbols end with ".P" — try Bybit linear, MEXC futures, then Bitget mix. */
