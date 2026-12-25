@@ -12,7 +12,6 @@ export interface TradeGroupStats {
   stopLosses: number;
   tp1Exits: number;
   tp2Exits: number;
-  timeouts: number;
 }
 
 export interface BacktestDiagnostics {
@@ -53,7 +52,6 @@ function groupStats(trades: BacktestTrade[], keyOf: (trade: BacktestTrade) => st
       stopLosses: bucket.filter((t) => t.exitReason === "SL").length,
       tp1Exits: bucket.filter((t) => t.exitReason === "TP1").length,
       tp2Exits: bucket.filter((t) => t.exitReason === "TP2").length,
-      timeouts: bucket.filter((t) => t.exitReason === "TIMEOUT").length,
     };
   }).sort((a, b) => b.netR - a.netR);
 }
