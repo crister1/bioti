@@ -255,10 +255,12 @@ export function evaluateInstitutionalSMC(
           if (trend === -1 && protectedHigh && externalDealingRange &&
               kind === "LOW" && pivot.index > lastBreakIndex &&
               pivot.price < externalDealingRange.low.price) {
+            protectedLow = pivot;
             externalDealingRange = { high: protectedHigh, low: pivot };
           } else if (trend === 1 && protectedLow && externalDealingRange &&
               kind === "HIGH" && pivot.index > lastBreakIndex &&
               pivot.price > externalDealingRange.high.price) {
+            protectedHigh = pivot;
             externalDealingRange = { high: pivot, low: protectedLow };
           }
 
