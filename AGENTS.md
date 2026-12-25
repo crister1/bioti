@@ -14,10 +14,10 @@
 
 - TF hierarchy is Model 1 + Matrix D: A 1m/5m/15m, B 5m/15m/1H, C 15m/1H/4H, D 15m/4H/1D (src/lib/smc/matrix.ts); checklist engines run on the matrix-native timeframe from pdMatrixResolver, CHoCH always on the LTF.
 
-- Institutional structural logic lives in src/lib/smc/institutional.ts: protected High/Low validation, Decisional/Extreme dual-POI routing (Setup 1/2), 3-Bar SCOB Pre-Entry/trigger/cancel lifecycle, and matrix-routed SL/TP buffers; pipeline consumes it rather than re-deriving these rules.
+- The active institutional decision authority is src/lib/smc/institutional-engine-v2.ts, adapted by src/lib/smc/institutional-analysis-v2.ts and routed through processSMCStream in pipeline.ts. It owns confirmed external protected swings, displacement/FVG-qualified OBs, directional IDM sweeps, subsequent POI taps, closed-candle LTF confirmation, structural TP2 and the minimum 3R gate. Shared protected-level primitives live in institutional-structure.ts; backtest execution costs live in institutional-risk.ts. Do not reintroduce the retired dual-setup/SCOB execution path.
 
 - Active Execution scans run 100% client-side in scan-runner.ts; /api/public/scan and the pg_cron job + key/cursor tables were decommissioned, so no background compute runs when the user is away.
 
-- Backtest friction: R is reduced by estimated bid/ask spread (asset-sensitive, institutional.ts) plus the flat 4 bps round-trip fee; M5 banks at TP1 for every matrix fast tier.
+- Backtest friction: R is reduced by the asset-sensitive estimated bid/ask spread plus the flat 4 bps round-trip fee from institutional-risk.ts; runner resolution remains TP2-based.
 
 - Backtests pass a per-run pipeline structure cache keyed by matrix/mode and the latest closed MTF/HTF timestamps; memoize only stable higher-timeframe structure and PD calculations while recomputing live-price gates each step.
