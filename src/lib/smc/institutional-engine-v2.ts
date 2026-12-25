@@ -415,6 +415,20 @@ export function evaluateInstitutionalSMC(
     }
   }
   const direction: Direction | null = trend === 1 ? "LONG" : trend === -1 ? "SHORT" : null;
+  // TP2 is not independently selected from nearby liquidity. It is the
+  // directional external boundary of the already-confirmed dealing range.
+  // Without that range and its matching protected anchor, there is no TP2.
+  const rangeTp2Pivot = direction === "LONG" && externalDealingRange &&
+      protectedLow?.price === externalDealingRange.low.price &&
+      externalDealingRange.high.kind === "HIGH" &&
+      externalDealingRange.high.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
+    ? externalDealingRange.high
+    : direction === "SHORT" && externalDealingRange &&
+        protectedHigh?.price === externalDealingRange.high.price &&
+        externalDealingRange.low.kind === "LOW" &&
+        externalDealingRange.low.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
+      ? externalDealingRange.low
+      : null;
   const activeOb = direction
     ? [...orderBlocks].reverse().find((ob) => ob.direction === direction && !ob.invalidated)
     : undefined;
@@ -432,8 +446,13 @@ export function evaluateInstitutionalSMC(
     // cannot count as a post-qualification IDM sweep or POI retest.
     const postOb = execution.filter((c) => c.ts > activeOb.displacementTs);
     const idmCandidates: ConfirmedPivot[] = [];
-    const rangeIsValid = externalDealingRange != null &&
-      externalDealingRange.high.price > externalDealingRange.low.price;
+    const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
+      externalDealingRange.high.price > externalDealingRange.low.price &&
+      (direction === "LONG"
+        ? protectedLow?.price === externalDealingRange.low.price &&
+          rangeTp2Pivot.price === externalDealingRange.high.price
+        : protectedHigh?.price === externalDealingRange.high.price &&
+          rangeTp2Pivot.price === externalDealingRange.low.price);
     const equilibrium = rangeIsValid
       ? externalDealingRange!.low.price +
         0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
@@ -498,8 +517,13 @@ export function evaluateInstitutionalSMC(
           const buffer = Math.abs(stopAnchor) * Math.max(0, config.slBufferPercent);
           const stopLoss = direction === "LONG" ? stopAnchor - buffer : stopAnchor + buffer;
           const risk = Math.abs(entry - stopLoss);
-          const rangeIsValid = externalDealingRange != null &&
-            externalDealingRange.high.price > externalDealingRange.low.price;
+          const rangeIsValid = rangeTp2Pivot != null && externalDealingRange != null &&
+            externalDealingRange.high.price > externalDealingRange.low.price &&
+            (direction === "LONG"
+              ? protectedLow?.price === externalDealingRange.low.price &&
+                rangeTp2Pivot.price === externalDealingRange.high.price
+              : protectedHigh?.price === externalDealingRange.high.price &&
+                rangeTp2Pivot.price === externalDealingRange.low.price);
           const equilibrium = rangeIsValid
             ? externalDealingRange!.low.price +
               0.5 * (externalDealingRange!.high.price - externalDealingRange!.low.price)
@@ -512,10 +536,10 @@ export function evaluateInstitutionalSMC(
           else if (!inCorrectArray) blockedReasons.push(direction === "LONG"
             ? "Market close is not in discount within the confirmed external dealing range."
             : "Market close is not in premium within the confirmed external dealing range.");
-          const tp2Candidates = direction === "LONG"
-            ? [...weakHighs, ...(lastSwingHigh ? [lastSwingHigh] : [])].filter((p) => p.price > entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs)
-            : [...weakLows, ...(lastSwingLow ? [lastSwingLow] : [])].filter((p) => p.price < entry && p.confirmedTs <= confirmation.ts + config.candleDurationMs);
-          const tp2Pivot = tp2Candidates.sort((a, b) => direction === "LONG" ? a.price - b.price : b.price - a.price)[0];
+          // TP2 is the same confirmed pivot already used as the dealing-range edge.
+          const tp2Pivot = rangeTp2Pivot && rangeTp2Pivot.confirmedTs <= confirmation.ts + config.candleDurationMs
+            ? rangeTp2Pivot
+            : undefined;
           if (!(risk > 0) || !tp2Pivot || (direction === "LONG" ? stopLoss >= entry : stopLoss <= entry)) blockedReasons.push("No valid structural stop or external liquidity TP2.");
           else if (!inCorrectArray) {
             // Premium/discount is a hard entry-authorization condition.
