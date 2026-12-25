@@ -391,7 +391,14 @@ export function evaluateInstitutionalSMC(
 
         if (qualifiedOriginIndex >= 0) {
           const origin = candles[qualifiedOriginIndex];
-          orderBlocks.push({
+          // A bullish POI must contain the confirmed protected HTF low;
+          // an otherwise valid displacement origin elsewhere is not the
+          // protected-level POI required for this setup.
+          const anchoredAtProtectedLevel = event.direction !== "LONG" ||
+            (protectedLow != null &&
+              origin.low <= protectedLow.price &&
+              protectedLow.price <= origin.high);
+          if (anchoredAtProtectedLevel) orderBlocks.push({
             direction: event.direction,
             high: origin.high,
             low: origin.low,
