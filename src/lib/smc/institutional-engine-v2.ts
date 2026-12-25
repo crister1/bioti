@@ -257,12 +257,16 @@ export function evaluateInstitutionalSMC(
           if (trend === -1 && protectedHigh && externalDealingRange &&
               kind === "LOW" && pivot.index > lastBreakIndex &&
               pivot.price < externalDealingRange.low.price) {
-            protectedLow = pivot;
+            // Extend the opposing range boundary without relabelling it as a
+            // protected LOW. Protected levels are created only by the
+            // sweep + intervening-swing body-close sequence below.
             externalDealingRange = { high: protectedHigh, low: pivot };
           } else if (trend === 1 && protectedLow && externalDealingRange &&
               kind === "HIGH" && pivot.index > lastBreakIndex &&
               pivot.price > externalDealingRange.high.price) {
-            protectedHigh = pivot;
+            // Extend the opposing range boundary without relabelling it as a
+            // protected HIGH. Protected levels are created only by the
+            // sweep + intervening-swing body-close sequence below.
             externalDealingRange = { high: pivot, low: protectedLow };
           }
 
