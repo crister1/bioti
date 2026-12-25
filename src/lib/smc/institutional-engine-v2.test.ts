@@ -108,6 +108,50 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow).toBeNull();
   });
 
+  it("extends a bearish external dealing range using a newly confirmed HTF lower low", () => {
+    const base = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.5, 100.3, 101),
+      candle(6, 100.5, 101, 98.5, 99.7),
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 104, 99, 103),
+    ];
+    const bearish = base.map((bar) => ({
+      ...bar,
+      open: 200 - bar.open,
+      high: 200 - bar.low,
+      low: 200 - bar.high,
+      close: 200 - bar.close,
+    }));
+    bearish.push(
+      candle(9, 97, 98, 90, 91),   // decisive external bearish BOS
+      candle(10, 92, 93, 88, 89),  // new external swing low
+      candle(11, 89, 92, 89, 91),  // confirms the lower low
+      candle(12, 91, 100, 90, 99),
+    );
+
+    const result = evaluateInstitutionalSMC(bearish, bearish, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+    });
+
+    expect(result.trend).toBe(-1);
+    expect(result.protectedHigh?.price).toBe(101.5);
+    expect(result.externalDealingRange).toEqual({
+      high: expect.objectContaining({ price: 101.5, kind: "HIGH" }),
+      low: expect.objectContaining({
+        price: 88,
+        kind: "LOW",
+        ts: 10,
+        confirmedTs: 11,
+      }),
+    });
+  });
+
   it("creates an OB when the displacement FVG forms immediately before the BOS candle", () => {
     const candles = [
       candle(0, 102, 104, 101, 103),

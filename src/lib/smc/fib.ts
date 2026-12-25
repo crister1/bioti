@@ -9,8 +9,11 @@ import type { Direction } from "./types";
 export function fibLevel(price: number, swingHigh: number, swingLow: number): number {
   const range = swingHigh - swingLow;
   if (!range || !Number.isFinite(range)) return 0.5;
-  // Clamp floating-point noise (e.g. -1e-16 at the exact range low) into [0, 1]
-  return Math.min(1, Math.max(0, (price - swingLow) / range));
+  // Preserve genuine out-of-range values. Clamping made every price below
+  // the active range low display as exactly 0% (and every price above the high
+  // as 100%), concealing stale/extended range conditions in diagnostics.
+  const level = (price - swingLow) / range;
+  return Math.abs(level) < 1e-12 ? 0 : Math.abs(level - 1) < 1e-12 ? 1 : level;
 }
 
 export type FibZone = "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";

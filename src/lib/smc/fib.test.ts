@@ -13,6 +13,13 @@ describe("canonical premium/discount fib orientation", () => {
     expect(fibLevel(45_900, high, low)).toBeCloseTo(0.59);
   });
 
+  it("preserves prices outside the active range instead of clamping them to 0% or 100%", () => {
+    expect(fibLevel(39_000, high, low)).toBeCloseTo(-0.1);
+    expect(fibLevel(51_000, high, low)).toBeCloseTo(1.1);
+    expect(fibZone(fibLevel(39_000, high, low))).toBe("DISCOUNT");
+    expect(fibZone(fibLevel(51_000, high, low))).toBe("PREMIUM");
+  });
+
   it("classifies values below 50% as discount and above 50% as premium", () => {
     expect(fibZone(fibLevel(44_100, high, low))).toBe("DISCOUNT");
     expect(fibZone(fibLevel(45_900, high, low))).toBe("PREMIUM");

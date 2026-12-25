@@ -246,6 +246,22 @@ export function evaluateInstitutionalSMC(
             .sort((a, b) => a.price - b.price)[0];
 
           pivots.push(pivot);
+
+          // Keep the active external dealing range synchronized with confirmed
+          // HTF continuation extremes. After a bearish external BOS, the next
+          // confirmed lower HTF swing low extends the range while the protected
+          // high remains its anchor. Bullish continuation is the exact mirror.
+          // Never use an unconfirmed wick or an LTF/internal pivot for this edge.
+          if (trend === -1 && protectedHigh && externalDealingRange &&
+              kind === "LOW" && pivot.index > lastBreakIndex &&
+              pivot.price < externalDealingRange.low.price) {
+            externalDealingRange = { high: protectedHigh, low: pivot };
+          } else if (trend === 1 && protectedLow && externalDealingRange &&
+              kind === "HIGH" && pivot.index > lastBreakIndex &&
+              pivot.price > externalDealingRange.high.price) {
+            externalDealingRange = { high: pivot, low: protectedLow };
+          }
+
           if (kind === "HIGH") {
             if (lastSwingHigh) weakHighs.push(pivot);
             if (priorExternalHigh && pivot.price > priorExternalHigh.price) {
