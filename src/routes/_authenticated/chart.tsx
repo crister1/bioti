@@ -769,6 +769,7 @@ function ChartPage() {
                     const d = backtest.confluenceDiagnostics;
                     const moduleRows = Object.entries(d.modules).sort((a, b) => a[0].localeCompare(b[0]));
                     const checklistRows = Object.entries(d.checklistFailures).sort((a, b) => b[1].failed - a[1].failed);
+                    const coreBlockRows = Object.entries(d.coreBlockReasons ?? {}).sort((a, b) => b[1].failed - a[1].failed);
                     return <div className="mt-2 space-y-1">
                       <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed but score below 70: {d.coreSMCPassedBelowThreshold} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
                       <p>Score distribution: {Object.entries(d.scoreBuckets).map(([range, count]) => `${range}: ${count}`).join(" · ")}</p>
@@ -778,6 +779,8 @@ function ChartPage() {
                       {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
                       <p className="font-medium text-foreground">Failure reasons within each checklist rule</p>
                       {Object.entries(d.checklistFailureDetails).sort((a, b) => b[1].failed - a[1].failed).slice(0, 12).map(([key, stat]) => <p key={key}>{stat.label}: {stat.detail} · {stat.failed}</p>)}
+                      <p className="font-medium text-foreground">Core SMC authorization blockers</p>
+                      {coreBlockRows.length ? coreBlockRows.slice(0, 15).map(([reason, stat]) => <p key={reason}>{stat.reason}: {stat.failed}</p>) : <p>No engine authorization blockers recorded.</p>}
                     </div>;
                   })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
                 </details>
