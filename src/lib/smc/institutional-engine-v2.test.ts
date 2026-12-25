@@ -108,6 +108,39 @@ describe("institutional SMC engine v2", () => {
     expect(result.protectedLow).toBeNull();
   });
 
+  it("creates an OB when the displacement FVG forms immediately before the BOS candle", () => {
+    const candles = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),   // external swing high
+      candle(2, 101, 103, 99.5, 100),    // prior external swing low
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5), // intervening swing high
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 99),  // SSL sweep + bearish OB origin
+      candle(7, 99, 100.5, 98.8, 99.5),
+      candle(8, 100, 103.5, 102, 103),  // bullish FVG; confirms protected low
+      candle(9, 103, 106, 102.5, 105),   // BOS closes above external swing high
+    ];
+
+    const result = evaluateInstitutionalSMC(candles, candles, {
+      pivotLookback: 1,
+      enforceKillzones: false,
+    });
+
+    expect(result.events.some((event) =>
+      event.kind === "BOS" && event.direction === "LONG" && event.ts === 9
+    )).toBe(true);
+    expect(result.sweeps.some((sweep) => sweep.side === "SSL" && sweep.ts === 6)).toBe(true);
+    expect(result.orderBlocks).toHaveLength(1);
+    expect(result.orderBlocks[0]).toMatchObject({
+      direction: "LONG",
+      ts: 6,
+      high: 101.5,
+      low: 98.5,
+      displacementTs: 9,
+    });
+  });
+
   it("rejects duplicate or out-of-order websocket candles", () => {
     const engine = new SMCInstitutionalEngine({ pivotLookback: 1 });
     engine.onCandleClose(candle(10, 5, 6, 4, 5));
