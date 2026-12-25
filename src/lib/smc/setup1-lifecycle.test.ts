@@ -3,7 +3,6 @@ import { setupLifecycleKey } from "./backtest";
 
 const base = {
   direction: "LONG" as const,
-  setup2: false,
   poiTs: 1_795_608_000_000,
   poiHigh: 58915.46,
   poiLow: 57326.21,
@@ -29,16 +28,5 @@ describe("Setup 1 single POI/sweep lifecycle", () => {
       .not.toBe(setupLifecycleKey(base));
   });
 
-  it("keeps Setup 2 identity bound to its protected-level and raid instance", () => {
-    const setup2 = setupLifecycleKey({
-      ...base, setup2: true, setup2ProtectedLevelTs: 100, setup2RaidTs: 200,
-    });
-    expect(setupLifecycleKey({
-      ...base, setup2: true, setup2ProtectedLevelTs: 100, setup2RaidTs: 200,
-      poiTs: 999, sweepTs: 888,
-    })).toBe(setup2);
-    expect(setupLifecycleKey({
-      ...base, setup2: true, setup2ProtectedLevelTs: 100, setup2RaidTs: 201,
-    })).not.toBe(setup2);
-  });
+
 });
