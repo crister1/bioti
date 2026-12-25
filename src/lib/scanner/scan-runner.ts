@@ -124,7 +124,7 @@ async function monitor() {
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-      if (l.length < 60) continue;
+      // Use all provider-returned closed candles; structure validation belongs to V2.
       const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
       const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
       const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
