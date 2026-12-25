@@ -234,7 +234,7 @@ export interface AnalysisResult {
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
   setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
-  setupState?: "AWAITING_LTF_CONFIRMATION" | "TRACKING" | "INVALIDATED";
+  setupState?: "AWAITING_LTF_CONFIRMATION" | "TRACKING" | "INVALIDATED" | "AUTHORIZED";
   /** Which LTF confirmation won the race. */
   ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
   /** Exact selected POI source used for this signal. */
@@ -276,7 +276,7 @@ export interface AnalysisResult {
   /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
   stopAudit?: {
     anchorPrice: number;
-    anchorSource: "SETUP_2_RAID_WICK" | "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
+    anchorSource: "SCOB_C2_WICK" | "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
     atrBuffer: number;
     spreadBuffer: number;
     totalBuffer: number;
