@@ -120,7 +120,7 @@ export async function runScan() {
   }
 }
 
-/** Real-time confluence monitoring of persisted setups — removal only below 75. */
+/** Real-time confluence monitoring of persisted setups — remove only below the Core SMC threshold. */
 const runMonitor = createAsyncRunGuard();
 async function monitor(onlyPreEntry = false) {
   return runMonitor(async () => {
