@@ -32,6 +32,8 @@ dist-ssr
 *.sw?
 
 # Environment files and local secrets
+# Lovable needs public VITE_* values in the committed root .env file.
 .env
 .env.*
+!.env
 !.env.example
