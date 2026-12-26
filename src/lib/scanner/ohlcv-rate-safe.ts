@@ -28,6 +28,8 @@ export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
   if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) {
     return 15_000;
   }
+  // Deep native history is expensive and changes slowly; cache it independently from live bars.
+  if (args.data.limit > 1_000) return 300_000;
   return TTL_BY_TIMEFRAME[args.data.timeframe] ?? 20_000;
 }
 
