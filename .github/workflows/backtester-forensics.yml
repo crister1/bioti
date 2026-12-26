@@ -36,6 +36,8 @@ jobs:
         run: npm test -- --reporter=verbose
       - name: Run opt-in real-market benchmark
         if: github.event_name == 'workflow_dispatch'
+        env:
+          BIOTI_REAL_MARKET_BENCHMARK: "1"
         run: npm test -- --reporter=verbose src/lib/smc/backtest.real-market.performance.test.ts
       - name: Build application
         if: always()
