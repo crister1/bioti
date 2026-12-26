@@ -12,7 +12,7 @@ const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Ca
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
     expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
-      "M1/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+      "M5/M15/M30", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
     ]);
   });
   it("routes IDM scans per POI track", () => {

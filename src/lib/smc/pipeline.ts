@@ -71,6 +71,45 @@ export interface PipelineProfileDiagnostics {
   stageCalls: Record<string, number>;
 }
 
+export interface PipelineOptimizationCache {
+  feedIds: WeakMap<Candle[], number>;
+  nextFeedId: number;
+  values: Map<string, { lengths: string; value: unknown }>;
+  hits: number;
+  misses: number;
+}
+
+export function createPipelineOptimizationCache(): PipelineOptimizationCache {
+  return { feedIds: new WeakMap(), nextFeedId: 1, values: new Map(), hits: 0, misses: 0 };
+}
+
+function memoized<T>(
+  input: ProcessInput,
+  operation: string,
+  feeds: Candle[][],
+  params: string,
+  compute: () => T,
+): T {
+  const cache = input.optimizationCache;
+  // Only provider-owned prefix arrays are stable and append-only. Aggregated fallback views
+  // are rebuilt per evaluation and are deliberately not retained in this cache.
+  if (!cache || !feeds.every((feed) => feed === input.mtfCandles || feed === input.htfCandles)) return compute();
+  const ids = feeds.map((feed) => {
+    let id = cache.feedIds.get(feed);
+    if (id == null) { id = cache.nextFeedId++; cache.feedIds.set(feed, id); }
+    return id;
+  });
+  const key = `${operation}|${ids.join(",")}|${params}`;
+  const lengths = feeds.map((feed) => feed.length).join(",");
+  const previous = cache.values.get(key);
+  if (previous?.lengths === lengths) { cache.hits++; return previous.value as T; }
+  cache.misses++;
+  const value = compute();
+  // Keep only the newest closed-prefix result for each operation/feed combination.
+  cache.values.set(key, { lengths, value });
+  return value;
+}
+
 export interface ProcessInput {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -113,6 +152,8 @@ export interface ProcessInput {
   assetType?: string;
   /** Optional forensic timings. Never read by strategy decisions. */
   profileDiagnostics?: PipelineProfileDiagnostics;
+  /** Per-backtest memoization for immutable closed-feed prefixes. */
+  optimizationCache?: PipelineOptimizationCache;
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -194,19 +235,23 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     try { return fn(); }
     finally { diagnostics.stageMs[name] = (diagnostics.stageMs[name] ?? 0) + performance.now() - started; }
   };
-  const aggregated = measure("timeframeViews", () => buildTimeframeViews(matrix, ltfCandles));
-  // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
-  // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
+  const hasNativeMtf = (input.mtfCandles?.length ?? 0) >= 30;
+  const hasNativeHtf = (input.htfCandles?.length ?? 0) >= 30;
+  // Do not build unused aggregate views when both real provider timeframes are available.
+  // This avoids rescanning the expanding LTF history on every backtest evaluation.
+  const aggregated = !hasNativeMtf || !hasNativeHtf
+    ? measure("timeframeViews", () => buildTimeframeViews(matrix, ltfCandles))
+    : undefined;
   const views = {
     ltf: ltfCandles,
-    mtf: (input.mtfCandles?.length ?? 0) >= 30 ? input.mtfCandles! : aggregated.mtf,
-    htf: (input.htfCandles?.length ?? 0) >= 30 ? input.htfCandles! : aggregated.htf,
+    mtf: hasNativeMtf ? input.mtfCandles! : aggregated!.mtf,
+    htf: hasNativeHtf ? input.htfCandles! : aggregated!.htf,
   };
   const last = ltfCandles.at(-1)!;
   const atr14 = atr(ltfCandles, 14);
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
-  const bias = measure("bias", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }));
+  const bias = measure("bias", () => memoized(input, "bias", [views.htf, views.mtf], `${mode}|${matrix.mtf}|${matrix.htf}`, () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })));
   // A forced direction never rewrites the bias read — it only decides which side we build.
   const direction = input.forcedDirection ?? bias.direction;
   const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
@@ -216,10 +261,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap));
+  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap, (source, window) => memoized(input, "pdArrayEngine", [source], "last500", () => runPDArrayEngine(window))));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
-    const r = measure("pdArrayEngine", () => runPDArrayEngine(c.slice(-500)));
+    const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "last500", () => runPDArrayEngine(c.slice(-500))));
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
@@ -229,13 +274,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = atr(ck, 14);
 
-  const pools = measure("liquidityPools", () => buildLiquidityPools(ck));
+  const pools = measure("liquidityPools", () => memoized(input, "liquidityPools", [ck], "", () => buildLiquidityPools(ck)));
 
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const extremePoi = measure("buildPOI", () => buildPOI(extremeSrc, direction));
-  const decisionalPoi = measure("buildPOI", () => buildPOI(views.mtf, direction));
+  const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
+  const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
   // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
   // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
   const mtfAligned = bias.mtfBias === direction;
@@ -252,11 +297,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = measure("protectedLevels", () => validateProtectedLevels(views.mtf));
-  const extLevels = measure("protectedLevels", () => validateProtectedLevels(extremeSrc));
+  const decLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [views.mtf], "", () => validateProtectedLevels(views.mtf)));
+  const extLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [extremeSrc], "", () => validateProtectedLevels(extremeSrc)));
   const decS1 = decisionalEligible ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction)) : null;
   const extS1 = measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
-  const extZone = measure("latestZone", () => latestZone(extremeSrc, direction));
+  const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
   const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
@@ -295,7 +340,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = measure("liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
   const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
@@ -379,7 +424,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
-  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
+  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [fibSource], "last500", () => runPDArrayEngine(fibSource.slice(-500))));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
@@ -663,6 +708,7 @@ function processCore(input: ProcessInput): AnalysisResult {
     volumeMultiplier: input.volumeMultiplier,
     assetType: input.assetType,
     requirePoiReach: input.requirePoiReach,
+    optimizationCache: input.optimizationCache,
   };
   // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
   const crossNative = runPipeline(crossBase);

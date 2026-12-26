@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
-import { runBacktest, type BacktestOptions } from "./backtest";
+import { closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
+import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import type { Candle } from "./types";
 
 const flatCandles = (count: number): Candle[] =>
@@ -23,6 +24,127 @@ const runProfile = (matrix: BacktestOptions["matrix"], count: number) =>
   });
 
 describe("Backtester performance forensics", () => {
+  it("reuses growing closed-feed prefixes without look-ahead or candle loss", () => {
+    const feed = flatCandles(40);
+    const cursor = createClosedFeedCursor(feed);
+    let previous: Candle[] | undefined;
+    for (let i = 0; i < 40; i++) {
+      const cutoff = feed[i].ts + 300_000;
+      const actual = cursor(cutoff);
+      const expected = closedUpTo(feed, cutoff);
+      expect(actual).toEqual(expected);
+      if (actual) {
+        expect(actual[actual.length - 1].ts + 300_000).toBeLessThanOrEqual(cutoff + 1);
+        if (previous) expect(actual).toBe(previous);
+        previous = actual;
+      }
+    }
+    expect(previous).toHaveLength(40);
+  });
+
+  it("memoizes only unchanged provider prefixes and preserves pipeline results", () => {
+    const ltf = flatCandles(40);
+    const mtf = flatCandles(40);
+    const htf = flatCandles(40);
+    const cache = createPipelineOptimizationCache();
+    const run = (
+      optimizationCache?: ReturnType<typeof createPipelineOptimizationCache>,
+      profileDiagnostics?: { stageMs: Record<string, number>; stageCalls: Record<string, number> },
+    ) => processSMCStream({
+        symbol: "PROFILE/USDT",
+        matrix: MATRIX_B,
+        mode: "strict",
+        ltfCandles: ltf,
+        mtfCandles: mtf,
+        htfCandles: htf,
+        requirePoiReach: false,
+        optimizationCache,
+        profileDiagnostics,
+      });
+
+    const uncached = run();
+    const profileDiagnostics = { stageMs: {} as Record<string, number>, stageCalls: {} as Record<string, number> };
+    const firstCached = run(cache, profileDiagnostics);
+    expect(firstCached).toEqual(uncached);
+    expect(profileDiagnostics.stageCalls.timeframeViews).toBeUndefined();
+    const repeated = run(cache);
+    expect(repeated).toEqual(uncached);
+    expect(cache.hits).toBeGreaterThan(0);
+
+    // Appending a newly closed provider candle must invalidate that feed's cached result.
+    mtf.push({ ...mtf[mtf.length - 1], ts: mtf[mtf.length - 1].ts + 300_000 });
+    htf.push({ ...htf[htf.length - 1], ts: htf[htf.length - 1].ts + 300_000 });
+    const afterFeedClose = run(cache);
+    expect(afterFeedClose).toEqual(run());
+    expect(cache.misses).toBeGreaterThan(0);
+  });
+
+
+  it("uses the prefix cache in a chronological backtest with native provider feeds", () => {
+    const baseTs = 1_700_000_000_000;
+    const makeFeed = (count: number, interval: number): Candle[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ts: baseTs + i * interval,
+        open: 100,
+        high: 101,
+        low: 99,
+        close: 100,
+        volume: 100,
+      }));
+    const result = runBacktest({
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles: flatCandles(1_500),
+      mtfCandles: makeFeed(600, 15 * 60_000),
+      htfCandles: makeFeed(160, 60 * 60_000),
+      profile: true,
+    });
+    expect(result.diagnostics!.engineCalls).toBe(1_498);
+    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
+    expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
+    console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
+      engineCalls: result.diagnostics!.engineCalls,
+      cacheHits: result.diagnostics!.pipelineCacheHits,
+      cacheMisses: result.diagnostics!.pipelineCacheMisses,
+      totalMs: result.diagnostics!.totalMs,
+    }));
+  });
+
+  it("processes the complete 30-day M5 history without a lookback cap", () => {
+    const baseTs = 1_700_000_000_000;
+    const makeFeed = (count: number, interval: number): Candle[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ts: baseTs + i * interval,
+        open: 100,
+        high: 101,
+        low: 99,
+        close: 100,
+        volume: 100,
+      }));
+    const result = runBacktest({
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles: flatCandles(8_640), // 30 days × 288 M5 bars.
+      mtfCandles: makeFeed(2_880, 15 * 60_000),
+      htfCandles: makeFeed(720, 60 * 60_000),
+      profile: true,
+    });
+    expect(result.diagnostics!.engineCalls).toBe(8_638);
+    expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
+    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
+    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
+    console.info("[backtester-forensics:30-day]", JSON.stringify({
+      candles: 8_640,
+      engineCalls: result.diagnostics!.engineCalls,
+      maxLtfWindow: result.diagnostics!.maxLtfWindow,
+      cacheHits: result.diagnostics!.pipelineCacheHits,
+      cacheMisses: result.diagnostics!.pipelineCacheMisses,
+      totalMs: result.diagnostics!.totalMs,
+    }));
+  }, 120_000);
+
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
     const base = {
