@@ -3,7 +3,7 @@
  * navigates between pages. Components just subscribe to its state.
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
-import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
@@ -14,6 +14,7 @@ import {
   type ActiveSetupRow,
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
+import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -181,7 +182,7 @@ async function monitor(onlyPreEntry = false) {
         continue;
       }
       // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
-      const bt = runBacktest({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
+      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
         await dropSetup(s);
