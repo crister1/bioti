@@ -1,5 +1,8 @@
 import type { BacktestOptions, BacktestResult } from "./backtest";
 
+/** A worker that never responds must not leave a scan pending forever. */
+export const BACKTEST_WORKER_TIMEOUT_MS = 90_000;
+
 /**
  * Execute the CPU-heavy historical sweep off the UI thread.
  * A dedicated worker per run keeps cancellation and cleanup deterministic.
@@ -17,9 +20,11 @@ export function runBacktestInWorker(
     const worker = new Worker(new URL("./backtest.worker.ts", import.meta.url), { type: "module" });
     const id = Date.now();
     let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = () => {
       worker.terminate();
+      if (timeout) clearTimeout(timeout);
       signal?.removeEventListener("abort", onAbort);
     };
     const finish = (callback: () => void) => {
@@ -40,6 +45,10 @@ export function runBacktestInWorker(
     };
     worker.onerror = (event) => finish(() => reject(new Error(event.message || "Backtest worker failed.")));
     signal?.addEventListener("abort", onAbort, { once: true });
+    timeout = setTimeout(
+      () => finish(() => reject(new Error(`Backtest worker timed out after ${BACKTEST_WORKER_TIMEOUT_MS}ms`))),
+      BACKTEST_WORKER_TIMEOUT_MS,
+    );
     worker.postMessage({ id, options });
   });
 }
