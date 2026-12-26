@@ -2,8 +2,7 @@ import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-c
 import { formatPrice } from "@/lib/format-price";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit } from "@/lib/market/history";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
@@ -68,7 +67,7 @@ function AnalysisPage() {
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
-  const fetchOhlcv = useServerFn(getOhlcv);
+  const fetchOhlcv = getOhlcvClient;
   const tick = useRef(0);
   const refreshSequence = useRef(0);
   const refreshInFlight = useRef(false);

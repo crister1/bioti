@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { RefreshCw, Zap } from "lucide-react";
-import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { getSymbolUniverse } from "@/lib/market/symbols.functions";
 import { getAutoFavorites, setAutoFavorites } from "@/lib/scanner/auto-favorites";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
@@ -25,7 +25,7 @@ export function ActiveExecution({
   mode: Mode;
   volumeMultiplier: number;
 }) {
-  const fetchOhlcv = useServerFn(getOhlcv) as unknown as OhlcvFetcher;
+  const fetchOhlcv = getOhlcvClient as unknown as OhlcvFetcher;
   const loadUniverse = useServerFn(getSymbolUniverse);
   const [setups, setSetups] = useState<ActiveSetupRow[]>([]);
   const [scanning, setScanning] = useState(false);

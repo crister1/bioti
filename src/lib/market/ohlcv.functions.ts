@@ -1,7 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { Candle } from "@/lib/smc/types";
 import { TRADFI_CATALOG } from "./tradfi-catalog";
-import { fetchDerivCandles } from "./deriv";
 import { findOandaAsset, OANDA_CATALOG } from "./oanda-catalog";
 
 /** Live OANDA midpoints for a list of display symbols (polled; edge runtime can't hold streams). */
@@ -276,16 +275,6 @@ export const getOhlcv = createServerFn({ method: "GET" })
     };
   })
   .handler(async ({ data }) => {
-    // Deriv synthetic indices — isolated provider, never touches Pyth/MEXC paths.
-    if (data.assetType === "synthetic") {
-      try {
-        const candles = await fetchDerivCandles(data.symbol, data.timeframe, data.limit);
-        return { source: "deriv", candles: candles as Candle[] };
-      } catch (e) {
-        console.warn("[ohlcv] Deriv failed", (e as Error).message);
-        return { source: "none", candles: [] as Candle[] };
-      }
-    }
     // Perpetual futures contracts.
     if (data.symbol.endsWith(".P")) {
       const perp = await fetchPerp(data.symbol, data.timeframe, data.limit);

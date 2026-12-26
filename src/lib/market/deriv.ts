@@ -1,10 +1,9 @@
 /**
- * Deriv / Binary.com data adapter (zero-UI data layer).
+ * Deriv synthetic-index market-data adapter.
  *
- * Fully isolated from the Pyth / MEXC / Bitget adapters: it owns its own
- * socket, its own parsing and its own error handling. Every failure is
- * swallowed and logged so the main engine loop and the other providers are
- * never affected.
+ * Browser-only: public market data is fetched directly from Deriv's current
+ * public WebSocket endpoint. No server proxy, account token, or app ID is used.
+ * Fully isolated from the Pyth / MEXC / Bitget adapters.
  */
 
 import type { Candle } from "@/lib/smc/types";
@@ -46,30 +45,27 @@ type SocketLike = {
   addEventListener(type: string, cb: (ev: any) => void): void;
 };
 
-/** Open a Deriv socket in whichever runtime we're in (browser / node / worker). */
+/** Open the new public Deriv WebSocket directly in the browser. */
 export async function openDerivSocket(): Promise<SocketLike> {
-  const WS = (globalThis as any).WebSocket;
-  if (typeof WS === "function") {
-    const ws = new WS(DERIV_WS_URL) as SocketLike;
-    await new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("Deriv WS open timeout")), 10_000);
-      ws.addEventListener("open", () => {
-        clearTimeout(t);
-        resolve();
-      });
-      ws.addEventListener("error", () => {
-        clearTimeout(t);
-        reject(new Error("Deriv WS error"));
-      });
-    });
-    return ws;
+  if (typeof window === "undefined" || typeof globalThis.WebSocket !== "function") {
+    throw new Error("Deriv market data is browser-only");
   }
-  // Edge runtime (Cloudflare workerd): upgrade through fetch.
-  const res = await fetch(DERIV_WS_URL.replace("wss://", "https://"), { headers: { Upgrade: "websocket" } });
-  const ws = (res as unknown as { webSocket?: any }).webSocket;
-  if (!ws) throw new Error("Deriv WS upgrade unavailable");
-  ws.accept();
-  return ws as SocketLike;
+  const ws = new WebSocket(DERIV_WS_URL) as unknown as SocketLike;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error("Deriv WS open timeout"));
+    }, 10_000);
+    ws.addEventListener("open", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    ws.addEventListener("error", () => {
+      clearTimeout(timer);
+      reject(new Error("Deriv WS error"));
+    });
+  });
+  return ws;
 }
 
 function parse(ev: any): any {
@@ -187,11 +183,11 @@ class DerivHistoryClient {
 }
 
 const historyClient = new DerivHistoryClient();
-/** Consecutive persistent-socket failures before we degrade to the legacy one-shot socket. */
+/** Consecutive persistent-socket failures before using the one-shot fallback socket. */
 let historyFailures = 0;
 
 /**
- * One-shot historical OHLCV fetch through `ticks_history` + `style: "candles"`.
+ * Historical OHLCV fetch through the current public `ticks_history` WebSocket.
  * Returns [] on any failure — never throws into the engine.
  */
 export async function fetchDerivCandles(symbol: string, timeframe: string, limit: number): Promise<DerivCandle[]> {

@@ -58,4 +58,4 @@ export const DERIV_GRANULARITY: Record<string, number> = {
   "1D": 86400,
 };
 
-export const DERIV_WS_URL = "wss://ws.derivws.com/websockets/v3?app_id=1089";
+export const DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
