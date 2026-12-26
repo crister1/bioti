@@ -2,7 +2,7 @@
  * Module-level scan runner — lives outside React so the scan keeps running while the user
  * navigates between pages. Components just subscribe to its state.
  */
-import { getOhlcvClient } from "@/lib/market/ohlcv.client";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
