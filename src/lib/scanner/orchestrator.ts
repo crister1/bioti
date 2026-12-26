@@ -14,6 +14,18 @@ export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
+export const STAGE1_DEFAULT_MODE: "shadow" | "filter" = "shadow";
+export const STAGE1_MIN_HTF_BARS = 30;
+export const STAGE1_ATR_MULTIPLIER = 1.5;
+
+const timeframeTtlMs = (timeframe: string, symbol?: string) => {
+  const normalized = symbol?.toUpperCase().replace(/[^A-Z0-9]/g, "") ?? "";
+  if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) return 15_000;
+  if (timeframe === "M1" || timeframe === "M5") return 20_000;
+  if (timeframe === "M15" || timeframe === "M30" || timeframe === "1H") return 120_000;
+  if (timeframe === "4H" || timeframe === "1D") return 600_000;
+  return 20_000;
+};
 
 export interface ValidatedSetup {
   setupKey: string;
@@ -46,6 +58,16 @@ export interface ScanMetrics {
   /** ms from scan start to the first validated setup. */
   timeToFirstSetup: number | null;
   pairsPerSecond: number;
+  /** Matrix-level HTF screens evaluated (one symbol may be screened by four matrices). */
+  stage1Evaluated: number;
+  /** Screens that would continue to full analysis. */
+  stage1Passed: number;
+  /** Screens that would be discarded; in shadow mode they still continue to Stage 2. */
+  pairsFilteredStage1: number;
+  /** Stage-1 rejects that reached the full Core SMC evaluation with usable LTF/MTF data. */
+  stage1RejectedEvaluated: number;
+  /** Stage-1 rejects that nevertheless clear both Core SMC and the existing backtest gate. */
+  stage1FalseNegatives: number;
 }
 
 export type ScanEvent =
@@ -67,13 +89,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * re-reads the same provider candles instead of hammering the APIs.
  */
 function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvFetcher {
-  const TTL_MS = 30_000;
   const fresh = new Map<string, { at: number; candles: Candle[] }>();
   const inflight = new Map<string, Promise<{ candles: Candle[] }>>();
   return (args) => {
     const key = `${args.data.symbol}|${args.data.assetType}|${args.data.pythSymbol ?? ""}|${args.data.timeframe}|${args.data.limit}`;
     const hit = fresh.get(key);
-    if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve({ candles: hit.candles });
+    const ttlMs = timeframeTtlMs(args.data.timeframe, args.data.symbol);
+    if (hit && Date.now() - hit.at < ttlMs) return Promise.resolve({ candles: hit.candles });
     let p = inflight.get(key);
     if (!p) {
       calls.n++;
@@ -138,8 +160,63 @@ export interface ScanOptions {
   signal?: AbortSignal;
   /** Cross-user result distribution: reuse a fresh scan instead of hitting the APIs again. */
   shared?: SharedScanCache;
+  /** Defaults to shadow: measure early-discard candidates without suppressing full engine evaluation. */
+  stage1Mode?: "shadow" | "filter";
 }
 
+
+/**
+ * Conservative HTF-only macro screen. It does not identify or qualify institutional
+ * POIs; it measures proximity to confirmed two-sided swing levels and recent interactions.
+ * The result is advisory until shadow metrics demonstrate an acceptably low false-negative rate.
+ */
+export function evaluateHTFMacroScreen(candles: Candle[]): { pass: boolean; atr: number; nearestSwingDistance: number } {
+  if (candles.length < STAGE1_MIN_HTF_BARS) {
+    return { pass: false, atr: 0, nearestSwingDistance: Number.POSITIVE_INFINITY };
+  }
+  const ranges = candles.slice(-15).map((c, offset, recent) => {
+    const previous = offset === 0 ? candles[candles.length - 16] : recent[offset - 1];
+    return Math.max(c.high - c.low, Math.abs(c.high - previous.close), Math.abs(c.low - previous.close));
+  });
+  const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
+  if (!Number.isFinite(atr) || atr <= 0) {
+    return { pass: false, atr: 0, nearestSwingDistance: Number.POSITIVE_INFINITY };
+  }
+
+  const lastIndex = candles.length - 1;
+  const firstPivot = Math.max(2, candles.length - 12);
+  const levels: Array<{ price: number; index: number; kind: "high" | "low" }> = [];
+  for (let i = firstPivot; i <= lastIndex - 2; i++) {
+    const c = candles[i];
+    const isSwingHigh = c.high > candles[i - 1].high && c.high > candles[i - 2].high
+      && c.high >= candles[i + 1].high && c.high >= candles[i + 2].high;
+    const isSwingLow = c.low < candles[i - 1].low && c.low < candles[i - 2].low
+      && c.low <= candles[i + 1].low && c.low <= candles[i + 2].low;
+    if (isSwingHigh) levels.push({ price: c.high, index: i, kind: "high" });
+    if (isSwingLow) levels.push({ price: c.low, index: i, kind: "low" });
+  }
+
+  const currentPrice = candles[lastIndex].close;
+  let nearestSwingDistance = Number.POSITIVE_INFINITY;
+  let recentLevelInteraction = false;
+  for (const level of levels) {
+    nearestSwingDistance = Math.min(nearestSwingDistance, Math.abs(currentPrice - level.price));
+    const interactionStart = Math.max(level.index + 1, candles.length - 10);
+    for (let i = interactionStart; i <= lastIndex; i++) {
+      const bar = candles[i];
+      if (level.kind === "high" ? bar.high >= level.price : bar.low <= level.price) {
+        recentLevelInteraction = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    pass: recentLevelInteraction || nearestSwingDistance <= STAGE1_ATR_MULTIPLIER * atr,
+    atr,
+    nearestSwingDistance,
+  };
+}
 
 /**
  * Async generator: yields each validated setup the instant it clears the backtest gate.
@@ -157,6 +234,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     setupsEmitted: 0,
     timeToFirstSetup: null,
     pairsPerSecond: 0,
+    stage1Evaluated: 0,
+    stage1Passed: 0,
+    pairsFilteredStage1: 0,
+    stage1RejectedEvaluated: 0,
+    stage1FalseNegatives: 0,
   };
 
   const queue: ScanEvent[] = [];
@@ -180,7 +262,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.
-        if (opts.shared) {
+        // Do not let cross-user result reuse bypass shadow measurement: every matrix must
+        // run Stage 1 and the full engine so false-negative candidates can be counted.
+        if (opts.shared && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) !== "shadow") {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
             if (hit.found && hit.setup) {
@@ -191,28 +275,46 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             continue;
           }
         }
-        metrics.apiCalls = apiCalls.n;
-        const [ltf, mtf, htf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
-        ]);
-
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
         const share = (found: boolean, setup?: ValidatedSetup) => {
           if (opts.shared) void opts.shared.write(cacheKey, parts, { found, setup }).catch(() => {});
         };
 
+        // Stage 1 deliberately fetches only the matrix-native HTF stream.
+        const htf = await withRetry(() =>
+          fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+        );
         const now = Date.now();
+        const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+        // Insufficient history is a Stage-1 rejection, not permission to suppress the
+        // full pipeline while shadow mode is active. evaluateHTFMacroScreen returns false.
+        const stage1 = evaluateHTFMacroScreen(h);
+        metrics.stage1Evaluated++;
+        if (stage1.pass) metrics.stage1Passed++;
+        else metrics.pairsFilteredStage1++;
+
+        // Shadow mode is the default: record would-discard decisions but never hide a
+        // valid Core SMC opportunity until the screen has been empirically validated.
+        if (!stage1.pass && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) === "filter") {
+          share(false);
+          continue;
+        }
+
+        // Stage 2 fetches only the execution and intermediate streams. HTF is reused.
+        const [ltf, mtf] = await Promise.all([
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+        ]);
+
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
-        const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
         const rawLast = ltf.candles.at(-1);
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        if (!stage1.pass) metrics.stage1RejectedEvaluated++;
         const analysis = processSMCStream({
           btc,
           symbol: asset.symbol,
@@ -231,6 +333,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
+
+        // A Stage-1 reject that reaches this point is a measured false negative:
+        // the existing Core SMC and win-rate gates both accepted the candidate.
+        if (!stage1.pass) metrics.stage1FalseNegatives++;
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
@@ -277,7 +383,14 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
       await pool(pairs.slice(i, i + BATCH_SIZE), concurrency, scanPair);
     }
     finished = true;
-    push({ type: "done", metrics: snapshot() });
+    const finalMetrics = snapshot();
+    const falseNegativeRate = finalMetrics.stage1RejectedEvaluated > 0
+      ? (finalMetrics.stage1FalseNegatives / finalMetrics.stage1RejectedEvaluated) * 100
+      : null;
+    console.info(
+      `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} rejected; ${finalMetrics.stage1RejectedEvaluated} rejected candidates reached Core SMC; ${finalMetrics.stage1FalseNegatives} passed Core SMC + backtest gates; false-negative rate ${falseNegativeRate == null ? "n/a" : `${falseNegativeRate.toFixed(2)}%`}.`,
+    );
+    push({ type: "done", metrics: finalMetrics });
   })();
 
   while (!finished || queue.length) {

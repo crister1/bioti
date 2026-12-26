@@ -13,14 +13,23 @@ export type OhlcvResult = { candles: Candle[] };
 export type OhlcvFetcher = (args: OhlcvRequest) => Promise<OhlcvResult>;
 
 const TTL_BY_TIMEFRAME: Record<string, number> = {
-  M1: 5_000,
-  M5: 8_000,
-  M15: 12_000,
-  M30: 15_000,
-  "1H": 20_000,
-  "4H": 30_000,
-  "1D": 60_000,
+  M1: 20_000,
+  M5: 20_000,
+  M15: 120_000,
+  M30: 120_000,
+  "1H": 120_000,
+  "4H": 600_000,
+  "1D": 600_000,
 };
+
+/** BTC context deliberately refreshes independently of the general timeframe tier. */
+export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
+  const normalized = args.data.symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) {
+    return 15_000;
+  }
+  return TTL_BY_TIMEFRAME[args.data.timeframe] ?? 20_000;
+}
 
 // One process-wide gate covers scanner, monitor and pre-entry polling.
 // This limits simultaneous history downloads and smooths request bursts.
@@ -104,7 +113,7 @@ export function createRateSafeOhlcvFetcher(fetcher: OhlcvFetcher): OhlcvFetcher 
 
     const request = schedule(fetcher, args)
       .then((result) => {
-        const ttl = TTL_BY_TIMEFRAME[args.data.timeframe] ?? 5_000;
+        const ttl = getOhlcvCacheTtlMs(args);
         cache.set(key, { expiresAt: Date.now() + ttl, candles: result.candles });
         while (cache.size > MAX_CACHE_ENTRIES) {
           const oldest = cache.keys().next().value;
