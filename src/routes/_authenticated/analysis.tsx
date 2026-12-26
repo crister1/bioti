@@ -166,8 +166,8 @@ function AnalysisPage() {
 
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
-    ? `Execution Triggered — ${analysis.confluence.total}/100 · Pass ≥${analysis.confluence.threshold}`
-    : `Filtered — ${analysis.confluence.total}/100 · Pass ≥${analysis.confluence.threshold}`;
+    ? `Core SMC PASS — 35/35 · Combined ${analysis.confluence.total}/100`
+    : `Core SMC FAIL — 0/35 · Combined ${analysis.confluence.total}/100`;
 
   return (
     <AppShell
