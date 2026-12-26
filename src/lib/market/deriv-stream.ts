@@ -1,5 +1,5 @@
 /**
- * Persistent browser-side Deriv synthetic-indices candle stream.
+ * Persistent Deriv synthetic-indices candle stream (zero-UI data layer).
  *
  * One socket per (symbol, timeframe) subscription, heartbeat pings and
  * exponential-backoff reconnection (1s -> 60s, reset on open). Completely
