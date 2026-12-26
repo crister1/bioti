@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { ALL_MATRICES, MATRIX_B } from "./matrix";
+import { runBacktest, type BacktestOptions } from "./backtest";
+import type { Candle } from "./types";
+
+const flatCandles = (count: number): Candle[] =>
+  Array.from({ length: count }, (_, i) => ({
+    ts: 1_700_000_000_000 + i * 300_000,
+    open: 100,
+    high: 101,
+    low: 99,
+    close: 100,
+    volume: 100,
+  }));
+
+const runProfile = (matrix: BacktestOptions["matrix"], count: number) =>
+  runBacktest({
+    symbol: "PROFILE/USDT",
+    matrix,
+    mode: "strict",
+    candles: flatCandles(count),
+    profile: true,
+  });
+
+describe("Backtester performance forensics", () => {
+  it("reports call counts and stage timings without changing the backtest result", () => {
+    const candles = flatCandles(96);
+    const base = {
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict" as const,
+      candles,
+    };
+    const plain = runBacktest(base);
+    const profiled = runBacktest({ ...base, profile: true });
+    const d = profiled.diagnostics;
+
+    expect(d).toBeDefined();
+    expect(d!.engineCalls).toBe(94);
+    expect(d!.loopIterations).toBe(94);
+    expect(d!.totalLtfCandlesEvaluated).toBe((94 * 95) / 2);
+    expect(d!.maxLtfWindow).toBe(94);
+    expect(d!.totalMs).toBeGreaterThanOrEqual(d!.engineMs);
+    expect(profiled.trades).toEqual(plain.trades);
+    expect(profiled.signalsScored).toBe(plain.signalsScored);
+    expect(profiled.qualifiedSignals).toBe(plain.qualifiedSignals);
+  });
+
+  it("captures a comparable baseline for every supported matrix", () => {
+    const reports = ALL_MATRICES.map((matrix) => {
+      const result = runProfile(matrix, 120);
+      expect(result.diagnostics?.matrix).toBe(matrix.name);
+      expect(result.diagnostics?.engineCalls).toBe(118);
+      return result.diagnostics!;
+    });
+
+    // Emit raw measurements for CI artifacts/logs; deliberately no flaky wall-clock threshold.
+    console.info("[backtester-forensics:matrix-baseline]", JSON.stringify(reports));
+    expect(reports.map((report) => report.matrix)).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("exposes how full-history candle work scales as the run grows", () => {
+    const reports = [128, 256, 512].map((count) => {
+      const result = runProfile(MATRIX_B, count);
+      return {
+        candles: count,
+        ...result.diagnostics!,
+      };
+    });
+
+    console.info("[backtester-forensics:scaling-baseline]", JSON.stringify(reports));
+    expect(reports.map((report) => report.totalLtfCandlesEvaluated)).toEqual([
+      (126 * 127) / 2,
+      (254 * 255) / 2,
+      (510 * 511) / 2,
+    ]);
+    expect(reports[2].totalLtfCandlesEvaluated).toBeGreaterThan(reports[0].totalLtfCandlesEvaluated * 10);
+  });
+});
