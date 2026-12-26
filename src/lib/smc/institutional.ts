@@ -66,23 +66,64 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const { highs, lows } = findSwings(candles);
   const pip = pipSize(candles[candles.length - 1].close);
   const tol = 0.1 * pip;
+  // Binary-search the previous opposite swing instead of rescanning the pivot list.
   const prevBefore = (arr: number[], idx: number) => {
-    let r = -1;
-    for (const i of arr) { if (i < idx) r = i; else break; }
-    return r;
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (arr[mid] < idx) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 ? arr[lo - 1] : -1;
   };
+
+  // Suffix extrema make the "was this protected level closed through?" check O(1).
+  const suffixMinClose = new Float64Array(candles.length + 1);
+  const suffixMaxClose = new Float64Array(candles.length + 1);
+  suffixMinClose[candles.length] = Infinity;
+  suffixMaxClose[candles.length] = -Infinity;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    suffixMinClose[i] = Math.min(candles[i].close, suffixMinClose[i + 1]);
+    suffixMaxClose[i] = Math.max(candles[i].close, suffixMaxClose[i + 1]);
+  }
 
   const evalSide = (side: "LOW" | "HIGH") => {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
     const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
-    const closedThrough = (from: number, price: number) => {
-      for (let j = from; j < candles.length; j++) {
-        if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
+
+    // Segment-tree range extrema answer whether any candle swept a prior pool in O(log n),
+    // replacing the old full candle scan inside every (prior pivot, current pivot) pair.
+    const size = 1 << Math.ceil(Math.log2(candles.length));
+    const tree = new Float64Array(size * 2);
+    const isLow = side === "LOW";
+    tree.fill(isLow ? Infinity : -Infinity);
+    for (let i = 0; i < candles.length; i++) tree[size + i] = ext(candles[i]);
+    for (let i = size - 1; i > 0; i--) {
+      tree[i] = isLow ? Math.min(tree[i * 2], tree[i * 2 + 1]) : Math.max(tree[i * 2], tree[i * 2 + 1]);
+    }
+    const rangeExtreme = (from: number, to: number): number => {
+      let left = from + size;
+      let right = to + size;
+      let result = isLow ? Infinity : -Infinity;
+      while (left < right) {
+        if (left & 1) {
+          result = isLow ? Math.min(result, tree[left]) : Math.max(result, tree[left]);
+          left++;
+        }
+        if (right & 1) {
+          --right;
+          result = isLow ? Math.min(result, tree[right]) : Math.max(result, tree[right]);
+        }
+        left >>= 1;
+        right >>= 1;
       }
-      return false;
+      return result;
     };
+    const closedThrough = (from: number, price: number) =>
+      isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
     for (const pi of pivots) {
@@ -93,9 +134,8 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
         if (!beyond(tip, pool)) continue;
-        let alreadyTaken = false;
-        for (let k = qi + 1; k < pi; k++) if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
-        if (alreadyTaken) continue;
+        const priorExtreme = rangeExtreme(qi + 1, pi);
+        if (beyond(priorExtreme, pool)) continue;
         // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
