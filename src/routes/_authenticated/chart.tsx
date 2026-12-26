@@ -55,8 +55,14 @@ function ChartPage() {
   const [loading, setLoading] = useState(false);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
+  const refreshSequence = useRef(0);
+  const refreshInFlight = useRef(false);
 
   const load = async () => {
+    // Do not stack REST refreshes when a provider is slower than the 15s cadence.
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    const requestId = ++refreshSequence.current;
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
@@ -66,6 +72,7 @@ function ChartPage() {
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
+      if (requestId !== refreshSequence.current) return;
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
@@ -75,6 +82,7 @@ function ChartPage() {
           fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } }),
           fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } }),
         ]);
+        if (requestId !== refreshSequence.current) return;
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);
       } else {
@@ -84,11 +92,17 @@ function ChartPage() {
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (requestId === refreshSequence.current) setLoading(false);
+      if (requestId === refreshSequence.current) refreshInFlight.current = false;
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
+  useEffect(() => {
+    refreshSequence.current++;
+    refreshInFlight.current = false;
+    void load();
+    /* eslint-disable-next-line */
+  }, [symbol, matrix, asset.type]);
 
   useEffect(() => {
     const id = setInterval(() => { void load(); }, 15000);
