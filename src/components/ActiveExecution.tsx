@@ -48,6 +48,18 @@ export function ActiveExecution({
   const avgProvider = queueStats.requestsCompleted
     ? Math.round(queueStats.providerMs / queueStats.requestsCompleted)
     : 0;
+  const timeframeDiagnostics = ["M1", "M5", "M15", "M30", "1H", "4H", "1D"]
+    .map((tf) => {
+      const stats = queueStats.byTimeframe[tf];
+      return {
+        timeframe: tf,
+        requests: stats?.requests ?? 0,
+        avgQueue: stats?.requests ? Math.round(stats.queueWaitMs / stats.requests) : 0,
+        avgProvider: stats?.requests ? Math.round(stats.providerMs / stats.requests) : 0,
+        failures: stats?.failures ?? 0,
+      };
+    })
+    .filter((stats) => stats.requests > 0);
 
   // Runner lives outside React: scanning continues while the user navigates away.
   useEffect(() =>
@@ -134,6 +146,24 @@ export function ActiveExecution({
           <div><span className="text-muted-foreground">Max queue</span><div className="font-semibold">{queueStats.maxQueueDepth}</div></div>
           <div><span className="text-muted-foreground">Peak active</span><div className="font-semibold">{queueStats.maxInFlightObserved}/5</div></div>
         </div>
+        <details className="mt-2 border-t border-border/60 pt-2">
+          <summary className="cursor-pointer text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Timeframe breakdown
+          </summary>
+          <div className="mt-2 space-y-1">
+            {timeframeDiagnostics.map((tf) => (
+              <div key={tf.timeframe} className="grid grid-cols-[42px_1fr_1fr_36px] gap-2 text-[9px] tabular-nums">
+                <span className="font-semibold">{tf.timeframe}</span>
+                <span className="text-muted-foreground">Queue {tf.avgQueue} ms</span>
+                <span className="text-muted-foreground">Provider {tf.avgProvider} ms</span>
+                <span className="text-right text-muted-foreground">{tf.failures} err</span>
+              </div>
+            ))}
+            {timeframeDiagnostics.length === 0 && (
+              <p className="text-[9px] text-muted-foreground">Waiting for timeframe requests…</p>
+            )}
+          </div>
+        </details>
       </div>
 
       {pairs.length === 0 && setups.length === 0 ? (
