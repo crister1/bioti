@@ -361,7 +361,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const rawLast = ltf.candles.at(-1);
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
-        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
         if (!stage1.pass) metrics.stage1RejectedEvaluated++;
         const analysis = processSMCStream({
           btc,
@@ -379,9 +379,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Only qualified candidates pay for deep history; backtesting retains full native history.
         const [deepLtf, deepMtf, deepHtf] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
-          fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
-          fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
         ]);
         const deepNow = Date.now();
         const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
