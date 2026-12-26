@@ -212,7 +212,9 @@ function confirmedLtfShift(
   direction: Direction,
   radius: number,
 ): { confirmation: Candle; executionOb: InstitutionalExecutionOrderBlock } | null {
-  const start = candles.findIndex((c) => c.ts >= fromTs);
+  // Exclude the POI-tap candle: execution OB formation must begin on a
+  // later closed LTF candle, never on the candle that touched the HTF POI.
+  const start = candles.findIndex((c) => c.ts > fromTs);
   if (start < 0) return null;
   for (let i = Math.max(start + 1, 1); i < candles.length; i++) {
     const c = candles[i];
@@ -554,8 +556,11 @@ export function evaluateInstitutionalSMC(
         externalDealingRange.low.confirmedTs <= (execution.at(-1)?.ts ?? Number.POSITIVE_INFINITY) + config.candleDurationMs
       ? externalDealingRange.low
       : null;
+  // A mitigated HTF block is historical evidence, not a fresh POI.
+  // Only fresh, unmitigated blocks may start a new IDM→sweep→tap lifecycle.
   const candidateObs = direction
-    ? [...orderBlocks].reverse().filter((ob) => ob.direction === direction && !ob.invalidated)
+    ? [...orderBlocks].reverse().filter((ob) =>
+        ob.direction === direction && !ob.invalidated && !ob.mitigated)
     : [];
   const hasExternalRange = externalDealingRange != null &&
     externalDealingRange.high.price > externalDealingRange.low.price;
@@ -666,12 +671,7 @@ export function evaluateInstitutionalSMC(
       if (selectedLifecycle) break;
     }
 
-    if (!selectedLifecycle && orderedCandidateObs.length &&
-        orderedCandidateObs.every((ob) => ob.mitigated)) {
-      // A mitigated OB can remain in the search set to preserve an already
-      // forming IDM→tap→confirmation lifecycle, but cannot start a fresh one.
-      blockedReasons.push("No valid sweep + displacement + FVG + structure Order Block.");
-    } else if (!rangeIsValid) {
+    if (!rangeIsValid) {
       blockedReasons.push("No confirmed external HTF dealing range for Premium/Discount validation.");
     } else if (!sawIdmCandidate) {
       blockedReasons.push("No confirmed inducement swing in the required Premium/Discount array.");
