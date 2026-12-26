@@ -1,6 +1,6 @@
 import type { BiasDirection, Candle, Direction, Mode, Timeframe } from "./types";
 import { findSwings } from "./liquidity";
-import { detectCHoCH } from "./choch";
+import { detectCHoCH, findLatestBreak } from "./choch";
 
 export interface BiasResult {
   /** The tradable direction after counter-trend resolution. */
@@ -47,27 +47,11 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
 
   // Latest confirmed bullish BOS: a bullish BODY close above the swing high wick
   // (nothing left blocking it — a wick through the level is a sweep, not a break).
-  let bullBos: { at: number; level: number } | null = null;
-  for (const h of highs) {
-    const level = candles[h].high;
-    for (let i = h + 2; i < candles.length; i++) {
-      if (candles[i].close > candles[i].open && candles[i].close > level) {
-        if (!bullBos || i > bullBos.at) bullBos = { at: i, level };
-        break;
-      }
-    }
-  }
+  const bullBreak = findLatestBreak(candles, highs, "LONG");
+  const bullBos = bullBreak ? { at: bullBreak.at, level: candles[bullBreak.swing].high } : null;
   // Latest confirmed bearish BOS: a bearish BODY close below the swing low wick.
-  let bearBos: { at: number; level: number } | null = null;
-  for (const l of lows) {
-    const level = candles[l].low;
-    for (let i = l + 2; i < candles.length; i++) {
-      if (candles[i].close < candles[i].open && candles[i].close < level) {
-        if (!bearBos || i > bearBos.at) bearBos = { at: i, level };
-        break;
-      }
-    }
-  }
+  const bearBreak = findLatestBreak(candles, lows, "SHORT");
+  const bearBos = bearBreak ? { at: bearBreak.at, level: candles[bearBreak.swing].low } : null;
 
   if (!bullBos && !bearBos) return { dir: "RANGING", reason: `${tag}ranging — no confirmed break of structure` };
 
