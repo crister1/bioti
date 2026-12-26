@@ -19,7 +19,8 @@ export const STAGE1_MIN_HTF_BARS = 30;
 export const STAGE1_ATR_MULTIPLIER = 1.5;
 
 const timeframeTtlMs = (timeframe: string, symbol?: string) => {
-  if (symbol?.toUpperCase().replace(/[^A-Z0-9]/g, "").startsWith("BTC")) return 15_000;
+  const normalized = symbol?.toUpperCase().replace(/[^A-Z0-9]/g, "") ?? "";
+  if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) return 15_000;
   if (timeframe === "M1" || timeframe === "M5") return 20_000;
   if (timeframe === "M15" || timeframe === "M30" || timeframe === "1H") return 120_000;
   if (timeframe === "4H" || timeframe === "1D") return 600_000;
@@ -290,7 +291,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Shadow mode is the default: record would-discard decisions but never hide a
         // valid Core SMC opportunity until the screen has been empirically validated.
-        if (!stage1.pass && opts.stage1Mode === "filter") {
+        if (!stage1.pass && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) === "filter") {
           share(false);
           continue;
         }
