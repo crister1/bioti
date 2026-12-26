@@ -7,7 +7,7 @@ export const CONFLUENCE_THRESHOLD = 35;
 
 export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
   const modules: ConfluenceModule[] = [
-    { key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: params.coreSMCValid, points: params.coreSMCValid ? 35 : 0, detail: params.coreSMCValid ? "6/6 rules passing" : "6-rule verification failed" },
+    { key: "CORE_SMC", label: "Core SMC Engine (Anchor)", max: 35, passed: params.coreSMCValid, points: params.coreSMCValid ? 35 : 0, detail: params.coreSMCValid ? "Core SMC qualification passed · 35/35" : "Core SMC qualification failed · below 35/35" },
     { key: "SUPPLY_DEMAND", label: "Volume-Backed S&D Wick Zone", max: 20, passed: params.sdVolumeBacked, points: params.sdVolumeBacked ? 20 : 0, detail: params.sdVolumeBacked ? "Zone aligns with HVN / positive delta" : "Not aligned with HVN" },
     { key: "CRT", label: "CRT Volatility Recovery", max: 15, passed: params.crtVelocity, points: params.crtVelocity ? 15 : 0, detail: params.crtVelocity ? "Recovery candle ≥1.5× 20MA volume" : "No velocity recovery" },
     { key: "BREAKOUT_RETEST", label: "Structural Breakout & Retest", max: 15, passed: params.breakoutRetest, points: params.breakoutRetest ? 15 : 0, detail: params.breakoutRetest ? "CHoCH flip line retested" : "No confirmed retest" },
