@@ -66,6 +66,11 @@ function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: nu
   return false;
 }
 
+export interface PipelineProfileDiagnostics {
+  stageMs: Record<string, number>;
+  stageCalls: Record<string, number>;
+}
+
 export interface ProcessInput {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -106,6 +111,8 @@ export interface ProcessInput {
   formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
+  /** Optional forensic timings. Never read by strategy decisions. */
+  profileDiagnostics?: PipelineProfileDiagnostics;
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -179,7 +186,15 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
 
 function runPipeline(input: ProcessInput): AnalysisResult {
   const { symbol, matrix, mode, ltfCandles } = input;
-  const aggregated = buildTimeframeViews(matrix, ltfCandles);
+  const measure = <T>(name: string, fn: () => T): T => {
+    const diagnostics = input.profileDiagnostics;
+    if (!diagnostics) return fn();
+    const started = performance.now();
+    diagnostics.stageCalls[name] = (diagnostics.stageCalls[name] ?? 0) + 1;
+    try { return fn(); }
+    finally { diagnostics.stageMs[name] = (diagnostics.stageMs[name] ?? 0) + performance.now() - started; }
+  };
+  const aggregated = measure("timeframeViews", () => buildTimeframeViews(matrix, ltfCandles));
   // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
   // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
   const views = {
@@ -191,7 +206,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const atr14 = atr(ltfCandles, 14);
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
-  const bias = resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf });
+  const bias = measure("bias", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }));
   // A forced direction never rewrites the bias read — it only decides which side we build.
   const direction = input.forcedDirection ?? bias.direction;
   const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
@@ -201,10 +216,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  const matrixPd = resolveMatrixPD(matrix.name, last.close, tfMap);
+  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
-    const r = runPDArrayEngine(c.slice(-500));
+    const r = measure("pdArrayEngine", () => runPDArrayEngine(c.slice(-500)));
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
@@ -214,13 +229,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = atr(ck, 14);
 
-  const pools = buildLiquidityPools(ck);
+  const pools = measure("liquidityPools", () => buildLiquidityPools(ck));
 
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const extremePoi = buildPOI(extremeSrc, direction);
-  const decisionalPoi = buildPOI(views.mtf, direction);
+  const extremePoi = measure("buildPOI", () => buildPOI(extremeSrc, direction));
+  const decisionalPoi = measure("buildPOI", () => buildPOI(views.mtf, direction));
   // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
   // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
   const mtfAligned = bias.mtfBias === direction;
@@ -237,12 +252,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = validateProtectedLevels(views.mtf);
-  const extLevels = validateProtectedLevels(extremeSrc);
-  const decS1 = decisionalEligible ? evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction) : null;
-  const extS1 = evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction);
-  const extZone = latestZone(extremeSrc, direction);
-  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction);
+  const decLevels = measure("protectedLevels", () => validateProtectedLevels(views.mtf));
+  const extLevels = measure("protectedLevels", () => validateProtectedLevels(extremeSrc));
+  const decS1 = decisionalEligible ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction)) : null;
+  const extS1 = measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
+  const extZone = measure("latestZone", () => latestZone(extremeSrc, direction));
+  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
   const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
   const poiTrack: POITrack = decReady ? "DECISIONAL" : extReady ? "EXTREME" : decisionalEligible ? "DECISIONAL" : "EXTREME";
@@ -280,11 +295,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = detectLiquiditySweep(ck, direction);
-  const choch = detectCHoCH(ltfCandles, direction, mode);
+  const sweep = measure("liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
-  const latestChoch = detectLatestCHoCH(ltfCandles, mode);
+  const latestChoch = measure("latestChoch", () => detectLatestCHoCH(ltfCandles, mode));
   const opposingChochLive =
     !directionForced &&
     latestChoch.valid &&
@@ -364,7 +379,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
-  const pd = matrixPd?.pd ?? runPDArrayEngine(fibSource.slice(-500));
+  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
