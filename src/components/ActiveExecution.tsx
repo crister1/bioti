@@ -123,7 +123,7 @@ export function ActiveExecution({
       <div className="mt-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
         <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
           <span>Scanner diagnostics</span>
-          <span>{queueStats.inFlight} active · {queueStats.queueDepth} queued</span>
+          <span>{queueStats.inFlight} active · peak {queueStats.maxInFlightObserved}/{5} · {queueStats.queueDepth} queued</span>
         </div>
         <div className="mt-1 grid grid-cols-3 gap-2 text-[10px] tabular-nums">
           <div><span className="text-muted-foreground">Avg queue</span><div className="font-semibold">{avgQueueWait} ms</div></div>
@@ -132,6 +132,7 @@ export function ActiveExecution({
           <div><span className="text-muted-foreground">Requests</span><div className="font-semibold">{queueStats.requestsCompleted.toLocaleString()}/{queueStats.requestsStarted.toLocaleString()}</div></div>
           <div><span className="text-muted-foreground">Failures</span><div className="font-semibold">{queueStats.requestsFailed}</div></div>
           <div><span className="text-muted-foreground">Max queue</span><div className="font-semibold">{queueStats.maxQueueDepth}</div></div>
+          <div><span className="text-muted-foreground">Peak active</span><div className="font-semibold">{queueStats.maxInFlightObserved}/5</div></div>
         </div>
       </div>
 
