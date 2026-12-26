@@ -270,7 +270,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       matrix,
       mode,
       ltfCandles: slice,
-      mtfCandles: closeAtCutoff(opts.mtfCandles),
+      mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
       htfCandles: closeAtCutoff(opts.htfCandles, cutoff),
       crossHierarchy,
       btc: opts.btc
