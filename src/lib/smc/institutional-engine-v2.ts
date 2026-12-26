@@ -76,8 +76,21 @@ export function evaluateRestingLimitLifecycle(candles: Candle[], direction: Dire
   return { status: "ARMED" };
 }
 
+export interface InstitutionalExecutionOrderBlock {
+  direction: Direction;
+  high: number;
+  low: number;
+  ts: number;
+  index: number;
+  confirmationTs: number;
+}
+
 export interface InstitutionalTradePlan {
   direction: Direction;
+  /** Original HTF POI; never replaced by the execution-timeframe block. */
+  ob: InstitutionalOrderBlock;
+  /** Fresh post-tap LTF execution block used only to price the resting entry. */
+  executionOb: InstitutionalExecutionOrderBlock;
   entry: number;
   stopLoss: number;
   tp1: number;
@@ -86,7 +99,6 @@ export interface InstitutionalTradePlan {
   tp2Ts: number;
   riskReward: number;
   entryTs: number;
-  ob: InstitutionalOrderBlock;
   inducement: { level: number; sweptTs: number; pivotTs: number };
   /** Exact external-liquidity sweep that formed this OB's displacement leg. */
   sweptLiquidity: InstitutionalSweep;
@@ -194,7 +206,12 @@ function lastOpposingCandle(candles: Candle[], endIndex: number, direction: Dire
   return -1;
 }
 
-function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Direction, radius: number): Candle | null {
+function confirmedLtfShift(
+  candles: Candle[],
+  fromTs: number,
+  direction: Direction,
+  radius: number,
+): { confirmation: Candle; executionOb: InstitutionalExecutionOrderBlock } | null {
   const start = candles.findIndex((c) => c.ts >= fromTs);
   if (start < 0) return null;
   for (let i = Math.max(start + 1, 1); i < candles.length; i++) {
@@ -209,7 +226,24 @@ function confirmedLtfShift(candles: Candle[], fromTs: number, direction: Directi
       if (direction === "LONG" && kind === "HIGH" && c.close > candles[p].high) structureBreak = true;
       if (direction === "SHORT" && kind === "LOW" && c.close < candles[p].low) structureBreak = true;
     }
-    if (engulfing || structureBreak) return c;
+    if (!engulfing && !structureBreak) continue;
+
+    // The execution OB must be a new opposing candle formed after the HTF POI
+    // tap and before this closed-candle LTF shift. The HTF POI remains untouched.
+    const originIndex = lastOpposingCandle(candles, i, direction, start);
+    if (originIndex < start) continue;
+    const origin = candles[originIndex];
+    return {
+      confirmation: c,
+      executionOb: {
+        direction,
+        high: origin.high,
+        low: origin.low,
+        ts: origin.ts,
+        index: originIndex,
+        confirmationTs: c.ts,
+      },
+    };
   }
   return null;
 }
@@ -648,14 +682,15 @@ export function evaluateInstitutionalSMC(
       const { idm, swept, tap } = selectedLifecycle;
       inducement = { level: idm.price, pivotTs: idm.ts, sweptTs: swept.ts };
       poiTapTs = tap.ts;
-      const confirmation = confirmedLtfShift(execution, tap.ts, direction, radius);
-      if (!confirmation) blockedReasons.push("No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.");
-      else if (config.enforceKillzones && !inKillzone(confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
+      const ltfExecution = confirmedLtfShift(execution, tap.ts, direction, radius);
+      if (!ltfExecution) blockedReasons.push("No post-tap LTF execution Order Block and confirmed CHoCH / engulfing shift.");
+      else if (config.enforceKillzones && !inKillzone(ltfExecution.confirmation.ts, config.candleDurationMs)) blockedReasons.push("Entry confirmation is outside the London / New York UTC killzones.");
       else {
+        const { confirmation, executionOb } = ltfExecution;
         ltfConfirmationTs = confirmation.ts;
-        // Confirmation arms a resting OB-midpoint limit; it is not a market fill.
-        // Risk, premium/discount qualification and 3R are measured from this limit.
-        const entry = (activeOb.high + activeOb.low) / 2;
+        // The LTF execution OB prices the resting limit. The original HTF OB
+        // remains the POI for IDM, sweep, tap, provenance and chart display.
+        const entry = (executionOb.high + executionOb.low) / 2;
         // Stop risk belongs beyond the exact external-liquidity wick that
         // anchored this OB's displacement leg, not at the OB boundary.
         const sweptLiquidity = sweeps.find((sweep) =>
@@ -695,7 +730,7 @@ export function evaluateInstitutionalSMC(
             // evaluation. This keeps live streaming and historical replay causal:
             // confirmation arms the limit; only a later candle can fill it.
             const confirmationIndex = execution.findIndex((c) => c.ts === confirmation.ts);
-            const lifecycle = evaluateRestingLimitLifecycle(confirmationIndex >= 0 ? execution.slice(confirmationIndex + 1) : [], direction, entry, stopLoss, activeOb.high, activeOb.low);
+            const lifecycle = evaluateRestingLimitLifecycle(confirmationIndex >= 0 ? execution.slice(confirmationIndex + 1) : [], direction, entry, stopLoss, executionOb.high, executionOb.low);
             if (lifecycle.status === "CANCELLED") {
               blockedReasons.push(lifecycle.reason ?? "Resting order cancelled.");
             } else {
@@ -706,6 +741,7 @@ export function evaluateInstitutionalSMC(
                 riskReward: rr,
                 entryTs: confirmation.ts,
                 ob: activeOb,
+                executionOb,
                 inducement: { level: idm.price, sweptTs: swept.ts, pivotTs: idm.ts },
                 sweptLiquidity,
                 executionStatus: lifecycle.status === "FILLED" ? "FILLED" : "ARMED",
