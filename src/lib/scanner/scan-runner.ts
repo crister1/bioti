@@ -196,7 +196,8 @@ async function monitor(onlyPreEntry = false) {
       const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
       const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
       if (deepL.length < 60 || deepM.length < 2 || deepH.length < 2) continue;
-      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc, assetType: s.assetType });
+      const deepBtc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
         await dropSetup(s);
