@@ -1,6 +1,13 @@
 name: Backtester forensic tests
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/lib/smc/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/backtester-forensics.yml"
   pull_request:
     paths:
       - "src/lib/smc/**"
