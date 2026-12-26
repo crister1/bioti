@@ -544,7 +544,6 @@ function ChartPage() {
 
       // Request up to 30 days of provider-native candles. Warm-up bars, when available,
       // are part of this same window; no synthetic candles or extra history are added.
-      const backtestHistoryLimit = (tf: keyof typeof TIMEFRAME_MINUTES) => historyLimit(tf);
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch the same 30-day native window independently for LTF, MTF and HTF.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
