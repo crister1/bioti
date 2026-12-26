@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "@/lib/smc/types";
-import { createRateSafeOhlcvFetcher, getOhlcvDiagnostics, OHLCV_MAX_IN_FLIGHT, OHLCV_MIN_START_GAP_MS, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
+import { createRateSafeOhlcvFetcher, getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest, OHLCV_MAX_IN_FLIGHT, OHLCV_MIN_START_GAP_MS, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
 import { isTransientOhlcvError } from "./orchestrator";
 
 const candle: Candle = { ts: 1_700_000_000_000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 };
@@ -94,5 +94,16 @@ describe("OHLCV queue capacity", () => {
   it("uses a cautious five-request cap without relaxing provider start spacing", () => {
     expect(OHLCV_MAX_IN_FLIGHT).toBe(5);
     expect(OHLCV_MIN_START_GAP_MS).toBe(175);
+  });
+});
+
+describe("scanner-local cache diagnostic accounting", () => {
+  it("includes per-scan cache reuse and in-flight joins in global diagnostics", () => {
+    const before = getOhlcvDiagnostics();
+    recordScannerCacheHit();
+    recordScannerCoalescedRequest();
+    const after = getOhlcvDiagnostics();
+    expect(after.cacheHits - before.cacheHits).toBe(1);
+    expect(after.coalescedRequests - before.coalescedRequests).toBe(1);
   });
 });

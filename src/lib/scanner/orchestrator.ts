@@ -9,7 +9,7 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { getOhlcvDiagnostics } from "./ohlcv-rate-safe";
+import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
 export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
@@ -112,8 +112,12 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
     const key = `${args.data.symbol}|${args.data.assetType}|${args.data.pythSymbol ?? ""}|${args.data.timeframe}|${args.data.limit}`;
     const hit = fresh.get(key);
     const ttlMs = timeframeTtlMs(args.data.timeframe, args.data.symbol);
-    if (hit && Date.now() - hit.at < ttlMs) return Promise.resolve({ candles: hit.candles });
+    if (hit && Date.now() - hit.at < ttlMs) {
+      recordScannerCacheHit();
+      return Promise.resolve({ candles: hit.candles });
+    }
     let p = inflight.get(key);
+    if (p) recordScannerCoalescedRequest();
     if (!p) {
       calls.n++;
       p = fetchOhlcv(args)
