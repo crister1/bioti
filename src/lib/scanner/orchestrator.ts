@@ -1,67 +1,20 @@
 /**
  * Scanner orchestration layer.
  *
- * Streams V2-authorized setups as soon as each pair passes validation — it never waits for the
+ * Streams validated setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
- * 60-point Core SMC authorization score is consumed as-is; historical backtest results are informational only.
+ * 75-point confluence) is consumed as-is and never modified here.
  */
-import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 
-export const CONFLUENCE_MIN = 60;
+export const CONFLUENCE_MIN = 75;
+export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
 
-const TIMEFRAME_MS: Record<string, number> = {
-  M1: 60_000, M5: 300_000, M15: 900_000, M30: 1_800_000,
-  "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000,
-};
-const HISTORY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-
-/** Native candle count covering 30 days plus boundary candles for closed-bar filtering. */
-export function scannerHistoryLimit(timeframe: string): number {
-  const interval = TIMEFRAME_MS[timeframe];
-  if (!interval) throw new Error(`Unsupported scanner timeframe: ${timeframe}`);
-  return Math.ceil(HISTORY_WINDOW_MS / interval) + 2;
-}
-
-/** Stable identity of the physical OB, deliberately independent of matrix and mode.
- * The same HTF order block must not be consumed again by another matrix/mode.
- */
-export function buildSharedScanCacheKey(input: {
-  symbol: string;
-  assetType: string;
-  pythSymbol?: string;
-  matrix: string;
-  mode: Mode;
-}): string {
-  // Provider identity is part of the cache identity: identical ticker text can
-  // resolve to different instruments/feeds across asset types and providers.
-  return JSON.stringify([input.symbol, input.assetType, input.pythSymbol ?? null, input.matrix, input.mode]);
-}
-
-export function buildPoiConsumptionKey(input: {
-  symbol: string;
-  direction: string;
-  poiOrigin?: string;
-  poiTs: number;
-  poiHigh: number;
-  poiLow: number;
-}): string {
-  return [
-    input.symbol,
-    input.direction,
-    input.poiOrigin ?? "HTF",
-    input.poiTs,
-    input.poiHigh,
-    input.poiLow,
-  ].join("|");
-}
-
 export interface ValidatedSetup {
   setupKey: string;
-  /** Stable identity of the exact institutional OB authorizing this setup. */
-  poiKey: string;
   symbol: string;
   assetType: string;
   pythSymbol?: string;
@@ -77,8 +30,9 @@ export interface ValidatedSetup {
   tp2: number;
   rr: number;
   at: number;
-  /** V2 emits only setups with a confirmed closed-candle CHoCH. */
-  phase?: "CONFIRMED";
+  /** 3-Bar SCOB lifecycle: Pre-Entry → Confirmed, or ❌ ⚠️ CANCELLED TRADE (held 120 s). */
+  phase?: "PRE_ENTRY" | "CONFIRMED" | "CANCELLED";
+  cancelledAt?: number;
 }
 
 export interface ScanMetrics {
@@ -115,13 +69,7 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
   const fresh = new Map<string, { at: number; candles: Candle[] }>();
   const inflight = new Map<string, Promise<{ candles: Candle[] }>>();
   return (args) => {
-    const key = JSON.stringify([
-      args.data.symbol,
-      args.data.assetType,
-      args.data.pythSymbol ?? null,
-      args.data.timeframe,
-      args.data.limit,
-    ]);
+    const key = `${args.data.symbol}|${args.data.timeframe}|${args.data.limit}`;
     const hit = fresh.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve({ candles: hit.candles });
     let p = inflight.get(key);
@@ -192,7 +140,7 @@ export interface ScanOptions {
 
 
 /**
- * Async generator: yields each setup as soon as V2 confirms institutional authorization.
+ * Async generator: yields each validated setup the instant it clears the backtest gate.
  */
 export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent> {
   const { pairs, mode, volumeMultiplier } = opts;
@@ -226,20 +174,14 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
-      const cacheKey = buildSharedScanCacheKey({
-        symbol: asset.symbol,
-        assetType: asset.type,
-        pythSymbol: asset.pythSymbol,
-        matrix: matrix.name,
-        mode,
-      });
+      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}`;
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.
         if (opts.shared) {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
-            if (hit.found && hit.setup?.poiKey) {
+            if (hit.found && hit.setup) {
               metrics.setupsEmitted++;
               if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
               push({ type: "setup", metrics: snapshot(), setup: hit.setup });
@@ -247,14 +189,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             continue;
           }
         }
-                metrics.apiCalls = apiCalls.n;
-        const ltfLimit = scannerHistoryLimit(matrix.ltf);
-        const mtfLimit = scannerHistoryLimit(matrix.mtf);
-        const htfLimit = scannerHistoryLimit(matrix.htf);
+        metrics.apiCalls = apiCalls.n;
         const [ltf, mtf, htf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: ltfLimit } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: mtfLimit } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: htfLimit } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 800 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } })),
+          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } })),
         ]);
 
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
@@ -264,12 +203,14 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         const now = Date.now();
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        // Do not impose a scanner-only minimum history threshold. The institutional
-        // engine validates confirmed pivots, sweeps, and chronology from the candles
-        // actually supplied; insufficient structure naturally produces no setup.
+        if (l.length < 60) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: ltfLimit, inter: mtfLimit, macro: htfLimit }).catch(() => undefined) : undefined;
+        // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
+        const rawLast = ltf.candles.at(-1);
+        const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
+
+        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         const analysis = processSMCStream({
           btc,
           symbol: asset.symbol,
@@ -279,15 +220,16 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           mtfCandles: m,
           htfCandles: h,
           volumeMultiplier,
+          formingCandle,
           assetType: asset.type,
         });
-                // Core SMC is the sole confluence gate; never emit setups awaiting an LTF execution trigger.
-        if (!analysis.confluence.triggered || analysis.ltfTrigger === "NONE") { share(false); continue; }
+        if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
-        // Emit immediately after V2 authorization. Historical backtesting is
-        // intentionally deferred to the monitor so a CPU-heavy diagnostic pass
-        // cannot delay or effectively hide an otherwise valid live setup.
-        const winRate = 0;
+        // Same mode, same matrix, same candles — the existing backtester, untouched.
+        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
+        const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
+        if (winRate < WIN_RATE_MIN) { share(false); continue; }
+
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
         const setup: ValidatedSetup = {
@@ -295,7 +237,6 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // separate cards — without this the two modes overwrote each other's row,
           // which is why Active Execution ignored the selected mode.
           setupKey: `${asset.symbol}|${matrix.name}|${mode}`,
-          poiKey: buildPoiConsumptionKey({ symbol: asset.symbol, direction: analysis.direction, poiOrigin: analysis.poiOrigin, poiTs: analysis.poi.ob.ts, poiHigh: analysis.poi.ob.high, poiLow: analysis.poi.ob.low }),
           symbol: asset.symbol,
           assetType: asset.type,
           pythSymbol: asset.pythSymbol,
@@ -311,7 +252,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           tp2: analysis.tp2,
           rr: analysis.rr.rr,
           at: Date.now(),
-          phase: "CONFIRMED",
+          phase: analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY" ? "PRE_ENTRY" : "CONFIRMED",
         };
         share(true, setup);
         push({ type: "setup", metrics: snapshot(), setup });

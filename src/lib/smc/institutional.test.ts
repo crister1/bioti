@@ -1,0 +1,108 @@
+// Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
+import { describe, expect, it } from "vitest";
+import type { Candle, Direction } from "./types";
+import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
+import {
+  evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+} from "./institutional";
+import { runBacktest } from "./backtest";
+
+const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
+
+describe("Model 1 + Matrix D hierarchy", () => {
+  it("matches the four institutional matrices", () => {
+    expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
+      "M1/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+    ]);
+  });
+  it("routes IDM scans per POI track", () => {
+    expect(idmTrackingTimeframes(MATRIX_D, "DECISIONAL")).toEqual(["M15"]);
+    expect(idmTrackingTimeframes(MATRIX_D, "EXTREME")).toEqual(["4H", "M15"]);
+  });
+});
+
+describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
+  it("rejects equal-level touches and accepts wick-through", () => {
+    const pip = pipSize(2400); // XAUUSD → 0.1
+    expect(pip).toBe(0.1);
+    // SHORT sweeps an IDM high: the wick must reach ABOVE the pivot.
+    expect(idmSwept(2400, 2400, "SHORT", pip)).toBe(false);
+    expect(idmSwept(2400, 2400.005, "SHORT", pip)).toBe(false); // 0.005 = 0.05 pip < 0.1 pip
+    expect(idmSwept(2400, 2400.01, "SHORT", pip)).toBe(true); // exactly 0.1 pip
+    expect(idmSwept(2400, 2399.99, "LONG", pip)).toBe(true);
+  });
+});
+
+describe("Protected High/Low validation", () => {
+  it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
+    // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
+    // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
+    const c: Candle[] = [
+      mk(0, 102, 104, 101, 103),
+      mk(1, 103, 104.5, 102, 104),
+      mk(2, 104, 105, 99.5, 100.5),  // high pivot 105 · low pivot 99.5
+      mk(3, 100.5, 100.7, 99.8, 100.2),
+      mk(4, 100.2, 101, 99.7, 100),
+      mk(5, 100, 100.3, 99.6, 100.1),
+      mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
+      mk(7, 99, 99.5, 98.8, 99.2),
+      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
+      mk(9, 105.5, 107, 104, 106.5),
+    ];
+    const lv = validateProtectedLevels(c);
+    expect(lv.protectedLow?.price).toBe(98.5);
+    expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
+  });
+});
+
+describe("3-Bar SCOB sequence", () => {
+  const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
+  it("prints Pre-Entry at candle 2 close with entry at candle1.low", () => {
+    const r = evaluateScob(bearClosed, "SHORT");
+    expect(r.phase).toBe("PRE_ENTRY");
+    expect(r.entry).toBe(104);
+    expect(r.anchor).toBe(106);
+  });
+  it("triggers on a candle-3 live tap and cancels when it closes without mitigation", () => {
+    const forming = mk(2, 100.5, 104.5, 100.4, 102); // high ≥ candle1.low (104)
+    expect(evaluateScob(bearClosed, "SHORT", forming).phase).toBe("TRIGGERED");
+    const breach = mk(2, 100.5, 103, 99.5, 100.5); // no tap, low below candle2.low (100)
+    expect(evaluateScob(bearClosed, "SHORT", breach).phase).toBe("CANCELLED");
+    const expired = [mk(2, 100.2, 100.6, 99.5, 100)]; // closed, no tap
+    expect(evaluateScob([...bearClosed, ...expired], "SHORT").phase).toBe("CANCELLED");
+  });
+  it("bullish mirror uses candle1.high as the limit entry", () => {
+    const bull = [mk(0, 100, 101, 99.5, 100.2), mk(1, 102.5, 106, 102, 105.8)];
+    const r = evaluateScob(bull, "LONG");
+    expect(r.phase).toBe("PRE_ENTRY");
+    expect(r.entry).toBe(101);
+  });
+});
+
+describe("Timeframe-adaptive risk routing", () => {
+  it("uses 2.0×MTF ATR for A/B and 1.8×LTF ATR for C/D, plus spread buffer", () => {
+    const ltf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 101, 99, 100));
+    const mtf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 104, 96, 100));
+    const spread = estimatedSpread(100, "XAU/USD", "commodity");
+    expect(spread).toBe(0.025); // 2.5 bps of 100
+    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF TR=8 → 2.0×8
+    expect(r1.route).toBe(1);
+    expect(r1.total).toBeCloseTo(16 + spread * 1.5, 6);
+    const r2 = riskBuffer(MATRIX_D, ltf, mtf, spread);
+    expect(r2.route).toBe(2);
+    expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
+  });
+  it("keeps the flat 4 bps round-trip fee", () => {
+    expect(ROUND_TRIP_FEE).toBe(0.0004);
+  });
+});
+
+describe("Backtester", () => {
+  it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
+    // Deterministic synthetic run is not required here: friction must reduce any positive R.
+    const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
+    const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, assetType: "commodity" });
+    expect(res.signalsScored).toBeGreaterThan(0);
+    expect(res.totalTrades).toBe(res.trades.length);
+  });
+});

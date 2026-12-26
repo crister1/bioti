@@ -1,7 +1,0 @@
-- [ ] Gate stale POIs and require both entry-side and live-market Premium/Discount alignment.
-- [ ] Anchor confirmed CHoCH/SCOB entries, SL, targets, and R:R to LTF confirmation levels.
-- [ ] Start fills after the signal candle and use TP2 as the only pre-fill runner barrier.
-- [ ] Memoize stable MTF/HTF structure and PD-array calculations during backtests.
-- [ ] Run only the selected backtest mode on demand and retain results by mode.
-- [ ] Show the active LTF trigger and entry source in Analysis and Chart without layout/style changes.
-- [ ] Add focused regression tests and run `bunx vitest run src/lib/smc/institutional.test.ts`.

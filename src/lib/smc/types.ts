@@ -54,8 +54,6 @@ export interface POI {
   status: POIStatus;
   label: "Protected Low" | "Protected High" | "Inducement";
   inducementPrice?: number;
-  /** Timestamp of the standard internal IDM pivot, retained across HTF→MTF/LTF feeds. */
-  inducementTs?: number;
 }
 
 export interface CHoCHResult {
@@ -104,60 +102,19 @@ export type TradeStatus =
   | "Setup Spoiled"
   | "Dormant";
 
-export interface SetupQuality {
-  grade: "A_PLUS" | "A" | "B" | "C" | "BLOCKED";
-  status: "READY" | "FORMING" | "BLOCKED";
-  score: number;
-  passedModules: number;
-  totalModules: number;
-  coreValid: boolean;
-  poiValid: boolean;
-  ltfConfirmed: boolean;
-  confluenceQualified: boolean;
-  reasons: string[];
-}
-
-export interface MarketRegime {
-  regime: "TRENDING" | "RANGING" | "TRANSITIONAL" | "UNKNOWN";
-  direction: Direction | null;
-  volatility: "EXPANDING" | "NORMAL" | "CONTRACTING" | "UNKNOWN";
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  efficiencyRatio: number | null;
-  volatilityRatio: number | null;
-  htfBias: BiasDirection;
-  mtfBias: BiasDirection;
-  htfSamples: number;
-  mtfSamples: number;
-  reason: string;
-}
-
 export interface AnalysisResult {
   symbol: string;
   matrix: TimeframeMatrix;
   mode: Mode;
-  direction: BiasDirection;
+  direction: Direction;
   currentPrice: number;
-  /** Confirmed protected range used by the Premium/Discount calculation. */
-  dealingRange?: { high: number; low: number; equilibrium: number; inOTE?: boolean };
   atr14: number;
-  /** ATR basis used by the matrix-routed stop buffer and stop-geometry validation. */
-  stopAtr14?: number;
-  stopAtrTimeframe?: Timeframe;
   entryAggressive: number; // Layer A — FVG 0.5
   entryConservative: number; // Layer B — OB 0.5
   stopLoss: number;
-  inducement: { price: number; state: "pending" | "swept" | "no IDM" };
+  inducement: { price: number; state: "pending" | "swept" };
   tp1: number;
   tp2: number;
-  /** Target provenance so a distant fallback cannot masquerade as a liquidity objective. */
-  targetAudit?: {
-    tp1Source: "INTERNAL_SCALE" | "OPPOSING_INTERNAL_FVG" | "TWO_R_FALLBACK";
-    tp2Source: "PULLBACK_ORIGIN_SWING" | "UNSWEPT_LIQUIDITY" | "DEALING_RANGE" | "STRUCTURAL_SWING" | "ATR_FALLBACK" | "NO_VALID_TARGET";
-    targetTimeframe: Timeframe;
-    targetLiquidityTs?: number;
-    targetLiquidityPrice?: number;
-    availableOpposingPools: number;
-  };
   bsl: number;
   ssl: number;
   bslDistancePct: number;
@@ -180,75 +137,26 @@ export interface AnalysisResult {
     triggered: boolean;
   };
   rr: RRProfile;
-  /** Evidence-based rule completeness; not a calibrated probability. */
-  setupQuality: SetupQuality;
-  /** Contextual market regime; never used as a trade-direction or eligibility gate. */
-  marketRegime: MarketRegime;
-  /** Deprecated compatibility field; always zero. Use empiricalCalibration instead. */
   winRateProjection: number;
   criticalFilterFailed: boolean;
   failureReasons: string[];
   tradeStatus: TradeStatus;
   choch: CHoCHResult;
   poi: POI;
+  /** Set when the M15 hierarchy setup was replaced by the opposing M5 hierarchy setup. */
+  hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
-  setupModel?: "SETUP_1_INDUCED_OB" | "NONE";
-  setupState?: "AWAITING_LTF_CONFIRMATION" | "TRACKING" | "INVALIDATED" | "AUTHORIZED";
+  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
+  setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
-  ltfTrigger?: "CHOCH" | "NONE";
-  /** Exact selected POI source used for this signal. */
-  poiOrigin?: "HTF" | "MTF";
-  /** Actual directional liquidity sweep used by the pipeline. */
-  liquiditySweep?: {
-    swept: boolean;
-    timeframe?: Timeframe;
-    ts?: number;
-    price?: number;
-    level?: number;
-    index?: number;
-    preRaidMinor?: number;
-    /** Exact candle that produced the sweep; its timeframe is the detector's input timeframe. */
-    candle?: { ts: number; open: number; high: number; low: number; close: number };
-    message: string;
-  };
-  /** Raw MTF structure read, retained separately from the final tradable direction. */
-  mtfBias?: BiasDirection;
-  /** V2 Setup 1 IDM → sweep → subsequent POI-tap lifecycle. */
-  setup1Lifecycle?: {
-    idm?: number;
-    idmTf?: string;
-    idmTs?: number;
-    sweepTs?: number;
-    poiTapTs?: number;
-  };
-
+  ltfTrigger?: "CHOCH" | "SCOB" | "NONE";
+  scob?: { phase: "NONE" | "PRE_ENTRY" | "TRIGGERED" | "CANCELLED"; reason: string; entry?: number; anchor?: number; candle1Ts?: number };
   protectedLow?: number;
   protectedHigh?: number;
-  /** Diagnostic-only decomposition of the existing stop; does not affect execution prices. */
-  stopAudit?: {
-    anchorPrice: number;
-    anchorSource: "CHOCH_REFINED_STOP_CONSTRAINED_BY_POI" | "LTF_POI_REACTION_EXTREME" | "LTF_LAST_POI_TAP" | "NO_ACTIVE_POI_TAP" | "POI_BOUNDARY" | "PROTECTED_SWING" | "LTF_RESPECTED_SR" | "NO_QUALIFIED_LTF_SR" | "OB_RELATIVE_LIQUIDITY_SWEEP";
-    atrBuffer: number;
-    spreadBuffer: number;
-    totalBuffer: number;
-    protectedLevel?: number;
-    protectedLevelTs?: number;
-    protectedLevelIndex?: number;
-    protectedLevelAgeBars?: number;
-    protectedLevelTimeframe?: string;
-    poiOriginTs?: number;
-    protectedLevelAfterPoi?: boolean;
-    protectedLevelDistanceFromPoi?: number;
-    protectedLevelDistanceFromEntry?: number;
-    stopBeyondProtectedLevel: boolean | null;
-    stopDistanceFromProtectedLevel?: number;
-  };
   /** Estimated bid/ask spread used for SL padding and backtest friction. */
   spread?: number;
   slRoute?: 1 | 2;
-  /** Authoritative closed-candle state-machine output used by Analysis and Chart. */
-  institutionalEngine?: import("./institutional-engine-v2").InstitutionalSMCResult;
 }

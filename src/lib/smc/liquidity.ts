@@ -11,45 +11,12 @@ export function findSwings(candles: Candle[]): { highs: number[]; lows: number[]
   return { highs, lows };
 }
 
-function pipSize(price: number): number {
-  if (!(price > 0) || !Number.isFinite(price)) return 0.0001;
-  return Math.pow(10, Math.floor(Math.log10(price)) - 4);
-}
-
-function wickSweeps(price: number, wick: number, direction: "ABOVE" | "BELOW"): boolean {
-  const tolerance = pipSize(price) * 0.1;
-  const epsilon = Number.EPSILON * Math.max(1, Math.abs(price), Math.abs(wick), tolerance) * 4;
-  return direction === "ABOVE"
-    ? wick - price >= tolerance - epsilon
-    : price - wick >= tolerance - epsilon;
-}
-
 export function buildLiquidityPools(candles: Candle[]): LiquidityPool[] {
   const { highs, lows } = findSwings(candles);
+  const currentClose = candles.at(-1)?.close ?? 0;
   const pools: LiquidityPool[] = [];
-
-  // A pool is swept iff ANY later wick crosses its price by the existing pip tolerance.
-  // The maximum later high / minimum later low are sufficient statistics for that test.
-  // Precomputing suffix extremes avoids allocating and scanning a new slice for every swing.
-  const suffixHigh = new Float64Array(candles.length + 1);
-  const suffixLow = new Float64Array(candles.length + 1);
-  suffixHigh[candles.length] = -Infinity;
-  suffixLow[candles.length] = Infinity;
-  for (let i = candles.length - 1; i >= 0; i--) {
-    suffixHigh[i] = Math.max(candles[i].high, suffixHigh[i + 1]);
-    suffixLow[i] = Math.min(candles[i].low, suffixLow[i + 1]);
-  }
-
-  for (const idx of highs) {
-    const price = candles[idx].high;
-    const swept = idx + 1 < candles.length && wickSweeps(price, suffixHigh[idx + 1], "ABOVE");
-    pools.push({ price, side: "BSL", ts: candles[idx].ts, swept });
-  }
-  for (const idx of lows) {
-    const price = candles[idx].low;
-    const swept = idx + 1 < candles.length && wickSweeps(price, suffixLow[idx + 1], "BELOW");
-    pools.push({ price, side: "SSL", ts: candles[idx].ts, swept });
-  }
+  for (const idx of highs) pools.push({ price: candles[idx].high, side: "BSL", ts: candles[idx].ts, swept: currentClose > candles[idx].high });
+  for (const idx of lows) pools.push({ price: candles[idx].low, side: "SSL", ts: candles[idx].ts, swept: currentClose < candles[idx].low });
   return pools;
 }
 
@@ -61,15 +28,6 @@ export function nearestTargetLiquidity(pools: LiquidityPool[], entry: number, di
 export function unsweptPoolsBeyondSL(pools: LiquidityPool[], sl: number, direction: Direction): LiquidityPool[] {
   if (direction === "LONG") return pools.filter((p) => p.side === "SSL" && !p.swept && p.price < sl);
   return pools.filter((p) => p.side === "BSL" && !p.swept && p.price > sl);
-}
-
-/** Stop-protection liquidity is deliberately sourced from the matrix HTF only. */
-export function unsweptHtfPoolsBeyondSL(
-  htfCandles: Candle[],
-  sl: number,
-  direction: Direction,
-): LiquidityPool[] {
-  return unsweptPoolsBeyondSL(buildLiquidityPools(htfCandles), sl, direction);
 }
 
 export function distancePct(from: number, to: number): number {

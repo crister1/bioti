@@ -146,6 +146,7 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
   let lastHigh: Pivot | null = null, lastLow: Pivot | null = null;
   let trend: "bull" | "bear" | null = null;
   let event: PDEngineResult["lastStructureEvent"] = null;
+  let anchorHigh: Pivot | null = null, anchorLow: Pivot | null = null;
   let pIdx = 0;
   const breaks: { index: number; dir: "bull" | "bear"; level: Pivot }[] = [];
 
@@ -160,28 +161,35 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
       trend = "bull";
       event = { kind, direction: "bull", index: i };
       breaks.push({ index: i, dir: "bull", level: lastHigh });
+      // leg low = lowest low between broken high and break candle
+      let lo = lastHigh.index;
+      for (let j = lastHigh.index; j <= i; j++) if (candles[j].low < candles[lo].low) lo = j;
+      anchorLow = { index: lo, price: candles[lo].low, kind: "low" };
+      anchorHigh = null;
       lastHigh = null;
     } else if (lastLow && lt(c.close, lastLow.price, eps) && c.close < c.open && i > lastLow.index) {
       const kind = trend === "bull" ? "MSS" : "BOS";
       trend = "bear";
       event = { kind, direction: "bear", index: i };
       breaks.push({ index: i, dir: "bear", level: lastLow });
+      let hi = lastLow.index;
+      for (let j = lastLow.index; j <= i; j++) if (candles[j].high > candles[hi].high) hi = j;
+      anchorHigh = { index: hi, price: candles[hi].high, kind: "high" };
+      anchorLow = null;
       lastLow = null;
     }
   }
 
-  // External dealing range: use the full supplied timeframe history, not the
-  // latest BOS leg or an internal swing pair. Callers pass the complete available
-  // HTF buffer (up to 30 days); this keeps PD anchored to external high/low.
+  // Complete the open side of the dealing range with the running leg extreme.
   const lastBreak = breaks[breaks.length - 1];
-  let externalHigh = -Infinity;
-  let externalLow = Infinity;
-  for (const candle of candles) {
-    if (candle.high > externalHigh) externalHigh = candle.high;
-    if (candle.low < externalLow) externalLow = candle.low;
+  const from = lastBreak ? Math.min(lastBreak.level.index, anchorLow?.index ?? anchorHigh?.index ?? 0) : 0;
+  let hiIdx = from, loIdx = from;
+  for (let j = from; j < candles.length; j++) {
+    if (candles[j].high > candles[hiIdx].high) hiIdx = j;
+    if (candles[j].low < candles[loIdx].low) loIdx = j;
   }
-  const H = externalHigh;
-  const L = externalLow;
+  const H = anchorHigh?.price ?? candles[hiIdx].high;
+  const L = anchorLow?.price ?? candles[loIdx].low;
   const span = H - L;
   const eq = r((H + L) / 2);
   const fib = span > eps ? Math.min(1.5, Math.max(-0.5, (last.close - L) / span)) : 0.5;

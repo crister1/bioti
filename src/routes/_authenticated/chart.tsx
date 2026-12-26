@@ -1,10 +1,7 @@
 import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
-import { alignNativeBacktestHistory } from "@/lib/smc/backtest-history";
-import { validateBacktestProviderStreams } from "@/lib/smc/backtest-provider";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
-import { SetupChecklist } from "@/components/SetupChecklist";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -12,6 +9,7 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import {
   ALL_MATRICES,
   MATRIX_C,
+  MATRIX_B,
   formatMatrix,
   processSMCStream,
   runBacktest,
@@ -21,11 +19,9 @@ import {
   clearLedger,
   mergeIntoLedger,
   statsFromTrades,
-  estimateEmpiricalWinProbability,
   type Candle,
   type Mode,
   type TimeframeMatrix,
-  type BacktestOptions,
 } from "@/lib/smc";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 
@@ -35,193 +31,76 @@ export const Route = createFileRoute("/_authenticated/chart")({
       { title: "Chart — BIÓTI" },
       { name: "description", content: "Live OHLCV with SMC overlays and 50k-candle backtest engine." },
       { property: "og:title", content: "Chart — BIÓTI" },
-      { property: "og:description", content: "Multi-timeframe charts with protected structure, BOS/CHoCH, Order Blocks and execution levels." },
+      { property: "og:description", content: "Multi-timeframe charts with OB, FVG, entries and backtest engine." },
     ],
   }),
   component: ChartPage,
 });
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
-type ChartTimeframe = "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
-const HISTORY_DAYS = 30;
-const TIMEFRAME_MINUTES: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
-/** Request up to 30 days of provider-native candles, plus two boundary bars only. */
-function historyLimit(tf: string): number {
-  const minutes = TIMEFRAME_MINUTES[tf];
-  if (!minutes) throw new Error(`Unsupported timeframe: ${tf}`);
-  return Math.ceil(HISTORY_DAYS * 24 * 60 / minutes) + 2;
-}
-
-const CHART_TIMEFRAMES: { value: ChartTimeframe; label: string }[] = [
-  { value: "M5", label: "5m" },
-  { value: "M15", label: "15m" },
-  { value: "M30", label: "30m" },
-  { value: "1H", label: "1h" },
-  { value: "4H", label: "4h" },
-  { value: "1D", label: "1D" },
-];
-
-function executeBacktestInWorker(options: BacktestOptions): { worker: Worker; result: Promise<ReturnType<typeof runBacktest>> } {
-  const worker = new Worker(new URL("../../lib/smc/backtest.worker.ts", import.meta.url), { type: "module" });
-  const result = new Promise<ReturnType<typeof runBacktest>>((resolve, reject) => {
-    worker.onmessage = (event: MessageEvent<{ result?: ReturnType<typeof runBacktest>; error?: string }>) => {
-      worker.terminate();
-      if (event.data.error) reject(new Error(event.data.error));
-      else if (event.data.result) resolve(event.data.result);
-      else reject(new Error("Backtest worker returned an empty response."));
-    };
-    worker.onerror = (event) => {
-      worker.terminate();
-      reject(new Error(event.message || "Backtest worker failed."));
-    };
-    try {
-      worker.postMessage({ options });
-    } catch (error) {
-      worker.terminate();
-      reject(error);
-    }
-  });
-  return { worker, result };
-}
-
-type ChartPriceLineOptions = {
-  price: number;
-  color: string;
-  lineWidth: 1;
-  lineStyle?: number;
-  title: string;
-  axisLabelVisible?: boolean;
-};
-
-type ChartMarker = {
-  time: number;
-  position: "aboveBar" | "belowBar";
-  color: string;
-  shape: "circle" | "square" | "arrowUp" | "arrowDown";
-  text: string;
-  size?: number;
-};
-
-type ChartMarkersHandle = {
-  setMarkers(markers: ChartMarker[]): void;
-  detach(): void;
-};
-
-type ChartSeriesHandle = {
-  setData(data: { time: number; open: number; high: number; low: number; close: number }[]): void;
-  createPriceLine(options: ChartPriceLineOptions): object;
-  removePriceLine(line: object): void;
-};
-
-type ChartHandle = {
-  remove(): void;
-  addSeries(definition: unknown, options: Record<string, unknown>): ChartSeriesHandle;
-  applyOptions(options: Record<string, unknown>): void;
-  timeScale(): { fitContent(): void; setVisibleLogicalRange(range: { from: number; to: number }): void };
-};
-
-function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const left = a[i];
-    const right = b[i];
-    if (left.ts !== right.ts || left.open !== right.open || left.high !== right.high ||
-      left.low !== right.low || left.close !== right.close || left.volume !== right.volume) return false;
-  }
-  return true;
-}
 
 function ChartPage() {
   const [asset, setAsset] = useState<MarketSymbol>(DEFAULT_ASSET);
   const symbol = asset.symbol;
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
-  // Display timeframe is independent from the selected strategy matrix.
-  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>("4H");
-  const [chartCandles, setChartCandles] = useState<Candle[]>([]);
-  const [chartSource, setChartSource] = useState<string>("");
   const [mode, setMode] = useState<Mode>("strict");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
+  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
+  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [lastUpdate, setLastUpdate] = useState<number>(0);
-  const [btRunning, setBtRunning] = useState(false);
-  const backtestWorkerRef = useRef<Worker | null>(null);
-  const exclusiveRef = useRef(false);
-  const liveLoadingRef = useRef(false);
-  const btcLoadPromiseRef = useRef<Promise<BTCCandles | undefined> | null>(null);
+  const [backtestSize, setBacktestSize] = useState(3000);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
 
-  useEffect(() => () => {
-    backtestWorkerRef.current?.terminate();
-    backtestWorkerRef.current = null;
-  }, []);
-
   const load = async () => {
-    // Backtest owns the provider while it is active; suppress live/manual refreshes.
-    if (exclusiveRef.current || liveLoadingRef.current) return;
-    liveLoadingRef.current = true;
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      // Match Analysis exactly: same native timeframe limits and concurrent stream snapshot.
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+        // Deep LTF history so the backtester has enough qualified setups to be meaningful.
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
       ]);
-      setCandles((previous) => sameCandleSeries(previous, res.candles) ? previous : res.candles);
-      setMtfCandles((previous) => sameCandleSeries(previous, mtfRes.candles) ? previous : mtfRes.candles);
-      setHtfCandles((previous) => sameCandleSeries(previous, htfRes.candles) ? previous : htfRes.candles);
+      setCandles(res.candles);
+      setMtfCandles(mtfRes.candles);
+      setHtfCandles(htfRes.candles);
       setSource(res.source);
-
-      // Reuse a matrix stream when it already matches the requested chart TF;
-      // otherwise fetch native candles for the display timeframe only.
-      const matchingStream = chartTimeframe === matrix.ltf
-        ? res
-        : chartTimeframe === matrix.mtf
-          ? mtfRes
-          : chartTimeframe === matrix.htf
-            ? htfRes
-            : null;
-      const displayRes = matchingStream ?? await fetchOhlcv({
-        data: { ...base, timeframe: chartTimeframe, limit: historyLimit(chartTimeframe) },
-      });
-      setChartCandles((previous) => sameCandleSeries(previous, displayRes.candles) ? previous : displayRes.candles);
-      setChartSource(displayRes.source);
-      setLastUpdate(Date.now());
+      if (matrix.ltf === "M15") {
+        const [m5, h4] = await Promise.all([
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
+        ]);
+        setCrossLtf(m5.candles);
+        setCrossHtf(h4.candles);
+      } else {
+        setCrossLtf([]);
+        setCrossHtf([]);
+      }
     } catch (e) {
       console.error(e);
     } finally {
-      liveLoadingRef.current = false;
       setLoading(false);
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type, chartTimeframe]);
+  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
 
   useEffect(() => {
     const id = setInterval(() => { void load(); }, 15000);
     return () => clearInterval(id);
     // eslint-disable-next-line
-  }, [symbol, matrix, asset.type, chartTimeframe]);
+  }, [symbol, matrix, asset.type]);
 
   const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => {
-      if (!alive || exclusiveRef.current || btcLoadPromiseRef.current) return;
-      const pending = loadBtcCandles(matrix, fetchOhlcv as never, { micro: historyLimit(matrix.ltf), inter: historyLimit(matrix.mtf), macro: historyLimit(matrix.htf) });
-      btcLoadPromiseRef.current = pending;
-      void pending.then((b) => { if (alive && b) setBtcCtx((previous) => previous && sameCandleSeries(previous.micro, b.micro) && sameCandleSeries(previous.inter, b.inter) && sameCandleSeries(previous.macro, b.macro) && previous.source === b.source ? previous : b); }).catch(() => {}).finally(() => {
-        if (btcLoadPromiseRef.current === pending) btcLoadPromiseRef.current = null;
-      });
-    };
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
@@ -234,269 +113,70 @@ function ChartPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
+    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
+      crossHierarchy: crossLtfClosed.length >= 60
+        ? {
+            matrix: MATRIX_B,
+            ltfCandles: crossLtfClosed,
+            mtfCandles: mtfClosed,
+            htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
+          }
+        : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, btcCtx]);
 
-  const chartApiRef = useRef<ChartHandle | null>(null);
-  const candleSeriesRef = useRef<ChartSeriesHandle | null>(null);
-  const chartCandlesRef = useRef(chartCandles);
-  const renderedChartCandlesRef = useRef<Candle[]>([]);
-  const initialChartFitDoneRef = useRef(false);
-  const priceLinesRef = useRef<object[]>([]);
-  const markersPluginRef = useRef<ChartMarkersHandle | null>(null);
-  const [chartReady, setChartReady] = useState(false);
-  chartCandlesRef.current = chartCandles;
-
-  // Create the chart once. Candle and strategy updates are applied to the existing
-  // instance below; rebuilding the chart on each 15-second data refresh loses input
-  // continuity and repeatedly recreates the canvas, series and event subscriptions.
+  // Render lightweight-chart
   useEffect(() => {
-    if (!chartRef.current) return;
+    if (!chartRef.current || candles.length === 0) return;
     let disposed = false;
-    let resizeObserver: ResizeObserver | null = null;
-    let chart: ChartHandle | null = null;
-
-    void import("lightweight-charts").then((lib) => {
+    let chart: { remove: () => void } | null = null;
+    (async () => {
+      const lib = await import("lightweight-charts");
       if (disposed || !chartRef.current) return;
-      const container = chartRef.current;
-      container.innerHTML = "";
-      const instance = lib.createChart(container, {
-        width: container.clientWidth,
+      chartRef.current.innerHTML = "";
+      const c = lib.createChart(chartRef.current, {
+        width: chartRef.current.clientWidth,
         height: 360,
         layout: { background: { color: "transparent" }, textColor: "#9ca3af", fontFamily: "Inter" },
         grid: { vertLines: { color: "#1f2937" }, horzLines: { color: "#1f2937" } },
         rightPriceScale: { borderColor: "#1f2937" },
         timeScale: { borderColor: "#1f2937", timeVisible: true, secondsVisible: false },
       });
-      chart = instance as unknown as ChartHandle;
-      const series = chart.addSeries(lib.CandlestickSeries, {
+      const series = c.addSeries(lib.CandlestickSeries, {
         upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
         wickUpColor: "#10b981", wickDownColor: "#ef4444",
       });
-      chartApiRef.current = chart;
-      candleSeriesRef.current = series;
-      // Structural events are time-anchored markers, not price lines. Price-line
-      // titles all render on the right axis and collide when several events exist.
-      markersPluginRef.current = lib.createSeriesMarkers(series, []) as unknown as ChartMarkersHandle;
-
-      resizeObserver = new ResizeObserver(() => {
-        if (!disposed && chart) chart.applyOptions({ width: container.clientWidth });
-      });
-      resizeObserver.observe(container);
-
-      const initialCandles = chartCandlesRef.current.slice(-2000);
-      series.setData(initialCandles.map((k) => ({
-        time: Math.floor(k.ts / 1000),
+      series.setData(candles.slice(-600).map((k) => ({
+        time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
-      renderedChartCandlesRef.current = initialCandles;
-      if (initialCandles.length) {
-        // Fitting thousands of candles into a phone-width canvas makes each body
-        // sub-pixel and the chart appears blank. Keep the full native history loaded,
-        // but open on a readable recent window; users can still zoom/pan to older bars.
-        const visibleBars = 120;
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, initialCandles.length - visibleBars),
-          to: initialCandles.length + 4,
-        });
-        initialChartFitDoneRef.current = true;
+      if (analysis) {
+        series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: "Entry B" });
+        series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
+        series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
+        series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
+        series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
+        if (analysis.inducement.price) {
+          series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
+        }
       }
-      setChartReady(true);
-    }).catch((error) => {
-      console.error("[chart] failed to initialize Lightweight Charts", error);
-    });
-
-    return () => {
-      disposed = true;
-      resizeObserver?.disconnect();
-      if (chart) {
-        chart.remove();
-      }
-      markersPluginRef.current?.detach();
-      markersPluginRef.current = null;
-      chartApiRef.current = null;
-      candleSeriesRef.current = null;
-      priceLinesRef.current = [];
-    };
-    // Chart lifetime is the component lifetime; data updates use the next effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Update the existing series and replace only its strategy price lines. This keeps
-  // chart gestures, viewport state and the chart instance stable during live polling.
-  useEffect(() => {
-    const chart = chartApiRef.current;
-    const series = candleSeriesRef.current;
-    if (!chartReady || !chart || !series) return;
-
-    const nextCandles = chartCandles.slice(-2000);
-    if (!sameCandleSeries(renderedChartCandlesRef.current, nextCandles)) {
-      series.setData(nextCandles.map((k) => ({
-        time: Math.floor(k.ts / 1000),
-        open: k.open, high: k.high, low: k.low, close: k.close,
-      })));
-      renderedChartCandlesRef.current = nextCandles;
-    }
-    if (!initialChartFitDoneRef.current && nextCandles.length) {
-      const visibleBars = 120;
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, nextCandles.length - visibleBars),
-        to: nextCandles.length + 4,
-      });
-      initialChartFitDoneRef.current = true;
-    }
-
-    for (const line of priceLinesRef.current) series.removePriceLine(line);
-    priceLinesRef.current = [];
-    const addLine = (options: ChartPriceLineOptions) => {
-      if (Number.isFinite(options.price) && options.price > 0) {
-        priceLinesRef.current.push(series.createPriceLine(options));
-      }
-    };
-
-    const engine = analysis?.institutionalEngine;
-    const visibleStart = nextCandles[0]?.ts ?? -Infinity;
-    const visibleEnd = nextCandles.at(-1)?.ts ?? Infinity;
-    const markers: ChartMarker[] = [];
-    const markerKeys = new Set<string>();
-    const chartTimes = nextCandles.map((candle) => candle.ts);
-    const resolveChartBarTime = (ts: number): number | undefined => {
-      // Lightweight Charts v5 requires marker.time to match an existing data point.
-      // Map higher/lower-timeframe events to the latest chart candle at or before
-      // the event, without inventing a timestamp or moving it into the future.
-      let low = 0;
-      let high = chartTimes.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        if (chartTimes[mid] <= ts) low = mid + 1;
-        else high = mid;
-      }
-      const index = low - 1;
-      return index >= 0 ? chartTimes[index] : undefined;
-    };
-    const addMarker = (ts: number, marker: Omit<ChartMarker, "time">) => {
-      if (!Number.isFinite(ts) || ts < visibleStart || ts > visibleEnd) return;
-      const chartBarTs = resolveChartBarTime(ts);
-      if (chartBarTs == null) return;
-      const time = Math.floor(chartBarTs / 1000);
-      const key = `${time}|${marker.text}`;
-      if (markerKeys.has(key)) return;
-      markerKeys.add(key);
-      markers.push({ time, ...marker });
-    };
-
-    if (engine) {
-      // Keep only a small, readable set of named horizontal levels on the price
-      // scale. Event/sweep labels belong beside their actual candles instead.
-      // Protected structure is directional: bullish HTF bias needs only the
-      // external Protected Low; bearish HTF bias needs only the external Protected High.
-      // Never display the opposite/stale protected level as an active chart anchor.
-      if (engine.trend === 1 && engine.protectedLow) addLine({
-        price: engine.protectedLow.price, color: "#22d3ee", lineWidth: 1,
-        lineStyle: 2, title: "Protected Low",
-      });
-      if (engine.trend === -1 && engine.protectedHigh) addLine({
-        price: engine.protectedHigh.price, color: "#fb923c", lineWidth: 1,
-        lineStyle: 2, title: "Protected High",
-      });
-
-      for (const event of engine.events) {
-        const bullish = event.direction === "LONG";
-        addMarker(event.ts, {
-          position: bullish ? "belowBar" : "aboveBar",
-          color: event.kind === "BOS" ? "#38bdf8" : "#f472b6",
-          shape: event.kind === "BOS" ? (bullish ? "arrowUp" : "arrowDown") : "circle",
-          text: event.kind,
-          size: 2,
-        });
-      }
-
-      // OB boundaries remain visible as quiet zone guides without creating
-      // another stack of right-axis labels. The OB tag is anchored to its origin.
-      for (const ob of engine.orderBlocks.filter((zone) =>
-        !zone.invalidated &&
-        zone.ts >= visibleStart &&
-        zone.ts <= visibleEnd &&
-        zone.ts !== engine.plan?.ob.ts
-      ).slice(-8)) {
-        const color = ob.direction === "LONG" ? "#a78bfa" : "#fb7185";
-        addLine({
-          price: ob.high, color, lineWidth: 1, lineStyle: 2,
-          title: "", axisLabelVisible: false,
-        });
-        addLine({
-          price: ob.low, color, lineWidth: 1, lineStyle: 2,
-          title: "", axisLabelVisible: false,
-        });
-        addMarker(ob.ts, {
-          position: ob.direction === "LONG" ? "belowBar" : "aboveBar",
-          color, shape: "square", text: ob.direction === "LONG" ? "Bull OB" : "Bear OB",
-          size: 1,
-        });
-      }
-
-      if (engine.inducement) {
-        addMarker(engine.inducement.pivotTs, {
-          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
-          color: "#eab308", shape: "circle", text: "IDM", size: 2,
-        });
-        addMarker(engine.inducement.sweptTs, {
-          position: engine.plan?.direction === "SHORT" ? "aboveBar" : "belowBar",
-          color: "#facc15", shape: "arrowDown", text: "IDM swept", size: 2,
-        });
-      }
-
-      for (const sweep of engine.sweeps) {
-        addMarker(sweep.ts, {
-          position: sweep.side === "BSL" ? "aboveBar" : "belowBar",
-          color: "#facc15",
-          shape: sweep.side === "BSL" ? "arrowDown" : "arrowUp",
-          text: sweep.side,
-          size: 2,
-        });
-      }
-
-      if (engine.plan) {
-        // Highlight the exact POI backing the active trade plan. Other historical
-        // order blocks remain quiet guides; the selected POI gets explicit bounds
-        // and an origin marker so it is distinguishable from unrelated OBs.
-        const poi = engine.plan.ob;
-        addLine({
-          price: poi.high, color: "#a78bfa", lineWidth: 2,
-          lineStyle: 0, title: "POI High",
-        });
-        addLine({
-          price: poi.low, color: "#a78bfa", lineWidth: 2,
-          lineStyle: 0, title: "POI Low",
-        });
-        addMarker(poi.ts, {
-          position: engine.plan.direction === "LONG" ? "belowBar" : "aboveBar",
-          color: "#a78bfa", shape: "square", text: "POI", size: 2,
-        });
-
-        addLine({ price: engine.plan.entry, color: "#3b82f6", lineWidth: 1, title: "Entry" });
-        addLine({ price: engine.plan.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-        addLine({ price: engine.plan.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-        addLine({ price: engine.plan.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
-      }
-    }
-
-    markers.sort((a, b) => a.time - b.time);
-    markersPluginRef.current?.setMarkers(markers);
-  }, [chartCandles, analysis, chartReady]);
+      c.timeScale().fitContent();
+      chart = c;
+    })();
+    return () => { disposed = true; chart?.remove(); };
+  }, [candles, analysis]);
 
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
-  const [btResult, setBtResult] = useState<Partial<Record<Mode, ReturnType<typeof runBacktest>>>>({});
-  const [lastBacktestCandles, setLastBacktestCandles] = useState(0);
-  const [lastBacktestCoverageDays, setLastBacktestCoverageDays] = useState<number | null>(null);
-  const [backtestPhase, setBacktestPhase] = useState<string>("");
-  const [backtestTiming, setBacktestTiming] = useState<{ fetchMs: number; btcMs: number; alignMs: number; computeMs: number } | null>(null);
-  const [backtestProviders, setBacktestProviders] = useState<string[] | null>(null);
+  const [btRunning, setBtRunning] = useState(false);
+  const [btResult, setBtResult] = useState<{
+    s: ReturnType<typeof runBacktest>;
+    f: ReturnType<typeof runBacktest>;
+  } | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
@@ -507,236 +187,144 @@ function ChartPage() {
   useEffect(() => {
     const l = loadLedger(currentKey);
     setCumulative(
-      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups }) : null,
+      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
     );
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
 
-  const empiricalEstimate = useMemo(() => {
-    if (!analysis) return null;
-    return estimateEmpiricalWinProbability(cumulative?.trades ?? [], {
-      confluence: analysis.confluence.total,
-      regime: analysis.marketRegime.regime,
-    });
-  }, [analysis, cumulative]);
-
-  const runBacktests = async () => {
-    // Do not start while a live chart load is already in progress.
-    if (btRunning || loading || liveLoadingRef.current || exclusiveRef.current) return;
-    exclusiveRef.current = true;
+  const runBacktests = () => {
+    if (candles.length < 400 || btRunning) return;
     setBtRunning(true);
-    setLastBacktestCandles(0);
-    setBacktestTiming(null);
-    setBacktestProviders(null);
-    setBacktestPhase("Waiting for pending BTC request");
-    let fetchMs = 0;
-    let btcMs = 0;
-    let alignMs = 0;
-    let computeMs = 0;
-    const timedFetch = async (data: { symbol: string; assetType: string; pythSymbol?: string; timeframe: "M1" | "M5" | "M15" | "M30" | "1H" | "4H" | "1D"; limit: number }) => {
-      const started = performance.now();
-      try { return await fetchOhlcv({ data }); }
-      finally { fetchMs += performance.now() - started; }
+    const slice = candles.slice(-Math.min(backtestSize, candles.length));
+    const shared = {
+      symbol, matrix, candles: slice,
+      mtfCandles, htfCandles,
+      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+      assetType: asset.type,
+      btc: btcCtx,
     };
-    try {
-      // Let any BTC context poll that began before the lock finish before requesting history.
-      if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
-
-      // Request up to 30 days of provider-native candles. Warm-up bars, when available,
-      // are part of this same window; no synthetic candles or extra history are added.
-      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      // Fetch the same 30-day native window independently for LTF, MTF and HTF.
-      setBacktestPhase("Downloading native LTF / MTF / HTF candles");
-      const [ltfRes, mtfRes, htfRes] = await Promise.all([
-        timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) }),
-        timedFetch({ ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) }),
-        timedFetch({ ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) }),
-      ]);
-      // Timestamp overlap cannot make candles from different exchanges equivalent.
-      const providerCheck = validateBacktestProviderStreams([
-        { timeframe: matrix.ltf, source: ltfRes.source, candleCount: ltfRes.candles.length, requestedCount: historyLimit(matrix.ltf) },
-        { timeframe: matrix.mtf, source: mtfRes.source, candleCount: mtfRes.candles.length, requestedCount: historyLimit(matrix.mtf) },
-        { timeframe: matrix.htf, source: htfRes.source, candleCount: htfRes.candles.length, requestedCount: historyLimit(matrix.htf) },
-      ]);
-      if (!providerCheck.valid) {
-        throw new Error(
-          "Backtest stopped: native timeframe provider mismatch or insufficient provider data. " +
-          providerCheck.diagnostics.join(" · ") +
-          ". All market timeframes must use one provider and return native candles; no mixed-feed backtest was run.",
+    // Yield a frame first so the spinner paints before the main thread is blocked.
+    setTimeout(() => {
+      try {
+        const s = runBacktest({ ...shared, mode: "strict" as const });
+        const f = runBacktest({ ...shared, mode: "frequency" as const });
+        setBtResult({ s, f });
+        const coverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
+        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "strict" }), s, coverage);
+        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "frequency" }), f, coverage);
+        const l = loadLedger(ledgerKey({ symbol, matrix: matrix.name, mode }));
+        setCumulative(
+          l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
         );
+        setCumulativeAt(l?.updatedAt ?? 0);
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setBtRunning(false);
       }
-      setBacktestProviders(providerCheck.diagnostics);
-      // Provider history is authoritative: use only native candles and the shared
-      // time window. Shorter history is valid; it must never be padded or resampled.
-      const btcRequired = needsBtcFilter(symbol, asset.type);
-      setBacktestPhase(btcRequired ? "Downloading BTC confluence history" : "Aligning native history");
-      const btcStarted = performance.now();
-      const btc = btcRequired
-        ? await loadBtcCandles(matrix, fetchOhlcv as never, {
-            micro: backtestHistoryLimit(matrix.ltf),
-            inter: backtestHistoryLimit(matrix.mtf),
-            macro: backtestHistoryLimit(matrix.htf),
-          })
-        : undefined;
-      btcMs = performance.now() - btcStarted;
-      if (btcRequired && !btc) {
-        throw new Error("BTC confluence feed returned too few native candles to evaluate safely.");
-      }
-      if (btcRequired && btc?.source !== providerCheck.provider) {
-        throw new Error("Controlled comparison stopped: BTC confluence candles came from a different provider than the selected asset feed.");
-      }
-
-      const supporting: Candle[][] = [mtfRes.candles, htfRes.candles];
-      const btcOffset = supporting.length;
-      if (btc) supporting.push(btc.micro, btc.inter, btc.macro);
-
-      setBacktestPhase("Aligning shared native history");
-      const alignStarted = performance.now();
-      const aligned = alignNativeBacktestHistory(ltfRes.candles, supporting, 200);
-      if (!aligned) {
-        throw new Error("The providers returned no usable shared history window across the required native timeframes.");
-      }
-      const [mtfHistory, htfHistory] = aligned.supporting;
-      const alignedBtc = btc ? {
-        micro: aligned.supporting[btcOffset],
-        inter: aligned.supporting[btcOffset + 1],
-        macro: aligned.supporting[btcOffset + 2],
-      } : undefined;
-      alignMs = performance.now() - alignStarted;
-      const slice = closedUpTo(aligned.candles, Date.now()) ?? aligned.candles;
-      if (slice.length < 2) {
-        throw new Error(`Only ${slice.length} closed native LTF candle(s) are available in the shared window; at least 2 are needed to evaluate price structure.`);
-      }
-      setLastBacktestCoverageDays(aligned.coverageDays);
-      // Yield once after all network I/O; then perform the CPU-heavy sweep without polling.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      setLastBacktestCandles(slice.length);
-      setBacktestPhase(`Evaluating ${slice.length} native candles across ${aligned.coverageDays.toFixed(1)} days (every eligible candle)`);
-      const computeStarted = performance.now();
-      // Execute only the selected mode. Strict and Frequency are independent runs.
-      setBacktestPhase(`Running ${mode === "strict" ? "Strict" : "Frequency"} mode`);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      const workerRun = executeBacktestInWorker({
-        symbol, matrix, candles: slice,
-        mtfCandles: mtfHistory, htfCandles: htfHistory,
-        assetType: asset.type, btc: alignedBtc, mode,
-      });
-      backtestWorkerRef.current = workerRun.worker;
-      const result = await workerRun.result;
-      backtestWorkerRef.current = null;
-      computeMs = performance.now() - computeStarted;
-      setBacktestTiming({ fetchMs, btcMs, alignMs, computeMs });
-      setBacktestPhase(`Saving ${mode} results`);
-      setBtResult((previous) => ({ ...previous, [mode]: result }));
-      const runCoverage = { from: aligned.from, to: aligned.to };
-      mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode }), result, runCoverage);
-      const selectedKey = ledgerKey({ symbol, matrix: matrix.name, mode });
-      const l = loadLedger(selectedKey);
-      setCumulative(l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups }) : null);
-      setCumulativeAt(l?.updatedAt ?? 0);
-    } catch (e) {
-      // Keep the full runtime stack visible to users on mobile, where DevTools
-      // is often unavailable. The short message alone hides the module/line
-      // needed to diagnose temporal-dead-zone and circular-import failures.
-      console.error("[backtest] full failure details", e);
-      const detail = e instanceof Error
-        ? [e.message, e.stack].filter(Boolean).join("\n\n")
-        : String(e);
-      window.alert("Backtest failed\n\n" + detail);
-    } finally {
-      setBacktestPhase("");
-      backtestWorkerRef.current?.terminate();
-      backtestWorkerRef.current = null;
-      exclusiveRef.current = false;
-      setBtRunning(false);
-    }
+    }, 50);
   };
 
-  // Any change of symbol or matrix invalidates the previous result.
-  useEffect(() => { setBtResult({}); setLastBacktestCandles(0); setLastBacktestCoverageDays(null); }, [symbol, matrix]);
+  // Any change of symbol, matrix or window invalidates the previous run.
+  useEffect(() => { setBtResult(null); }, [symbol, matrix, backtestSize]);
 
-  const backtest = btResult[mode] ?? null;
+  const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
+  const strictVsFreq = btResult;
   // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
-  const sweptCandles = lastBacktestCandles || candles.length;
+  const sweptCandles = Math.min(backtestSize, candles.length);
   const evaluatedCandles = Math.max(0, sweptCandles - 205);
-  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up${lastBacktestCoverageDays == null ? "" : ` · ${lastBacktestCoverageDays.toFixed(1)} shared days`}`;
+  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
       <div className="px-3 space-y-3">
-        {analysis ? (
-          <div className="rounded-2xl border border-border bg-card p-3 text-xs space-y-1">
-            <div className="font-semibold">Empirical win probability</div>
-            {analysis.setupQuality.status !== "READY" ? (
-              <p className="text-muted-foreground">Unavailable until this setup is READY. Rule grade and confluence score are not probabilities.</p>
-            ) : empiricalEstimate?.probability == null ? (
-              <p className="text-muted-foreground">Insufficient prior resolved trades: {empiricalEstimate?.sampleSize ?? 0}/{empiricalEstimate?.minimumSamples ?? 30} required. No percentage is published.</p>
-            ) : (
-              <>
-                <div className="text-xl font-semibold">{(empiricalEstimate.probability * 100).toFixed(1)}%</div>
-                <p className="text-muted-foreground">95% Wilson interval {(empiricalEstimate.lowerBound! * 100).toFixed(1)}–{(empiricalEstimate.upperBound! * 100).toFixed(1)}% · {empiricalEstimate.wins}/{empiricalEstimate.sampleSize} wins · {empiricalEstimate.source.replaceAll("_", " ").toLowerCase()} cohort.</p>
-              </>
-            )}
-            <p className="text-[10px] text-muted-foreground">Based only on completed outcomes before now, matched to this setup confluence band and market regime. Per symbol, matrix and mode; 30 resolved outcomes minimum. Legacy ledger rows without signal/exit chronology are excluded.</p>
-          </div>
-        ) : null}
-
         {analysis?.counterTrendAllowed ? (
           <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-400">
             Counter-trend unlocked — {analysis.direction}. {analysis.counterTrendReason} Bias source: {analysis.biasTimeframe} MTF.
           </div>
         ) : null}
         <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="grid grid-cols-3 gap-2 text-xs">
             <SymbolPicker value={asset} onChange={setAsset} />
-            <select aria-label="Strategy matrix" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
+            <select className="bg-background border border-border rounded-lg px-2 py-2" value={matrix.name} onChange={(e) => setMatrix(ALL_MATRICES.find((m) => m.name === e.target.value) ?? MATRIX_C)}>
               {ALL_MATRICES.map((m) => <option key={m.name} value={m.name}>{m.label} · {m.ltf}</option>)}
             </select>
-            <select aria-label="Chart candle timeframe" className="min-w-0 bg-background border border-border rounded-lg px-2 py-2" value={chartTimeframe} onChange={(e) => setChartTimeframe(e.target.value as ChartTimeframe)}>
-              {CHART_TIMEFRAMES.map((tf) => <option key={tf.value} value={tf.value}>{tf.label}</option>)}
-            </select>
-            <button onClick={load} disabled={loading || btRunning} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
+            <button onClick={load} disabled={loading} className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-2 py-2 flex items-center justify-center gap-1">
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground uppercase tracking-widest">
-            <span>{formatMatrix(matrix)} · strategy matrix</span>
-            <span>Chart: {CHART_TIMEFRAMES.find((tf) => tf.value === chartTimeframe)?.label ?? chartTimeframe} · {chartCandles.length} candles{chartSource ? ` · ${chartSource.toUpperCase()}` : ""}{lastUpdate ? ` · Updated ${new Date(lastUpdate).toLocaleTimeString()}` : ""}</span>
-          </div>
+          <div className="text-[10px] text-muted-foreground uppercase tracking-widest">{formatMatrix(matrix)}</div>
           <div ref={chartRef} className="w-full h-[360px] rounded-lg overflow-hidden" />
           {analysis ? (
             <div className="flex items-center gap-2 text-xs">
-              {analysis.htfBias === "RANGING" ? null : analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
-              <span className={analysis.htfBias === "RANGING" ? "text-muted-foreground" : analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.htfBias === "RANGING" ? "RANGING" : analysis.direction}</span>
-              <span className="text-muted-foreground">· Core SMC {analysis.confluence.triggered ? "AUTHORIZED" : "BLOCKED"} · Confluence {analysis.confluence.total}/100</span>
+              {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
+              <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
+              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Trigger ≥75</span>
+              <span className="text-muted-foreground">· {analysis.fibZone}</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
           ) : null}
         </div>
 
-
-        {analysis ? <SetupChecklist rules={analysis.checklist} modules={analysis.confluence.modules} /> : null}
+        {analysis ? (
+          <div className="rounded-2xl border border-border bg-card p-3">
+            <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">Setup Checklist</div>
+            <ul className="space-y-1 text-xs">
+              {analysis.checklist.map((r) => (
+                <li key={r.key} className="flex items-start gap-2">
+                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${r.passed ? "bg-emerald-400" : "bg-red-400"}`} />
+                  <div className="flex-1">
+                    <div className={r.passed ? "" : "text-muted-foreground"}>{r.label}</div>
+                    <div className="text-[10px] text-muted-foreground">{r.detail}</div>
+                  </div>
+                </li>
+              ))}
+              {/* The other four confluence engines, same as the analysis page. */}
+              {analysis.confluence.modules.slice(1).map((m) => (
+                <li key={m.key} className="flex items-start gap-2">
+                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full ${m.passed ? "bg-emerald-400" : "bg-red-400"}`} />
+                  <div className="flex-1">
+                    <div className={m.passed ? "" : "text-muted-foreground"}>
+                      {m.label} <span className="text-muted-foreground">({m.points}/{m.max})</span>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">{m.detail}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 border-t border-border pt-2 text-[11px]">
+              <span className={analysis.confluence.triggered ? "text-emerald-400" : "text-muted-foreground"}>
+                {analysis.confluence.total}/100 · trigger ≥{analysis.confluence.threshold}
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         <div className="rounded-2xl border border-border bg-card p-3">
           <div className="flex items-center justify-between mb-2">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Backtest</div>
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-muted-foreground">Up to 30 days · all available candles</span>
+              <label className="text-muted-foreground">Candles</label>
+              <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
+                {[500, 1000, 2000, 3000]
+                  .filter((n) => n <= Math.max(candles.length, 500))
+                  .map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
               </div>
               <button
                 onClick={runBacktests}
-                disabled={btRunning || loading}
+                disabled={btRunning || candles.length < 400}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
-                {btRunning ? "Exclusive run…" : backtest ? "Re-run up to 30d" : "Run up to 30d"}
+                {btRunning ? "Running…" : btResult ? "Re-run" : "Run"}
               </button>
             </div>
           </div>
           {btRunning ? (
-            <p className="text-xs text-muted-foreground">{backtestPhase || "Backtest running"} · live refresh and BTC polling are paused.</p>
+            <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
           ) : backtest ? (
             <>
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -745,156 +333,43 @@ function ChartPage() {
                 <Stat label="PF" value={isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} />
                 <Stat label="Avg R" value={backtest.avgR.toFixed(2)} accent={backtest.avgR >= 0 ? "green" : "red"} />
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="mt-2 grid grid-cols-5 gap-2 text-center text-xs">
                 <Stat label="SL hits" value={String(backtest.slHits)} accent="red" />
-                <Stat label="TP1 touches" value={String(backtest.tp1Touches)} accent="green" />
+                <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
+                <Stat label="Timed out" value={String(backtest.timedOutTrades)} />
+                <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="Runner wins" value={String(backtest.unfilledRunners ?? 0)} />
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
-                  {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} Core SMC-qualified setups →{" "}
-                {backtest.filteredSetups} rejected → {backtest.totalTrades} executed trades.
+                {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥75 on a valid POI →{" "}
+                {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
-                Confirmed LTF entry after first unmitigated OB tap · one position at a time · TP1 touched on{" "}
+                OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
-              <div className="mt-2 rounded-lg border border-border/60 p-2 text-[10px] text-muted-foreground">
-                <p className="font-medium text-foreground">Pre-qualification rejection funnel</p>
-                <p>
-                  Confluence below threshold: {backtest.rejectedConfluence ?? 0} · HTF-bias rule: {backtest.rejectedHtfBias ?? 0} ·
-                  Invalid/unprotected POI: {backtest.rejectedPoi ?? 0} · No LTF CHoCH: {backtest.rejectedPrematureLtf ?? 0} ·
-                  POI tap/chronology: {backtest.rejectedPoiTap ?? 0} · Duplicate/consumed setup: {backtest.rejectedDuplicateSetup ?? 0}
-                </p>
-                <details className="mt-1">
-                  <summary className="cursor-pointer text-foreground">Confluence diagnosis ({backtest.confluenceDiagnostics?.evaluations ?? 0} evaluations)</summary>
-                  {backtest.confluenceDiagnostics ? (() => {
-                    const d = backtest.confluenceDiagnostics;
-                    const moduleRows = Object.entries(d.modules).sort((a, b) => a[0].localeCompare(b[0]));
-                    const checklistRows = Object.entries(d.checklistFailures).sort((a, b) => b[1].failed - a[1].failed);
-                    const coreBlockRows = Object.entries(d.coreBlockReasons ?? {}).sort((a, b) => b[1].failed - a[1].failed);
-                    return <div className="mt-2 space-y-1">
-                      <p>Average score: {d.evaluations ? (d.scoreSum / d.evaluations).toFixed(1) : "—"} · Maximum: {d.scoreMax} · Core SMC passed: {d.coreSMCPassed} · Core passed with every supplemental module failing: {d.coreSMCPassedNoSupplementalModules}</p>
-                      <p>Score distribution: {Object.entries(d.scoreBuckets).map(([range, count]) => `${range}: ${count}`).join(" · ")}</p>
-                      <p className="font-medium text-foreground">Module pass/fail</p>
-                      {moduleRows.map(([key, stat]) => <p key={key}>{stat.label}: passed {stat.passed} · failed {stat.failed} · points awarded {stat.pointsAwarded} / {stat.max * d.evaluations}</p>)}
-                      <p className="font-medium text-foreground">Most common failed checklist rules</p>
-                      {checklistRows.length ? checklistRows.map(([key, stat]) => <p key={key}>{stat.label}: failed {stat.failed}</p>) : <p>No failed checklist rules recorded.</p>}
-                      <p className="font-medium text-foreground">Failure reasons within each checklist rule</p>
-                      {Object.entries(d.checklistFailureDetails).sort((a, b) => b[1].failed - a[1].failed).slice(0, 12).map(([key, stat]) => <p key={key}>{stat.label}: {stat.detail} · {stat.failed}</p>)}
-                      <p className="font-medium text-foreground">Core SMC authorization blockers</p>
-                      {coreBlockRows.length ? coreBlockRows.slice(0, 15).map(([reason, stat]) => <p key={reason}>{stat.reason}: {stat.failed}</p>) : <p>No engine authorization blockers recorded.</p>}
-                    </div>;
-                  })() : <p>Rerun the backtest to collect confluence diagnostics.</p>}
-                </details>
-                <p className="mt-1 font-medium text-foreground">Qualified setup execution filters</p>
-                <p>
-                  Stop geometry: {backtest.rejectedStopGeometry ?? 0} ·
-                  Target reward/distance: {backtest.rejectedTargetReward ?? 0} · Friction: {backtest.rejectedFriction ?? 0} ·
-                  Invalid risk: {backtest.rejectedInvalidRisk ?? 0} · Wrong-side stop/target: {backtest.rejectedDirectionalGeometry ?? 0}
-                </p>
-                <details className="mt-1">
-                  <summary className="cursor-pointer text-foreground">
-                    Trace qualified setups ({backtest.setupDiagnostics?.length ?? 0})
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {(backtest.setupDiagnostics ?? []).map((setup, index) => (
-                      <div key={`${setup.ts}-${setup.poiTs}-${index}`} className="rounded-md bg-muted/30 p-2">
-                        <p className="font-medium text-foreground">
-                          {new Date(setup.ts).toLocaleString()} · {setup.direction} · {setup.trigger} · {setup.status.replaceAll("_", " ")}
-                        </p>
-                        <p>
-                          POI {new Date(setup.poiTs).toLocaleString()} · score {setup.confluence} ·
-                          entry {setup.entry.toPrecision(7)} · SL {setup.sl.toPrecision(7)} · TP1 {setup.tp1.toPrecision(7)} · TP2 {setup.tp.toPrecision(7)}
-                        </p>
-                        <p>
-                          Entry {setup.entryDistanceAtr == null ? "—" : `${setup.entryDistanceAtr.toFixed(2)} ATR`} ·
-                          Stop {setup.stopDistanceAtr == null ? "—" : `${setup.stopDistanceAtr.toFixed(2)} ATR`} ·
-                          Target {setup.grossTargetR == null ? "—" : `${setup.grossTargetR.toFixed(2)}R`} ·
-                          Friction {setup.frictionR == null ? "—" : `${setup.frictionR.toFixed(3)}R`}
-                        </p>
-                        {setup.stopAudit ? <p>
-                          Stop provenance: anchor {setup.stopAudit.anchorSource} @ {setup.stopAudit.anchorPrice.toPrecision(7)} ·
-                          HTF protected reference (not SL anchor) {setup.stopAudit.protectedLevel?.toPrecision(7) ?? "none"} ·
-                          {setup.stopAudit.protectedLevelTimeframe ?? "HTF"} candle {setup.stopAudit.protectedLevelIndex ?? "—"} ·
-                          {setup.stopAudit.protectedLevelTs != null ? new Date(setup.stopAudit.protectedLevelTs).toLocaleString() : "timestamp unavailable"} ·
-                          age {setup.stopAudit.protectedLevelAgeBars ?? "—"} HTF bars ·
-                          POI origin {setup.stopAudit.poiOriginTs != null ? new Date(setup.stopAudit.poiOriginTs).toLocaleString() : "—"} ·
-                          protected level {setup.stopAudit.protectedLevelAfterPoi == null ? "chronology unknown" : setup.stopAudit.protectedLevelAfterPoi ? "formed at/after POI" : "predates POI"} ·
-                          distance from POI {setup.stopAudit.protectedLevelDistanceFromPoi?.toPrecision(7) ?? "—"} ·
-                          distance from entry {setup.stopAudit.protectedLevelDistanceFromEntry?.toPrecision(7) ?? "—"}
-                        </p> : null}
-                        <p>
-                          Bias: HTF {setup.htfBias ?? "—"} · {setup.biasTimeframe ?? "—"} · MTF {setup.mtfBias ?? "—"} ·
-                          counter-trend {setup.counterTrendAllowed ? "UNLOCKED" : "locked"}
-                        </p>
-                        {setup.biasReason ? <p>{setup.biasReason}</p> : null}
-                        {setup.counterTrendReason ? <p>{setup.counterTrendReason}</p> : null}
-                        <p>
-                          POI: {setup.poiTrack ?? "—"} / {setup.poiOrigin ?? "—"} · {setup.poiLabel ?? "—"} ·
-                          {setup.setupModel ?? "—"} / {setup.setupState ?? "—"}
-                        </p>
-                        {setup.sweep ? <p>
-                          Sweep: {setup.sweep.swept ? "CONFIRMED" : "not confirmed"} · {setup.sweep.message}
-                          {setup.sweep.level != null ? " · level " + setup.sweep.level.toPrecision(7) : ""}
-                          {setup.sweep.price != null ? " · wick " + setup.sweep.price.toPrecision(7) : ""}
-                        </p> : null}
-                        {setup.choch ? <p>
-                          CHoCH: {setup.choch.valid ? "valid" : "not valid"} · {setup.choch.validationType} · {setup.choch.message}
-                        </p> : null}
-                        {setup.setup1Lifecycle ? <p>Setup 1 lifecycle audit (diagnostic only): POI age {setup.setup1Lifecycle.poiAgeBars} LTF bars · POI key {setup.setup1Lifecycle.poiKey} · generic sweep {setup.setup1Lifecycle.sweepTs != null ? new Date(setup.setup1Lifecycle.sweepTs).toLocaleString() : "not selected"} ({setup.setup1Lifecycle.sweepTimeframe ?? "unknown TF"}) · sweep key {setup.setup1Lifecycle.sweepKey ?? "—"} · stop beyond protected level {setup.setup1Lifecycle.stopBeyondProtectedLevel == null ? "unknown" : setup.setup1Lifecycle.stopBeyondProtectedLevel ? "YES" : "NO"}</p> : null}
-                        {setup.sweep?.candle ? <p>Generic liquidity sweep ({setup.sweep.timeframe ?? "unknown TF"}): {new Date(setup.sweep.candle.ts).toLocaleString()} · O {setup.sweep.candle.open.toPrecision(7)} H {setup.sweep.candle.high.toPrecision(7)} L {setup.sweep.candle.low.toPrecision(7)} C {setup.sweep.candle.close.toPrecision(7)} · level {setup.sweep.level?.toPrecision(7) ?? "—"} · wick {setup.sweep.price?.toPrecision(7) ?? "—"}</p> : null}
-                        {setup.checklist?.length ? <div>
-                          {setup.checklist.map((rule) => (
-                            <p key={rule.key}>
-                              {rule.passed ? "✓" : "×"} {rule.label}: {rule.detail}
-                            </p>
-                          ))}
-                        </div> : null}
-                        {setup.confluenceModules?.length ? <p>
-                          Confluence: {setup.confluenceModules.map((module) => module.key + " " + module.points + "/" + module.max).join(" · ")}
-                        </p> : null}
-                        {setup.detail ? <p>{setup.detail}</p> : null}
-                        {setup.fillTs ? <p>
-                          Filled: {new Date(setup.fillTs).toLocaleString()} · Exit: {setup.exitReason ?? "—"} ·
-                          {setup.exit != null ? " price " + setup.exit.toPrecision(7) : ""} ·
-                          {setup.realizedR != null ? setup.realizedR.toFixed(2) + "R net" : ""} ·
-                          {setup.barsHeld != null ? setup.barsHeld + " bars" : ""} ·
-                          TP1 touched: {setup.tp1Touched ? "yes" : "no"}
-                        </p> : null}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              </div>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              "Press Run up to 30d to fetch all available native provider candles and run an exclusive historical backtest."
+              {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
             </p>
           )}
-          {backtestProviders ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Native feed: {backtestProviders.join(" · ")}. Provider identity verified across LTF / MTF / HTF.
-            </p>
-          ) : null}
-          {backtestTiming ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              Runtime: provider {(backtestTiming.fetchMs / 1000).toFixed(1)}s · BTC {(backtestTiming.btcMs / 1000).toFixed(1)}s · alignment {(backtestTiming.alignMs / 1000).toFixed(2)}s · SMC sweep {(backtestTiming.computeMs / 1000).toFixed(1)}s.
-            </p>
-          ) : null}
-          {backtest?.smcProfile ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              SMC profile (aggregate): {Object.entries(backtest.smcProfile).sort((a, b) => b[1] - a[1]).map(([name, ms]) => name.endsWith("Calls") ? `${name} ${ms} calls` : `${name} ${(ms / 1000).toFixed(1)}s`).join(" · ")}.
-            </p>
-          ) : null}
           {!btRunning && !backtest && candles.length >= 400 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
           ) : null}
-          {backtest ? (
-            <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
-              <div className="text-muted-foreground uppercase tracking-widest text-[9px]">{mode === "strict" ? "Strict" : "Frequency"}</div>
-              <div>{backtest.totalTrades} trades · {backtest.winRate.toFixed(1)}% WR · {isFinite(backtest.profitFactor) ? backtest.profitFactor.toFixed(2) : "∞"} PF</div>
-              <div className="text-muted-foreground">Filtered {backtest.filteredSetups} · {backtest.avgR.toFixed(2)} avg R</div>
+          {strictVsFreq ? (
+            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+              <div className="border border-border rounded-lg p-2">
+                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Strict</div>
+                <div>{strictVsFreq.s.totalTrades} trades · {strictVsFreq.s.winRate.toFixed(0)}% WR</div>
+                <div className="text-muted-foreground">Filtered {strictVsFreq.s.filteredSetups}</div>
+              </div>
+              <div className="border border-border rounded-lg p-2">
+                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Frequency</div>
+                <div>{strictVsFreq.f.totalTrades} trades · {strictVsFreq.f.winRate.toFixed(0)}% WR</div>
+                <div className="text-muted-foreground">Filtered {strictVsFreq.f.filteredSetups}</div>
+              </div>
             </div>
           ) : null}
           {cumulative && cumulative.totalTrades > 0 ? (
@@ -922,17 +397,6 @@ function ChartPage() {
               <div className="text-muted-foreground">
                 Accumulated across runs{cumulativeAt ? ` · last ${new Date(cumulativeAt).toLocaleString()}` : ""} — beats the exchange history cap.
               </div>
-              {cumulative.empiricalCalibration ? (
-                <div className="mt-2 border-t border-border/60 pt-2 space-y-1">
-                  <p className="font-medium text-foreground">Walk-forward calibration · no look-ahead</p>
-                  <p>{cumulative.empiricalCalibration.scoredPredictions} predictions scored / {cumulative.empiricalCalibration.eligibleTrades} chronologically valid trades · {cumulative.empiricalCalibration.insufficientPredictions} lacked the minimum prior sample.</p>
-                  <p>Brier score {cumulative.empiricalCalibration.brierScore == null ? "—" : cumulative.empiricalCalibration.brierScore.toFixed(4)} · log loss {cumulative.empiricalCalibration.logLoss == null ? "—" : cumulative.empiricalCalibration.logLoss.toFixed(4)} · lower is better.</p>
-                  <p>{cumulative.empiricalCalibration.excludedTradesWithoutChronology} legacy trades excluded because signal and resolution timestamps are unavailable.</p>
-                  {cumulative.empiricalCalibration.reliability.map((bin) => (
-                    <p key={bin.bucket}>{bin.bucket}: {bin.predictions} predictions · mean forecast {(bin.meanPredicted * 100).toFixed(1)}% · observed {(bin.observedWinRate * 100).toFixed(1)}%</p>
-                  ))}
-                </div>
-              ) : null}
             </div>
           ) : null}
         </div>

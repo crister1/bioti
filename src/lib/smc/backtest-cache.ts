@@ -1,5 +1,4 @@
 import type { BacktestResult, BacktestTrade } from "./backtest";
-import { buildEmpiricalCalibrationReport } from "./empirical-calibration";
 
 /**
  * Persistent backtest ledger.
@@ -11,24 +10,18 @@ import { buildEmpiricalCalibrationReport } from "./empirical-calibration";
  * API can return in one call, and stats are recomputed from the accumulated ledger.
  */
 
-// v2 intentionally isolates corrected net-P&L semantics from legacy v1 ledgers.
-const PREFIX = "bioti.bt.v2";
+const PREFIX = "bioti.bt.v1";
 const MAX_TRADES = 5000;
 
 export interface CachedLedger {
   key: string;
   trades: BacktestTrade[];
   filteredSetups: number;
+  noFillSetups: number;
   updatedAt: number;
   /** Oldest and newest candle timestamp ever swept for this key. */
   coveredFrom: number;
   coveredTo: number;
-  rejectedHtfBias?: number;
-  rejectedPoi?: number;
-  rejectedPrematureLtf?: number;
-  rejectedStopGeometry?: number;
-  rejectedTargetReward?: number;
-  rejectedFriction?: number;
 }
 
 export function ledgerKey(p: { symbol: string; matrix: string; mode: string }): string {
@@ -60,28 +53,16 @@ export function statsFromTrades(
   trades: BacktestTrade[],
   extras: {
     filteredSetups: number;
+    noFillSetups: number;
     signalsScored?: number;
     qualifiedSignals?: number;
-    rejectedHtfBias?: number;
-    rejectedPoi?: number;
-    rejectedPrematureLtf?: number;
-    rejectedStopGeometry?: number;
-    rejectedTargetReward?: number;
-    rejectedFriction?: number;
   },
 ): BacktestResult {
-  // A trade is a win only when its fully realized net R is positive after modeled
-  // spread and fees. TP1 touches remain a separate execution diagnostic.
-  const sorted = [...trades]
-    .map((trade) => ({
-      ...trade,
-      outcome: Number.isFinite(trade.r) && trade.r > 0 ? "WIN" as const : "LOSS" as const,
-    }))
-    .sort((a, b) => a.ts - b.ts);
+  const sorted = [...trades].sort((a, b) => a.ts - b.ts);
   const wins = sorted.filter((t) => t.outcome === "WIN");
   const losses = sorted.filter((t) => t.outcome === "LOSS");
-  const grossWin = sorted.reduce((a, t) => a + Math.max(0, Number.isFinite(t.r) ? t.r : 0), 0);
-  const grossLoss = Math.abs(sorted.reduce((a, t) => a + Math.min(0, Number.isFinite(t.r) ? t.r : 0), 0));
+  const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
+  const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
   let equity = 0;
   const equityCurve = sorted.map((t) => {
     equity += t.r;
@@ -92,23 +73,18 @@ export function statsFromTrades(
     winRate: sorted.length ? (wins.length / sorted.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: sorted.length,
-    winningTrades: wins.length,
-    losingTrades: losses.length,
-    rejectedHtfBias: extras.rejectedHtfBias ?? 0,
-    rejectedPoi: extras.rejectedPoi ?? 0,
-    rejectedPrematureLtf: extras.rejectedPrematureLtf ?? 0,
-    rejectedStopGeometry: extras.rejectedStopGeometry ?? 0,
-    rejectedTargetReward: extras.rejectedTargetReward ?? 0,
-    rejectedFriction: extras.rejectedFriction ?? 0,
     avgR: sorted.length ? sorted.reduce((a, t) => a + t.r, 0) / sorted.length : 0,
     equityCurve,
     signalsScored: extras.signalsScored ?? 0,
     qualifiedSignals: extras.qualifiedSignals ?? sorted.length,
     filteredSetups: extras.filteredSetups,
+    noFillSetups: extras.noFillSetups,
     slHits: sorted.filter((t) => t.exitReason === "SL").length,
+    tp1Hits: sorted.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: sorted.filter((t) => t.tp1Touched).length,
     tp2Hits: sorted.filter((t) => t.exitReason === "TP2").length,
-    empiricalCalibration: buildEmpiricalCalibrationReport(sorted),
+    timedOutTrades: sorted.filter((t) => t.exitReason === "TIMEOUT").length,
+    unfilledRunners: sorted.filter((t) => t.unfilledRunner).length,
   };
 }
 
@@ -136,15 +112,10 @@ export function mergeIntoLedger(
     trades,
     // Skipped-setup counters only accumulate for genuinely new ground.
     filteredSetups: (prev?.filteredSetups ?? 0) + (added > 0 ? run.filteredSetups : 0),
+    noFillSetups: (prev?.noFillSetups ?? 0) + (added > 0 ? run.noFillSetups : 0),
     updatedAt: Date.now(),
     coveredFrom: Math.min(prev?.coveredFrom || coverage.from, coverage.from),
     coveredTo: Math.max(prev?.coveredTo ?? 0, coverage.to),
-    rejectedHtfBias: (prev?.rejectedHtfBias ?? 0) + (added > 0 ? run.rejectedHtfBias ?? 0 : 0),
-    rejectedPoi: (prev?.rejectedPoi ?? 0) + (added > 0 ? run.rejectedPoi ?? 0 : 0),
-    rejectedPrematureLtf: (prev?.rejectedPrematureLtf ?? 0) + (added > 0 ? run.rejectedPrematureLtf ?? 0 : 0),
-    rejectedStopGeometry: (prev?.rejectedStopGeometry ?? 0) + (added > 0 ? run.rejectedStopGeometry ?? 0 : 0),
-    rejectedTargetReward: (prev?.rejectedTargetReward ?? 0) + (added > 0 ? run.rejectedTargetReward ?? 0 : 0),
-    rejectedFriction: (prev?.rejectedFriction ?? 0) + (added > 0 ? run.rejectedFriction ?? 0 : 0),
   };
   if (typeof window !== "undefined") {
     try {
@@ -156,12 +127,7 @@ export function mergeIntoLedger(
   return {
     cumulative: statsFromTrades(trades, {
       filteredSetups: ledger.filteredSetups,
-      rejectedHtfBias: ledger.rejectedHtfBias,
-      rejectedPoi: ledger.rejectedPoi,
-      rejectedPrematureLtf: ledger.rejectedPrematureLtf,
-      rejectedStopGeometry: ledger.rejectedStopGeometry,
-      rejectedTargetReward: ledger.rejectedTargetReward,
-      rejectedFriction: ledger.rejectedFriction,
+      noFillSetups: ledger.noFillSetups,
     }),
     ledger,
   };

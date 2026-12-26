@@ -12,3 +12,7 @@ export function atr(candles: Candle[], period = 14): number {
   const slice = trs.slice(-period);
   return slice.reduce((a, b) => a + b, 0) / slice.length;
 }
+
+export function slBufferCrypto(atrValue: number): number {
+  return atrValue * 1.8;
+}

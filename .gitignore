@@ -16,15 +16,6 @@ dist-ssr
 .nitro
 *.local
 
-# Environment files: keep real credentials out of Git.
-# Lovable needs public VITE_* values in the committed root .env file.
-.env
-
-.env.*
-!.env
-
-!.env.example
-
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
@@ -39,3 +30,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example

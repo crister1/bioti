@@ -1,19 +1,15 @@
-import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
-import { createPipelineStructureCache, processSMCStream, type PipelineStructureCache } from "./pipeline";
-import { createConfluenceDiagnostics, recordConfluenceEvaluation } from "./backtest-confluence-diagnostics";
-import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional-risk";
-import { buildEmpiricalCalibrationReport, type EmpiricalCalibrationReport } from "./empirical-calibration";
-import { evaluateRestingLimitLifecycle } from "./institutional-engine-v2";
+import type { Candle, Mode, TimeframeMatrix } from "./types";
+import { processSMCStream } from "./pipeline";
+import { MATRIX_B } from "./matrix";
+import { CONFLUENCE_THRESHOLD } from "./confluence";
+import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
-export type ExitReason = "SL" | "TP1" | "TP2" | "BE_AFTER_TP1";
+export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
 
 export interface BacktestTrade {
   ts: number;
-  /** Signal cutoff and actual outcome-resolution timestamps for leakage-safe calibration. */
-  signalTs?: number;
-  resolvedTs?: number;
   direction: "LONG" | "SHORT";
-  /** Signal-close entry after the confirmed LTF trigger and first unmitigated OB tap. */
+  /** Always the order-block mean threshold — the engine never fills anywhere else. */
   entry: number;
   sl: number;
   tp1: number;
@@ -24,128 +20,13 @@ export interface BacktestTrade {
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
   tp1Touched: boolean;
-  /** True when TP1 was banked but the remaining runner had no later SL/TP2 resolution in the available data. */
-  runnerOpen?: boolean;
+  /** True when the trade was closed AT TP1 (M1 / M15 fast-target rule). */
+  hitTP1: boolean;
+  /** True when neither SL nor TP printed inside the holding window (closed at market). */
+  timedOut: boolean;
+  /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
+  unfilledRunner: boolean;
   r: number;
-  pnlR?: number;
-  barsHeld?: number;
-  ltfModel?: "CHOCH_FVG" | "NONE";
-  htfBias?: string;
-  marketRegime?: AnalysisResult["marketRegime"];
-  biasTimeframe?: string;
-  poiTrack?: string;
-  poiStatus?: string;
-  confluence?: number;
-  atrAtEntry?: number;
-  entryDistanceAtr?: number;
-  /** Stop distance in the matrix-routed ATR used to construct the stop. */
-  stopDistanceAtr?: number;
-  /** Same stop distance expressed in LTF ATR for cross-timeframe diagnostics. */
-  stopDistanceLtfAtr?: number;
-  stopAtrTimeframe?: import("./types").Timeframe;
-  grossTargetR?: number;
-  targetDistanceAtr?: number;
-  frictionR?: number;
-  tp1PartialR?: number;
-  realizedGrossR?: number;
-}
-
-/** Stable identity for a qualified setup lifecycle. A new POI or new sweep creates a new identity. */
-export function setupLifecycleKey(input: {
-  direction: "LONG" | "SHORT";
-  poiTs: number;
-  poiHigh: number;
-  poiLow: number;
-  sweepTs?: number;
-  sweepTimeframe?: string;
-  sweepLevel?: number;
-  setup1IdmTs?: number;
-  setup1SweepTs?: number;
-  setup1IdmTf?: string;
-}): string {
-  const price = (value: number | undefined) => value == null ? "na" : value.toPrecision(10);
-  return [
-    input.direction, "SETUP",
-    input.poiTs, price(input.poiHigh), price(input.poiLow),
-    input.setup1IdmTf ?? input.sweepTimeframe ?? "na",
-    input.setup1IdmTs ?? "na",
-    input.setup1SweepTs ?? input.sweepTs ?? "na",
-    price(input.sweepLevel),
-  ].join("|");
-}
-export interface BacktestSetupDiagnostic {
-  ts: number;
-  direction: "LONG" | "SHORT";
-  trigger: "CHOCH";
-  poiTs: number;
-  confluence: number;
-  setupQuality?: AnalysisResult["setupQuality"];
-  entry: number;
-  sl: number;
-  tp1: number;
-  tp: number;
-  entryDistanceAtr?: number;
-  stopDistanceAtr?: number;
-  grossTargetR?: number;
-  targetDistanceAtr?: number;
-  targetAudit?: AnalysisResult["targetAudit"];
-  frictionR?: number;
-  status: "PENDING" | "CANCELLED_UNFILLED" | "REJECTED_INVALID_RISK" | "REJECTED_STOP_GEOMETRY" | "REJECTED_TARGET_REWARD" | "REJECTED_FRICTION" | "REJECTED_DIRECTIONAL_GEOMETRY" | "TRADED";
-  detail?: string;
-  fillTs?: number;
-  exitReason?: ExitReason;
-  /** Signal-generation context captured at the exact historical evaluation cutoff. */
-  htfBias?: string;
-  mtfBias?: string;
-  biasTimeframe?: string;
-  biasReason?: string;
-  counterTrendAllowed?: boolean;
-  counterTrendReason?: string;
-  poiTrack?: string;
-  poiOrigin?: string;
-  poiLabel?: string;
-  setupModel?: string;
-  setupState?: string;
-  sweep?: { swept: boolean; timeframe?: string; level?: number; price?: number; index?: number; preRaidMinor?: number; message: string; candle?: { ts: number; open: number; high: number; low: number; close: number } };
-  choch?: { valid: boolean; direction?: string; ts?: number; preRaidLevel?: number; validationType: string; message: string };
-  /** Setup 1 lifecycle evidence; diagnostic only, never used to gate an order. */
-  setup1Lifecycle?: {
-    poiAgeBars: number;
-    poiKey: string;
-    inducementTs?: number;
-    inducementLevel?: number;
-    sweepTs?: number;
-    poiTapTs?: number;
-    sweepTimeframe?: string;
-    sweepKey?: string;
-    stopBeyondProtectedLevel?: boolean;
-  };
-  checklist?: { key: string; label: string; passed: boolean; detail: string }[];
-  confluenceModules?: { key: string; label: string; points: number; max: number; passed: boolean; detail: string }[];
-  stopAtrTimeframe?: string;
-  stopAudit?: {
-    anchorPrice: number;
-    anchorSource: string;
-    atrBuffer: number;
-    spreadBuffer: number;
-    totalBuffer: number;
-    protectedLevel?: number;
-    protectedLevelTs?: number;
-    protectedLevelIndex?: number;
-    protectedLevelAgeBars?: number;
-    protectedLevelTimeframe?: string;
-    poiOriginTs?: number;
-    protectedLevelAfterPoi?: boolean;
-    protectedLevelDistanceFromPoi?: number;
-    protectedLevelDistanceFromEntry?: number;
-    stopBeyondProtectedLevel: boolean | null;
-    stopDistanceFromProtectedLevel?: number;
-  };
-  atrAtSignal?: number;
-  exit?: number;
-  realizedR?: number;
-  barsHeld?: number;
-  tp1Touched?: boolean;
 }
 
 export interface BacktestResult {
@@ -157,45 +38,22 @@ export interface BacktestResult {
   equityCurve: { ts: number; equity: number }[];
   /** Candles scored by the full checklist. */
   signalsScored: number;
-  /** Historical candles skipped because no observed dealing range could be established. */
-  /** Scored candles that passed the Core SMC 60-point gate and execution gates. */
+  /** Scored candles that reached the hardcoded 75-point threshold at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
+  /** Qualified setups whose OB limit entry was never traded through. */
+  noFillSetups: number;
   slHits: number;
+  /** Trades closed AT TP1 (M1 / M15 timeframes). */
+  tp1Hits: number;
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
   tp2Hits: number;
-  winningTrades?: number;
-  losingTrades?: number;
-  rejectedHtfBias?: number;
-  rejectedDuplicateSetup?: number;
-  rejectedInvalidRisk?: number;
-  rejectedDirectionalGeometry?: number;
-  rejectedPoi?: number;
-  rejectedPrematureLtf?: number;
-  rejectedStopGeometry?: number;
-  rejectedTargetReward?: number;
-  rejectedFriction?: number;
-  rejectedConfluence?: number;
-  rejectedPoiTap?: number;
-  confluenceScoreSum?: number;
-  confluenceScoreMax?: number;
-  confluenceModules?: Record<string, { passed: number; failed: number; points: number }>;
-  /** Per-module, score-distribution and checklist failure counts across every scored candle. */
-  confluenceDiagnostics?: ReturnType<typeof createConfluenceDiagnostics>;
-  /** First 50 unique qualified setups with their exact execution-stage outcome. */
-  setupDiagnostics?: BacktestSetupDiagnostic[];
-  /** Walk-forward empirical calibration; absent/insufficient means no probability is published. */
-  empiricalCalibration?: EmpiricalCalibrationReport;
-  /** Aggregate milliseconds spent in profiled SMC stages across all evaluated candles. */
-  smcProfile?: Record<string, number>;
-  /** Counts of institutional-engine blocking reasons across every scored historical evaluation. */
-  engineBlockReasonEvaluations?: Record<string, number>;
-  /** Blocking reasons split by matrix and confirmed institutional direction. */
-  engineBlockReasonEvaluationsByMatrixDirection?: Record<string, Record<string, number>>;
-  /** Scored evaluations that did not expose the institutional engine state for diagnosis. */
-  engineEvaluationsWithoutState?: number;
+  /** Trades force-closed at market after the holding window expired. */
+  timedOutTrades: number;
+  /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
+  unfilledRunners: number;
 }
 
 export interface BacktestOptions {
@@ -207,17 +65,20 @@ export interface BacktestOptions {
   mtfCandles?: Candle[];
   /** Native HTF candles so each historical step is scored with live-equivalent inputs. */
   htfCandles?: Candle[];
+  /** Real M5 stream for the M15 cross-hierarchy override (never synthesised). */
+  crossLtfCandles?: Candle[];
+  /** Real 4H stream for the M15 cross-hierarchy override. */
+  crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
   /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
   btc?: import("./btc-context").BTCCandles;
+  /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
+  fillWindow?: number;
+  /** Candles a filled trade is held before it is closed at market. */
+  holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
-  minStopDistanceAtr?: number;
-  minNetTargetR?: number;
-  maxFrictionShareOfTarget?: number;
-  /** Shared structural cache for identical historical snapshots across comparison passes. */
-  structureCache?: PipelineStructureCache;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -234,9 +95,9 @@ export function barInterval(candles: Candle[]): number {
  * Timestamp-only filtering leaked the still-forming bar (a 1D bar opened this morning) into
  * the historical bias — that is look-ahead. Binary search keeps this O(log n) per step.
  */
-export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownInterval?: number): Candle[] | undefined {
+export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
   if (!candles?.length) return undefined;
-  const interval = knownInterval ?? barInterval(candles);
+  const interval = barInterval(candles);
   let lo = 0;
   let hi = candles.length;
   while (lo < hi) {
@@ -248,523 +109,243 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number, knownI
   return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
-/**
- * Monotonic closed-prefix cursor for historical backtests. Supporting feeds are
- * timestamp-sorted and each backtest cutoff only moves forward, so append newly
- * closed candles once instead of binary-searching and copying the entire prefix
- * on every evaluation. The returned prefix is consumed synchronously by the
- * pipeline; callers must not retain or mutate it.
- */
-function createClosedPrefixCursor(candles: Candle[] | undefined, interval: number) {
-  let next = 0;
-  const prefix: Candle[] = [];
-  return (cutoff: number): Candle[] | undefined => {
-    if (!candles?.length) return undefined;
-    while (next < candles.length && candles[next].ts + interval <= cutoff + 1) {
-      prefix.push(candles[next]);
-      next++;
-    }
-    return prefix.length ? prefix : undefined;
-  };
-}
-
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
-  // Compute each supporting stream's bar interval once. Re-sorting the same first 49
-  // timestamp deltas on every historical step was redundant CPU work, especially on M5.
-  const mtfInterval = opts.mtfCandles ? barInterval(opts.mtfCandles) : 0;
-  const htfInterval = opts.htfCandles ? barInterval(opts.htfCandles) : 0;
-  const ltfInterval = barInterval(candles);
-  const btcMacroInterval = opts.btc ? barInterval(opts.btc.macro) : 0;
-  const btcInterInterval = opts.btc ? barInterval(opts.btc.inter) : 0;
-  const btcMicroInterval = opts.btc ? barInterval(opts.btc.micro) : 0;
-  // Every historical cutoff advances monotonically. Maintain one append-only
-  // closed prefix per supporting stream to avoid repeatedly copying all prior
-  // MTF/HTF/BTC candles at every LTF evaluation.
-  const closedMtfAt = createClosedPrefixCursor(opts.mtfCandles, mtfInterval);
-  const closedHtfAt = createClosedPrefixCursor(opts.htfCandles, htfInterval);
-  const closedBtcMacroAt = createClosedPrefixCursor(opts.btc?.macro, btcMacroInterval);
-  const closedBtcInterAt = createClosedPrefixCursor(opts.btc?.inter, btcInterInterval);
-  const closedBtcMicroAt = createClosedPrefixCursor(opts.btc?.micro, btcMicroInterval);
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
-  // Use the complete available closed history by default. A fixed 200-bar
-  // rolling slice can hide older protected levels, OB displacement origins,
-  // IDM pivots and the sweep→tap lifecycle during 30-day matrix validation.
-  // An explicit window remains available only for deliberate diagnostic runs.
-  const window = opts.window;
-  // Begin at the first evaluable closed-candle prefix. The V2 engine determines
-  // when confirmed structure exists; no arbitrary 200-bar minimum is imposed.
-  const firstEvaluationIndex = Math.max(1, window ?? 1);
+  const window = opts.window ?? 200;
   const step = opts.step ?? 1;
+  const fillWindow = opts.fillWindow ?? 30;
+  const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
-  const setupDiagnostics: BacktestSetupDiagnostic[] = [];
-  const structureCache = opts.structureCache ?? createPipelineStructureCache(4096);
-  const smcProfile: Record<string, number> = {};
-  const engineBlockReasonEvaluations: Record<string, number> = {};
-  const engineBlockReasonEvaluationsByMatrixDirection: Record<string, Record<string, number>> = {};
-  let engineEvaluationsWithoutState = 0;
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
   let qualified = 0;
   let filtered = 0;
-  let rejectedHtfBias = 0;
-  let rejectedDuplicateSetup = 0;
-  let rejectedInvalidRisk = 0;
-  let rejectedDirectionalGeometry = 0;
-  let rejectedPoi = 0;
-  let rejectedPrematureLtf = 0;
-  let rejectedStopGeometry = 0;
-  let rejectedTargetReward = 0;
-  let rejectedFriction = 0;
-  let rejectedConfluence = 0;
-  let rejectedPoiTap = 0;
-  let confluenceScoreSum = 0;
-  let confluenceScoreMax = 0;
-  const confluenceModules: Record<string, { passed: number; failed: number; points: number }> = {};
-  const confluenceDiagnostics = createConfluenceDiagnostics();
-  // One position at a time: the slot is released only after SL/TP2 resolves the filled trade.
+  let noFill = 0;
+  let timedOut = 0;
+  let unfilledRunners = 0;
+  // One position at a time: no new signal is taken until the open trade has closed.
   let busyUntil = -1;
-  // The same confirmed setup can persist across candles. Count each distinct
-  // direction/POI/inducement lifecycle once so counters describe setups, not candles.
+  // The same setup re-prints on every candle until price reaches it. Count each distinct
+  // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
-  // An HTF POI/OB can authorize one completed setup lifecycle only.
-  const consumedPoiKeys = new Set<string>();
-  const minStopDistanceAtr = opts.minStopDistanceAtr ?? 0.5;
-  const minNetTargetR = opts.minNetTargetR ?? 1;
-  const maxFrictionShareOfTarget = opts.maxFrictionShareOfTarget ?? 0.15;
-  const tp1ScaleOutPct = 0.5;
-  // All matrices use one exit model: bank 50% at TP1, move the remainder
-  // to breakeven, and manage the runner to TP2/SL.
+  // M1, M5 and M15 execution timeframes: TP1 closes the trade as a win.
+  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
    * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  for (let i = firstEvaluationIndex; i < candles.length; i += step) {
+  for (let i = window; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
-    const slice = candles.slice(window == null ? 0 : Math.max(0, i - window), i);
+    const slice = candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
-    const res = processSMCStream({
-        symbol,
-        matrix,
-        mode,
-        ltfCandles: slice,
-        mtfCandles: closedMtfAt(cutoff),
-        htfCandles: closedHtfAt(cutoff),
-        btc: opts.btc
-          ? (() => {
-              const macro = closedBtcMacroAt(cutoff);
-              const inter = closedBtcInterAt(cutoff);
-              const micro = closedBtcMicroAt(cutoff);
-              return macro && micro && macro.length >= 30 && micro.length >= 30
-                ? { macro, inter: inter ?? [], micro }
-                : undefined;
-            })()
-          : undefined,
-        assetType: opts.assetType,
-        structureCache,
-        profile: smcProfile,
-    });
-    // Count each successful V2 pipeline evaluation exactly once.
+    // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
+    // override is exercised historically exactly as it is live. Never synthesised.
+    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff) : undefined;
+    const crossHierarchy =
+      crossLtf && crossLtf.length >= 60
+        ? {
+            matrix: MATRIX_B,
+            ltfCandles: crossLtf,
+            mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
+            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff),
+          }
+        : undefined;
     scored++;
-    const engineState = res.institutionalEngine;
-    if (engineState) {
-      const engineDirection = engineState.trend === 1
-        ? "LONG"
-        : engineState.trend === -1
-          ? "SHORT"
-          : "UNSET";
-      const matrixDirectionKey = `${matrix.name}|${engineDirection}`;
-      const matrixDirectionReasons = engineBlockReasonEvaluationsByMatrixDirection[matrixDirectionKey] ?? {};
-      // setupQuality.reasons includes adapter-level diagnostics (for example the
-      // Premium/Discount array explanation) as well as engine blockers. Prefer it
-      // so the matrix breakdown matches the reasons actually shown to users.
-      const diagnosticReasons = res.setupQuality?.reasons ?? engineState.blockedReasons ?? [];
-      for (const rawReason of diagnosticReasons) {
-        const reason = rawReason.trim();
-        if (!reason) continue;
-        engineBlockReasonEvaluations[reason] = (engineBlockReasonEvaluations[reason] ?? 0) + 1;
-        matrixDirectionReasons[reason] = (matrixDirectionReasons[reason] ?? 0) + 1;
-      }
-      engineBlockReasonEvaluationsByMatrixDirection[matrixDirectionKey] = matrixDirectionReasons;
-    } else {
-      engineEvaluationsWithoutState++;
-    }
-    confluenceScoreSum += res.confluence.total;
-    confluenceScoreMax = Math.max(confluenceScoreMax, res.confluence.total);
-    for (const module of res.confluence.modules ?? []) {
-      const stat = confluenceModules[module.key] ?? { passed: 0, failed: 0, points: 0 };
-      if (module.passed) stat.passed++;
-      else stat.failed++;
-      stat.points += module.points;
-      confluenceModules[module.key] = stat;
-    }
-    recordConfluenceEvaluation(confluenceDiagnostics, res.confluence.total, res.confluence.modules ?? [], res.checklist ?? [], res.setupQuality?.reasons ?? []);
-    if (!res.confluence.modules?.some((module) => module.key === "CORE_SMC" && module.passed)) {
-      rejectedConfluence++;
-      continue;
-    }
-    // Backtests use the same V2 authorization result as live analysis and scanning.
-    if (res.tradeStatus != null && res.tradeStatus !== "Execution Triggered") {
-      rejectedConfluence++;
-      continue;
-    }
-    if (!res.checklist.find((rule) => rule.key === "htf_bias")?.passed) { rejectedHtfBias++; continue; }
-    if (res.poi.status !== "VALID_PROTECTED") { rejectedPoi++; continue; }
-    if (res.ltfTrigger === "NONE") { rejectedPrematureLtf++; continue; }
-    const confirmationTs = res.choch.ts;
-    // V2 has one active setup model: IDM sweep → subsequent POI tap → LTF shift.
-    // Retain a candle-level chronology assertion for the V2 sweep → subsequent POI tap → LTF shift lifecycle.
-    const poiTapIndex = slice.findIndex((c) =>
-      c.ts >= res.poi.ob.ts &&
-      c.high >= res.poi.ob.low && c.low <= res.poi.ob.high &&
-      (confirmationTs == null || c.ts <= confirmationTs)
-    );
-    const poiTapBeforeConfirmation = poiTapIndex >= 0;
-    if (!poiTapBeforeConfirmation) { rejectedPoiTap++; continue; }
+    const res = processSMCStream({
+      symbol,
+      matrix,
+      mode,
+      ltfCandles: slice,
+      mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
+      htfCandles: closedUpTo(opts.htfCandles, cutoff),
+      crossHierarchy,
+      btc: opts.btc
+        ? (() => {
+            const macro = closedUpTo(opts.btc.macro, cutoff);
+            const inter = closedUpTo(opts.btc.inter, cutoff);
+            const micro = closedUpTo(opts.btc.micro, cutoff);
+            return macro && micro && macro.length >= 30 && micro.length >= 30
+              ? { macro, inter: inter ?? [], micro }
+              : undefined;
+          })()
+        : undefined,
+      // Reachability is proven by the fill loop below, not by a screen-distance filter.
+      requirePoiReach: false,
+      assetType: opts.assetType,
+    });
+    // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
+    // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
+    // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
+    if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
     // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
     // ticks every candle, so a price key would let the same zone be counted dozens of times.
-    const setupKey = setupLifecycleKey({
-      direction: res.direction,
-      poiTs: res.poi.ob.ts,
-      poiHigh: res.poi.ob.high,
-      poiLow: res.poi.ob.low,
-      sweepTs: res.liquiditySweep?.ts,
-      sweepTimeframe: res.liquiditySweep?.timeframe,
-      sweepLevel: res.setup1Lifecycle?.idm,
-      setup1IdmTs: res.setup1Lifecycle?.idmTs,
-      setup1SweepTs: res.setup1Lifecycle?.sweepTs,
-      setup1IdmTf: res.setup1Lifecycle?.idmTf,
-    });
-    const poiLifecycleKey = `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(10)}|${res.poi.ob.low.toPrecision(10)}`;
-    if (seenSetups.has(setupKey) || consumedPoiKeys.has(poiLifecycleKey)) { rejectedDuplicateSetup++; continue; }
+    const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
+    const setupKey = res.ltfTrigger === "SCOB"
+      ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
+      : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    if (seenSetups.has(setupKey)) continue;
+    seenSetups.add(setupKey);
     qualified++;
-    // Capture ATR before building the diagnostic; referencing a later const here
-    // triggers a runtime temporal-dead-zone ReferenceError on qualified setups.
-    const atrAtSignal = res.atr14;
-    const dir = res.direction;
-    const diagnostic: BacktestSetupDiagnostic = {
-      ts: cutoff,
-      direction: res.direction,
-      trigger: "CHOCH",
-      poiTs: res.poi.ob.ts,
-      confluence: res.confluence.total,
-      setupQuality: res.setupQuality ? { ...res.setupQuality, reasons: [...res.setupQuality.reasons] } : undefined,
-      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
-      entry, sl, tp1, tp,
-      status: "PENDING",
-      htfBias: res.htfBias,
-      mtfBias: res.mtfBias,
-      biasTimeframe: res.biasTimeframe,
-      biasReason: res.biasReason,
-      counterTrendAllowed: res.counterTrendAllowed,
-      counterTrendReason: res.counterTrendReason,
-      poiTrack: res.poiTrack,
-      poiOrigin: res.poiOrigin,
-      poiLabel: res.poi.label,
-      setupModel: res.setupModel,
-      setupState: res.setupState,
-      sweep: res.liquiditySweep,
-      choch: {
-        valid: res.choch.valid,
-        direction: res.choch.direction,
-        ts: res.choch.ts,
-        preRaidLevel: res.choch.preRaidLevel,
-        validationType: res.choch.validationType,
-        message: res.choch.message,
-      },
-      setup1Lifecycle: {
-        poiAgeBars: Math.max(0, slice.length - 1 - slice.findIndex((c) => c.ts >= res.poi.ob.ts)),
-        poiKey: `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(8)}|${res.poi.ob.low.toPrecision(8)}`,
-        inducementTs: res.setup1Lifecycle?.idmTs,
-        inducementLevel: res.setup1Lifecycle?.idm,
-        sweepTs: res.setup1Lifecycle?.sweepTs,
-        poiTapTs: res.setup1Lifecycle?.poiTapTs,
-        sweepTimeframe: res.setup1Lifecycle?.idmTf,
-        sweepKey: res.setup1Lifecycle?.sweepTs != null
-          ? `${res.direction}|${res.setup1Lifecycle.idmTf}|${res.setup1Lifecycle.idmTs}|${res.setup1Lifecycle.sweepTs}|${res.setup1Lifecycle.idm?.toPrecision(8)}`
-          : undefined,
-        stopBeyondProtectedLevel: dir === "LONG"
-          ? res.protectedLow != null && sl < res.protectedLow
-          : res.protectedHigh != null && sl > res.protectedHigh,
-      },
-      checklist: res.checklist.map(({ key, label, passed, detail }) => ({ key, label, passed, detail })),
-      confluenceModules: res.confluence.modules.map(({ key, label, points, max, passed, detail }) => ({ key, label, points, max, passed, detail })),
-      stopAtrTimeframe: res.stopAtrTimeframe,
-      stopAudit: res.stopAudit ? { ...res.stopAudit } : undefined,
-      targetAudit: res.targetAudit ? { ...res.targetAudit } : undefined,
-      atrAtSignal,
-    };
-    if (setupDiagnostics.length < 50) setupDiagnostics.push(diagnostic);
     const risk = Math.abs(entry - sl);
-    if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) {
-      diagnostic.status = "REJECTED_INVALID_RISK";
-      diagnostic.detail = "Entry, stop, target or risk is non-finite/invalid";
-      rejectedInvalidRisk++;
-      filtered++;
-      continue;
-    }
-    const entryDistanceAtr = atrAtSignal > 0 ? Math.abs(entry - slice[slice.length - 1].close) / atrAtSignal : Infinity;
-    const stopAtrAtSignal = res.stopAtr14 && res.stopAtr14 > 0 ? res.stopAtr14 : atrAtSignal;
-    const stopDistanceAtr = stopAtrAtSignal > 0 ? risk / stopAtrAtSignal : Infinity;
-    const stopDistanceLtfAtr = atrAtSignal > 0 ? risk / atrAtSignal : Infinity;
-    diagnostic.entryDistanceAtr = entryDistanceAtr;
-    diagnostic.stopDistanceAtr = stopDistanceAtr;
-    diagnostic.stopDistanceLtfAtr = stopDistanceLtfAtr;
-    diagnostic.stopAtrTimeframe = res.stopAtrTimeframe ?? matrix.ltf;
-    if (stopDistanceAtr < minStopDistanceAtr) {
-      diagnostic.status = "REJECTED_STOP_GEOMETRY";
-      diagnostic.detail = `Stop distance ${stopDistanceAtr.toFixed(2)} ${diagnostic.stopAtrTimeframe} ATR (LTF equivalent ${stopDistanceLtfAtr.toFixed(2)} ATR; minimum ${minStopDistanceAtr})`;
-      rejectedStopGeometry++;
-      continue;
-    }
+    if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
+    const dir = res.direction;
+    // Directional sanity: the stop must sit on the correct side of the entry.
+    if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
+
+    // ---- Limit fill: the OB mean must actually be traded through ----------
+    let fillIdx = -1;
+    let runnerIdx = -1;
+    let runnerTarget: "TP1" | "TP2" | null = null;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    // The minimum 3R qualification is always measured to the TP2 runner target.
-    const grossTargetR = Math.abs(tp - entry) / risk;
-    const targetDistanceAtr = atrAtSignal > 0 ? Math.abs(tp - entry) / atrAtSignal : Infinity;
-    const netTargetR = grossTargetR - fric;
-    diagnostic.grossTargetR = grossTargetR;
-    diagnostic.targetDistanceAtr = targetDistanceAtr;
-    if (grossTargetR < 3 || netTargetR < minNetTargetR) {
-      diagnostic.status = "REJECTED_TARGET_REWARD";
-      diagnostic.detail = grossTargetR < 3
-        ? `TP2 is ${grossTargetR.toFixed(2)}R; institutional minimum is 3.00R`
-        : `Net target ${netTargetR.toFixed(2)}R (minimum ${minNetTargetR}R) / target distance ${targetDistanceAtr.toFixed(2)} ATR`;
-      rejectedTargetReward++;
+    // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
+    const fillLimit = scobPre ? 1 : fillWindow;
+    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
+      const c = candles[j];
+      if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
+      // Stopped out before the entry ever filled — the setup simply never happened.
+      if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
+      // Price ran the intended direction WITHOUT ever returning to the OB (CHoCH printed
+      // right at / just off the block). It reached target without risking the stop — a win.
+      if (dir === "LONG" ? c.high >= tp : c.low <= tp) { runnerIdx = j; runnerTarget = "TP2"; break; }
+      if (fastTF && (dir === "LONG" ? c.high >= tp1 : c.low <= tp1)) { runnerIdx = j; runnerTarget = "TP1"; break; }
+    }
+    if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
+      const target = runnerTarget === "TP1" ? tp1 : tp;
+      const r = Math.abs(target - entry) / risk - fric;
+      equity += r;
+      unfilledRunners++;
+      trades.push({
+        ts: candles[i].ts,
+        direction: dir,
+        entry,
+        sl,
+        tp1,
+        tp,
+        exit: target,
+        outcome: r > 0 ? "WIN" : "LOSS",
+        exitReason: runnerTarget,
+        tp1Touched: true,
+        hitTP1: runnerTarget === "TP1",
+        timedOut: false,
+        unfilledRunner: true,
+        r,
+      });
+      equityCurve.push({ ts: candles[runnerIdx].ts, equity });
+      busyUntil = runnerIdx;
       continue;
     }
-    diagnostic.frictionR = fric;
-    if (grossTargetR > 0 && fric / grossTargetR > maxFrictionShareOfTarget) {
-      diagnostic.status = "REJECTED_FRICTION";
-      diagnostic.detail = `Friction consumes ${(fric / grossTargetR * 100).toFixed(1)}% of gross target`;
-      rejectedFriction++;
-      continue;
-    }
-    // Directional sanity: the stop must sit on the correct side of the entry.
-    if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) {
-      diagnostic.status = "REJECTED_DIRECTIONAL_GEOMETRY";
-      diagnostic.detail = "Stop/target is on the wrong side of entry";
-      rejectedDirectionalGeometry++;
-      filtered++;
-      continue;
-    }
+    if (fillIdx < 0) { noFill++; continue; }
 
-        // The order has now passed all execution gates. Consume this POI/sweep lifecycle
-    // even if the limit never fills; a later CHoCH cannot submit a duplicate order.
-    seenSetups.add(setupKey);
-
-    // Confirmation arms a resting OB-midpoint limit. Only subsequent closed
-    // candles may fill it; a signal candle can never also be the fill candle.
-    // If price closes through the structural stop before entry, cancel the order.
-    // If one OHLC candle spans both entry and stop, intrabar order is unknowable:
-    // conservatively classify it as ambiguous/no-fill rather than inventing a path.
-    // `i` is the first candle AFTER the signal prefix (slice ends at i - 1).
-    // Include it: starting at i + 1 silently skipped the first eligible fill candle.
-    const lifecycle = evaluateRestingLimitLifecycle(candles.slice(i), dir, entry, sl, res.poi.ob.high, res.poi.ob.low);
-    const fillIdx = lifecycle.status === "FILLED" && lifecycle.fillIndex != null ? i + lifecycle.fillIndex : -1;
-    if (fillIdx < 0) {
-      consumedPoiKeys.add(poiLifecycleKey);
-      diagnostic.status = lifecycle.status === "CANCELLED" ? "CANCELLED_UNFILLED" : "PENDING";
-      diagnostic.detail = lifecycle.reason ?? "Resting OB-midpoint limit was not touched in the available subsequent candle history.";
-      diagnostic.fillTs = undefined;
-      continue;
-    }
     let exitReason: ExitReason | null = null;
     let exit = entry;
     let exitTs = candles[fillIdx].ts;
     let exitIdx = fillIdx;
     let tp1Touched = false;
-    let tp1Ts: number | undefined;
-    let currentSl = sl;
-    let remainingPct = 1;
-    let realizedGrossR = 0;
-    let tp1PartialR = 0;
-    const realize = (price: number, fraction: number) => {
-      const signedMove = dir === "LONG" ? price - entry : entry - price;
-      return (signedMove / risk) * fraction;
-    };
-    const lastIdx = candles.length - 1;
-    const processExitCandle = (c: Candle): boolean => {
-      const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-      const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
-      const slPrint = dir === "LONG" ? c.low <= currentSl : c.high >= currentSl;
-      // Conservative OHLC sequencing: stop first if SL and the first TP1 occur in one bar.
-      if (slPrint) {
-        if (tp1Touched) {
-          // TP1 was scaled out earlier; the remaining position stopped at
-          // breakeven. This is not a TP1-price close and must be reported separately.
-          exitReason = "BE_AFTER_TP1";
-          exit = entry;
-          realizedGrossR += realize(entry, remainingPct);
-        } else {
-          exitReason = "SL";
-          exit = sl;
-          realizedGrossR += realize(sl, remainingPct);
-        }
-        exitTs = c.ts;
-        return true;
-      }
-      if (tp1Print && !tp1Touched) {
-        tp1Touched = true;
-        tp1Ts = c.ts;
-        const partial = Math.min(remainingPct, tp1ScaleOutPct);
-        tp1PartialR = realize(tp1, partial);
-        realizedGrossR += tp1PartialR;
-        remainingPct -= partial;
-        currentSl = entry;
-      }
-      if (tp2Print && remainingPct > 0) {
-        exitReason = "TP2";
-        exit = tp;
-        realizedGrossR += realize(tp, remainingPct);
-        remainingPct = 0;
-        exitTs = c.ts;
-        return true;
-      }
-      return false;
-    };
-    // The fill candle only establishes the entry. Exit checks begin on the
-    // next fully subsequent candle so one OHLC bar cannot both fill and exit.
-    for (let j = fillIdx + 1; j <= lastIdx; j++) {
+    const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
+    for (let j = fillIdx; j <= lastIdx; j++) {
+      const c = candles[j];
       exitIdx = j;
-      if (processExitCandle(candles[j])) break;
-    }
-    let slotReleaseIdx = exitIdx;
-    if (!exitReason) {
-      // Available history ended before SL/TP2. Never manufacture a timeout exit.
-      // If TP1 was already banked, preserve that realized win and expose the runner
-      // as open; otherwise leave the filled trade unresolved and out of outcome stats.
-      consumedPoiKeys.add(poiLifecycleKey);
-      busyUntil = candles.length - 1;
-      diagnostic.fillTs = candles[fillIdx].ts;
-      diagnostic.tp1Touched = tp1Touched;
-      diagnostic.barsHeld = lastIdx - fillIdx;
-      if (tp1Touched) {
-        const partialNetR = realizedGrossR - fric;
-        diagnostic.status = "TRADED";
-        diagnostic.exitReason = "TP1";
-        diagnostic.exit = tp1;
-        diagnostic.realizedR = partialNetR;
-        const outcome: "WIN" | "LOSS" = Number.isFinite(partialNetR) && partialNetR > 0 ? "WIN" : "LOSS";
-        trades.push({
-          ts: candles[fillIdx].ts, signalTs: cutoff, resolvedTs: tp1Ts ?? exitTs,
-          direction: dir, entry, sl, tp1, tp, exit: tp1, outcome,
-          exitReason: "TP1", tp1Touched: true,
-          runnerOpen: true, r: partialNetR, pnlR: partialNetR,
-          barsHeld: lastIdx - fillIdx, ltfModel: res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
-          htfBias: res.htfBias, marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
-          biasTimeframe: res.biasTimeframe, poiTrack: res.poiTrack, poiStatus: res.poi.status,
-          confluence: res.confluence.total, atrAtEntry: atrAtSignal, entryDistanceAtr,
-          stopDistanceAtr, grossTargetR, targetDistanceAtr, frictionR: fric,
-          tp1PartialR, realizedGrossR,
-        });
-        equity += partialNetR;
-        equityCurve.push({ ts: exitTs, equity });
-      } else {
-        diagnostic.status = "PENDING";
-        diagnostic.detail = "Filled; still open when available historical data ended before SL or TP1";
+      const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
+      // A candle spanning both levels is resolved conservatively: SL first.
+      const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
+      const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+      if (slPrint) {
+        // TP1 is still recorded as touched when the same candle also reached it.
+        if (tp1Print) tp1Touched = true;
+        exitReason = "SL"; exit = sl; exitTs = c.ts; break;
       }
-      continue;
+      if (tp1Print) {
+        tp1Touched = true;
+        // Fast timeframes bank TP1 as the win; slower matrices keep running to TP2.
+        if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+      }
+      if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
     }
-    consumedPoiKeys.add(poiLifecycleKey);
-    diagnostic.status = "TRADED";
-    diagnostic.fillTs = candles[fillIdx].ts;
-    diagnostic.exitReason = exitReason!;
-    const r = realizedGrossR - fric;
-    diagnostic.exit = exit;
-    diagnostic.realizedR = r;
-    diagnostic.barsHeld = exitIdx - fillIdx;
-    diagnostic.tp1Touched = tp1Touched;
-    const outcome = Number.isFinite(r) && r > 0 ? "WIN" : "LOSS";
+    if (!exitReason) {
+      // Neither level printed inside the holding window. The slot is still released at the
+      // window end (busyUntil = lastIdx) so later setups aren't blocked, but the trade is
+      // tracked forward and attributed to whichever of SL / TP1 / TP2 price reaches first.
+      const releaseIdx = Math.min(lastIdx, candles.length - 1);
+      for (let j = releaseIdx + 1; j < candles.length; j++) {
+        const c = candles[j];
+        const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
+        const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
+        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
+        if (slPrint) { if (tp1Print) tp1Touched = true; exitReason = "SL"; exit = sl; exitTs = c.ts; break; }
+        if (tp1Print) {
+          tp1Touched = true;
+          if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
+        }
+        if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
+      }
+      if (!exitReason) {
+        // Dataset ended before any level printed — close at the last available price.
+        const closeCandle = candles[candles.length - 1];
+        exit = closeCandle.close;
+        exitTs = closeCandle.ts;
+        exitReason = "TIMEOUT";
+        timedOut++;
+      }
+      exitIdx = releaseIdx;
+    }
+    // R is always derived from the real exit against the OB entry, never hardcoded.
+    const signed = dir === "LONG" ? exit - entry : entry - exit;
+    const r = signed / risk - fric;
     equity += r;
     trades.push({
       ts: candles[fillIdx].ts,
-      signalTs: cutoff,
-      resolvedTs: exitTs,
       direction: dir,
       entry,
       sl,
       tp1,
       tp,
       exit,
-      outcome,
-      exitReason: exitReason!,
+      outcome: r > 0 ? "WIN" : "LOSS",
+      exitReason,
       tp1Touched,
+      hitTP1: exitReason === "TP1",
+      timedOut: exitReason === "TIMEOUT",
+      unfilledRunner: false,
       r,
-      pnlR: r,
-      barsHeld: exitIdx - fillIdx,
-      ltfModel: res.ltfTrigger === "CHOCH" ? "CHOCH_FVG" : "NONE",
-      htfBias: res.htfBias,
-      marketRegime: res.marketRegime ? { ...res.marketRegime } : undefined,
-      biasTimeframe: res.biasTimeframe,
-      poiTrack: res.poiTrack,
-      poiStatus: res.poi.status,
-      confluence: res.confluence.total,
-      atrAtEntry: atrAtSignal,
-      entryDistanceAtr,
-      stopDistanceAtr,
-      grossTargetR,
-      targetDistanceAtr,
-      frictionR: fric,
-      tp1PartialR,
-      realizedGrossR,
     });
     equityCurve.push({ ts: exitTs, equity });
-    busyUntil = slotReleaseIdx;
+    busyUntil = exitIdx;
   }
 
   const wins = trades.filter((t) => t.outcome === "WIN");
   const losses = trades.filter((t) => t.outcome === "LOSS");
-  const grossWin = trades.reduce((a, t) => a + Math.max(0, t.r), 0);
-  const grossLoss = Math.abs(trades.reduce((a, t) => a + Math.min(0, t.r), 0));
+  const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
+  const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
   // Equity is accumulated in entry order but stamped with the exit time — sort so the
   // rendered curve is monotonic in time.
   equityCurve.sort((a, b) => a.ts - b.ts);
-    return {
+  return {
     trades,
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
-    winningTrades: wins.length,
-    losingTrades: losses.length,
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     signalsScored: scored,
-
     qualifiedSignals: qualified,
     filteredSetups: filtered,
+    noFillSetups: noFill,
     slHits: trades.filter((t) => t.exitReason === "SL").length,
+    tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
-    rejectedHtfBias,
-    rejectedDuplicateSetup,
-    rejectedInvalidRisk,
-    rejectedDirectionalGeometry,
-    rejectedPoi,
-    rejectedPrematureLtf,
-    rejectedStopGeometry,
-    rejectedTargetReward,
-    rejectedFriction,
-    rejectedConfluence,
-    rejectedPoiTap,
-    confluenceScoreSum,
-    confluenceScoreMax,
-    confluenceModules,
-    confluenceDiagnostics,
-    smcProfile,
-    engineBlockReasonEvaluations,
-    engineBlockReasonEvaluationsByMatrixDirection,
-    engineEvaluationsWithoutState,
-    setupDiagnostics,
-    empiricalCalibration: buildEmpiricalCalibrationReport(trades),
+    timedOutTrades: timedOut,
+    unfilledRunners,
   };
 }
