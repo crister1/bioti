@@ -9,6 +9,7 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
+import { getOhlcvDiagnostics } from "./ohlcv-rate-safe";
 
 export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
@@ -249,6 +250,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
   const concurrency = Math.min(20, Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY));
   const apiCalls = { n: 0 };
   const fetchOhlcv = sharedTfFetcher(opts.fetchOhlcv, apiCalls);
+  const queueDiagnosticsAtStart = getOhlcvDiagnostics();
+  const phaseTimings = { liveAnalysisMs: 0, deepHistoryMs: 0, backtestMs: 0, backtestCandidates: 0 };
   const metrics: ScanMetrics = {
     startedAt: Date.now(),
     pairsScanned: 0,
@@ -362,6 +365,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
         if (!stage1.pass) metrics.stage1RejectedEvaluated++;
+        const analysisStartedAt = Date.now();
         const analysis = processSMCStream({
           btc,
           symbol: asset.symbol,
@@ -374,9 +378,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           formingCandle,
           assetType: asset.type,
         });
+        phaseTimings.liveAnalysisMs += Date.now() - analysisStartedAt;
         if (!analysis.confluence.triggered) { share(false); continue; }
 
         // Only qualified candidates pay for deep history; backtesting retains full native history.
+        const deepHistoryStartedAt = Date.now();
         const [deepLtf, deepMtf, deepHtf] = await Promise.all([
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
@@ -388,7 +394,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
         if (!deepL.length || !deepM.length || !deepH.length) { share(false); continue; }
         const deepBtc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        phaseTimings.deepHistoryMs += Date.now() - deepHistoryStartedAt;
+        const backtestStartedAt = Date.now();
+        phaseTimings.backtestCandidates++;
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
+        phaseTimings.backtestMs += Date.now() - backtestStartedAt;
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
@@ -448,6 +458,30 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     console.info(
       `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} rejected; ${finalMetrics.stage1RejectedEvaluated} rejected candidates reached Core SMC; ${finalMetrics.stage1FalseNegatives} passed Core SMC + backtest gates; false-negative rate ${falseNegativeRate == null ? "n/a" : `${falseNegativeRate.toFixed(2)}%`}.`,
     );
+    const q = getOhlcvDiagnostics();
+    const qStarted = q.requestsStarted - queueDiagnosticsAtStart.requestsStarted;
+    const qCompleted = q.requestsCompleted - queueDiagnosticsAtStart.requestsCompleted;
+    console.info("[Scanner Performance]", {
+      mode,
+      pairs: finalMetrics.pairsScanned,
+      pairsPerSecond: Number(finalMetrics.pairsPerSecond.toFixed(3)),
+      apiCalls: finalMetrics.apiCalls,
+      queue: {
+        requestsStarted: qStarted,
+        requestsCompleted: qCompleted,
+        failures: q.requestsFailed - queueDiagnosticsAtStart.requestsFailed,
+        timeouts: q.timeouts - queueDiagnosticsAtStart.timeouts,
+        cacheHits: q.cacheHits - queueDiagnosticsAtStart.cacheHits,
+        coalesced: q.coalescedRequests - queueDiagnosticsAtStart.coalescedRequests,
+        averageQueueWaitMs: qStarted ? Math.round((q.queueWaitMs - queueDiagnosticsAtStart.queueWaitMs) / qStarted) : 0,
+        averageProviderMs: qCompleted ? Math.round((q.providerMs - queueDiagnosticsAtStart.providerMs) / qCompleted) : 0,
+        maxQueueDepth: q.maxQueueDepth,
+        currentQueueDepth: q.queueDepth,
+        currentInFlight: q.inFlight,
+      },
+      phases: phaseTimings,
+      byTimeframe: q.byTimeframe,
+    });
     push({ type: "done", metrics: finalMetrics });
   })();
 
