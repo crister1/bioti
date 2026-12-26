@@ -3,7 +3,7 @@
  * navigates between pages. Components just subscribe to its state.
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
-import { historyLimit } from "@/lib/market/history";
+import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { scanUniverse, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
@@ -139,9 +139,9 @@ async function monitor(onlyPreEntry = false) {
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: scanHistoryLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: scanHistoryLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
@@ -185,8 +185,18 @@ async function monitor(onlyPreEntry = false) {
         await dropSetup(s);
         continue;
       }
-      // Re-run the backtest in the same mode/matrix so the displayed win rate stays current.
-      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: s.assetType });
+      // Re-run the backtest on full provider-native history only after live confluence passes.
+      const [deepLtf, deepMtf, deepHtf] = await Promise.all([
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+      ]);
+      const deepNow = Date.now();
+      const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
+      const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
+      const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
+      if (deepL.length < 60 || deepM.length < 2 || deepH.length < 2) continue;
+      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc, assetType: s.assetType });
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
         await dropSetup(s);
