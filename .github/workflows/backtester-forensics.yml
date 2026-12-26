@@ -5,12 +5,14 @@ on:
     branches: [main, fix/restore-choch-body-break-helper]
     paths:
       - "src/lib/smc/**"
+      - "src/lib/scanner/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backtester-forensics.yml"
   pull_request:
     paths:
       - "src/lib/smc/**"
+      - "src/lib/scanner/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backtester-forensics.yml"

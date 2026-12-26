@@ -3,7 +3,7 @@
  *
  * Streams validated setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
- * 75-point confluence) is consumed as-is and never modified here.
+ * 35-point confluence) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { historyLimit } from "@/lib/market/history";
@@ -71,7 +71,7 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
   const fresh = new Map<string, { at: number; candles: Candle[] }>();
   const inflight = new Map<string, Promise<{ candles: Candle[] }>>();
   return (args) => {
-    const key = `${args.data.symbol}|${args.data.timeframe}|${args.data.limit}`;
+    const key = `${args.data.symbol}|${args.data.assetType}|${args.data.pythSymbol ?? ""}|${args.data.timeframe}|${args.data.limit}`;
     const hit = fresh.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve({ candles: hit.candles });
     let p = inflight.get(key);
@@ -176,7 +176,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
-      const cacheKey = `${asset.symbol}|${matrix.name}|${mode}`;
+      const cacheKey = `${asset.symbol}|${asset.type}|${asset.pythSymbol ?? ""}|${matrix.name}|${mode}`;
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.

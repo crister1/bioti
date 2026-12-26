@@ -3,6 +3,8 @@
  * navigates between pages. Components just subscribe to its state.
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { historyLimit } from "@/lib/market/history";
+import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
@@ -32,6 +34,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let loaded = false;
 let fetchOhlcv: OhlcvFetcher | null = null;
 let fastTimer: ReturnType<typeof setInterval> | null = null;
+const monitoringSetups = new Set<string>();
 
 // ---- SCOB lifecycle (Pre-Entry → Confirmed | ❌ ⚠️ CANCELLED TRADE, held 120 s) ----
 export const CANCEL_HOLD_MS = 120_000;
@@ -131,13 +134,14 @@ async function monitor(onlyPreEntry = false) {
   for (const s of current) {
     if (s.phase === "CANCELLED") continue;
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
-    if (!matrix) continue;
+    if (!matrix || monitoringSetups.has(s.setupKey)) continue;
+    monitoringSetups.add(s.setupKey);
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 400 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
@@ -195,6 +199,8 @@ async function monitor(onlyPreEntry = false) {
       }
     } catch (e) {
       console.error("[scan-runner] monitor", s.symbol, e);
+    } finally {
+      monitoringSetups.delete(s.setupKey);
     }
   }
 }
@@ -204,7 +210,7 @@ export function configureScanRunner(
   next: { favorites: MarketSymbol[]; mode: Mode; volumeMultiplier: number },
   fetcher: OhlcvFetcher,
 ) {
-  fetchOhlcv = fetcher ?? (getOhlcv as unknown as OhlcvFetcher);
+  fetchOhlcv = createRateSafeOhlcvFetcher(fetcher ?? (getOhlcv as unknown as OhlcvFetcher));
   const modeChanged = config?.mode !== next.mode;
   config = next;
   if (modeChanged) {
