@@ -33,4 +33,4 @@ jobs:
         # npm install reconciles it in the ephemeral runner before tests.
         run: npm install --no-audit --no-fund
       - name: Run backtester forensic tests
-        run: npm test -- --reporter=verbose src/lib/smc/backtest.performance.test.ts src/lib/smc/choch.performance.test.ts
+        run: npm test -- --reporter=verbose src/lib/smc/backtest.performance.test.ts src/lib/smc/choch.performance.test.ts src/lib/smc/atr.performance.test.ts
