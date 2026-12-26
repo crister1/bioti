@@ -387,7 +387,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
         const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
         if (!deepL.length || !deepM.length || !deepH.length) { share(false); continue; }
-        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc, assetType: asset.type });
+        const deepBtc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
