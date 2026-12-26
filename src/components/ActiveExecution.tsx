@@ -134,7 +134,7 @@ export function ActiveExecution({
               </div>
               <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
                 <span>Matrix {s.matrix} · {s.mode} · 1:{s.rr.toFixed(2)} · WR {s.winRate.toFixed(0)}%</span>
-                <span className="text-bull font-semibold">{s.score}/100</span>
+                <span className="text-bull font-semibold">Combined {s.score}/100</span>
               </div>
             </li>
           ))}
