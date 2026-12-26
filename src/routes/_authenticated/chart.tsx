@@ -284,7 +284,7 @@ function ChartPage() {
             <div className="flex items-center gap-2 text-xs">
               {analysis.direction === "LONG" ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
               <span className={analysis.direction === "LONG" ? "text-emerald-400" : "text-red-400"}>{analysis.direction}</span>
-              <span className="text-muted-foreground">· Score {analysis.confluence.total}/100 · Pass ≥{analysis.confluence.threshold}</span>
+              <span className="text-muted-foreground">· Core SMC {analysis.confluence.modules[0]?.points ?? 0}/35 · {analysis.confluence.triggered ? "PASS" : "FAIL"}</span>
               <span className="text-muted-foreground">· {analysis.fibZone}</span>
               <span className="ml-auto text-muted-foreground">Px {analysis.currentPrice.toFixed(2)}</span>
             </div>
@@ -319,7 +319,7 @@ function ChartPage() {
             </ul>
             <div className="mt-2 border-t border-border pt-2 text-[11px]">
               <span className={analysis.confluence.triggered ? "text-emerald-400" : "text-muted-foreground"}>
-                {analysis.confluence.total}/100 · trigger ≥{analysis.confluence.threshold}
+                Core SMC {analysis.confluence.modules[0]?.points ?? 0}/35 · {analysis.confluence.triggered ? "PASS" : "FAIL"} · Combined {analysis.confluence.total}/100
               </span>
             </div>
           </div>

@@ -6,7 +6,7 @@ import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
-import { scoreConfluence, CONFLUENCE_THRESHOLD } from "./confluence";
+import { scoreConfluence } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
@@ -209,12 +209,12 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = total >= res.confluence.threshold;
+  const triggered = res.confluence.triggered;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
+    criticalFilterFailed: res.failureReasons.length > 0 && !triggered,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
@@ -628,7 +628,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
-  const criticalFilterFailed = failureReasons.length > 0 && confluence.total < CONFLUENCE_THRESHOLD;
+  const criticalFilterFailed = failureReasons.length > 0 && !confluence.triggered;
 
   return {
     symbol,
@@ -748,7 +748,7 @@ function processCore(input: ProcessInput): AnalysisResult {
       : m,
   );
   const total = modules.reduce((a, m) => a + m.points, 0);
-  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: total >= crossRes.confluence.threshold };
+  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: coreValid };
   const failureReasons = crossRes.failureReasons.filter((f) => !f.startsWith("CHoCH did not break"));
 
   return {
@@ -761,7 +761,7 @@ function processCore(input: ProcessInput): AnalysisResult {
     confluence,
     failureReasons,
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: failureReasons.length > 0 && total < confluence.threshold,
+    criticalFilterFailed: failureReasons.length > 0 && !confluence.triggered,
     tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
     hierarchyOverride: {
       active: true,

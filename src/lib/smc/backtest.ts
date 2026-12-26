@@ -1,7 +1,6 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
-import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
 export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
@@ -67,7 +66,7 @@ export interface BacktestResult {
   equityCurve: { ts: number; equity: number }[];
   /** Candles scored by the full checklist. */
   signalsScored: number;
-  /** Scored candles that reached the hardcoded 75-point threshold at a valid POI. */
+  /** Scored candles that passed the independent 35/35 Core SMC gate at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
@@ -293,10 +292,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       optimizationCache: pipelineCache,
     });
     if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
-    // Experimental run: the shared 35-point Core SMC threshold qualifies setups in both live analysis and backtests.
-    // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
+    // Qualification is the independent Core SMC 35/35 result; supplemental points cannot qualify a failed core.
     // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
-    if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
+    if (!res.confluence.triggered) continue;
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
