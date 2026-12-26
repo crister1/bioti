@@ -49,6 +49,9 @@ export interface BacktestPerformanceDiagnostics {
   tradeCandlesScanned: number;
   closedUpToCalls: number;
   closedFeedCandlesReturned: number;
+  /** Per-operation engine timings collected only when profile=true. */
+  pipelineStageMs: Record<string, number>;
+  pipelineStageCalls: Record<string, number>;
 }
 
 export interface BacktestResult {
@@ -152,6 +155,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     loopIterations: 0, busySkips: 0, engineCalls: 0,
     totalLtfCandlesEvaluated: 0, maxLtfWindow: 0,
     fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
+    pipelineStageMs: {}, pipelineStageCalls: {},
   };
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
@@ -238,6 +242,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       // Reachability is proven by the fill loop below, not by a screen-distance filter.
       requirePoiReach: false,
       assetType: opts.assetType,
+      profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
     });
     if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
