@@ -90,12 +90,20 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
         externalRange.high.kind === "HIGH"
       : state.protectedHigh?.price === externalRange.high.price &&
         externalRange.low.kind === "LOW");
+  // Select and publish the main HTF POI as soon as confirmed HTF structure
+  // produces an OB on the protected-level side. Do not make POI existence
+  // depend on IDM, an execution-timeframe candle, or an authorized trade plan.
+  // Once the external range is confirmed, enforce its opposing boundary too.
   const activeOb = hasDirectionalBias ? (state.plan?.ob
     ?? [...state.orderBlocks].reverse().find((ob) =>
-      ob.direction === direction && !ob.invalidated && hasAnchoredRange && externalRange &&
+      ob.direction === direction && !ob.invalidated &&
       (direction === "LONG"
-        ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
-        : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price))) : undefined;
+        ? state.protectedLow != null &&
+          ob.low > state.protectedLow.price &&
+          (!hasAnchoredRange || !externalRange || ob.high < externalRange.high.price)
+        : state.protectedHigh != null &&
+          ob.high < state.protectedHigh.price &&
+          (!hasAnchoredRange || !externalRange || ob.low > externalRange.low.price)))) : undefined;
   // Without an authorized post-tap LTF execution OB, do not mislabel the HTF POI midpoint as an entry.
   const entry = state.plan?.entry ?? currentPrice;
   const stopLoss = state.plan?.stopLoss ?? (activeOb
