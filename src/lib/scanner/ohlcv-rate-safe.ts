@@ -23,7 +23,7 @@ const TTL_BY_TIMEFRAME: Record<string, number> = {
 };
 
 /** BTC context deliberately refreshes independently of the general timeframe tier. */
-function cacheTtlMs(args: OhlcvRequest): number {
+export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
   const normalized = args.data.symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) {
     return 15_000;
@@ -113,7 +113,7 @@ export function createRateSafeOhlcvFetcher(fetcher: OhlcvFetcher): OhlcvFetcher 
 
     const request = schedule(fetcher, args)
       .then((result) => {
-        const ttl = cacheTtlMs(args);
+        const ttl = getOhlcvCacheTtlMs(args);
         cache.set(key, { expiresAt: Date.now() + ttl, candles: result.candles });
         while (cache.size > MAX_CACHE_ENTRIES) {
           const oldest = cache.keys().next().value;
