@@ -57,6 +57,7 @@ export function findLatestBreak(
   candles: Candle[],
   pivots: number[],
   direction: Direction,
+  minBarsAfterPivot = 1,
 ): { swing: number; at: number } | null {
   type Candidate = { key: number; index: number };
   const heap: Candidate[] = [];
@@ -94,7 +95,7 @@ export function findLatestBreak(
   let latest: { swing: number; at: number } | null = null;
   for (let i = 0; i < candles.length; i++) {
     // A pivot can only be broken by a candle after the pivot candle itself.
-    while (pivotCursor < pivots.length && pivots[pivotCursor] < i) {
+    while (pivotCursor < pivots.length && pivots[pivotCursor] + minBarsAfterPivot <= i) {
       const swing = pivots[pivotCursor++];
       const level = direction === "LONG" ? candles[swing].high : candles[swing].low;
       // Negating SHORT levels turns "level > close" into the same min-heap query.
