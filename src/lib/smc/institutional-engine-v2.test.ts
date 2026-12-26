@@ -307,6 +307,43 @@ describe("institutional SMC engine v2", () => {
     expect(result.orderBlocks[0].low).toBeGreaterThan(result.protectedLow!.price);
   });
 
+  it("generates the main HTF POI before IDM or LTF execution data is available", () => {
+    const structure = [
+      candle(0, 102, 104, 101, 103),
+      candle(1, 103, 104.5, 102, 104),
+      candle(2, 101, 103, 99.5, 100),
+      candle(3, 100, 101, 99.8, 100.5),
+      candle(4, 101, 102, 100.2, 101.5),
+      candle(5, 101.5, 101.8, 100.3, 101),
+      candle(6, 101, 101.5, 98.5, 100),
+      candle(7, 100, 101, 99.2, 99.5),
+      candle(8, 102, 103.5, 102, 103),
+      candle(9, 103, 106, 102.5, 105),
+    ];
+
+    const result = evaluateInstitutionalSMC(structure, [], {
+      pivotLookback: 1,
+      enforceKillzones: false,
+      structureCandleDurationMs: 4,
+    });
+
+    expect(result.orderBlocks).toHaveLength(1);
+    expect(result.orderBlocks[0]).toMatchObject({
+      direction: "LONG",
+      high: 101,
+      low: 99.2,
+      ts: 7,
+      sweepIndex: 6,
+      fvgIndex: 8,
+      structureBreakIndex: 9,
+    });
+    expect(result.inducement).toBeNull();
+    expect(result.poiTapTs).toBeUndefined();
+    expect(result.ltfConfirmationTs).toBeUndefined();
+    expect(result.plan).toBeNull();
+    expect(result.blockedReasons).toContain("No execution-timeframe candles supplied.");
+  });
+
   it("does not authorize a previously mitigated HTF order block as a fresh POI", () => {
     const candles = [
       candle(0, 102, 104, 101, 103),
