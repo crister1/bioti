@@ -472,10 +472,17 @@ export function evaluateInstitutionalSMC(
         // FVG formed by its displacement leg. The FVG may precede the BOS close;
         // it does not have to form on the exact same candle as the structure event.
         const requiredSweepSide = event.direction === "LONG" ? "SSL" : "BSL";
-        const qualifyingSweeps = sweeps
-          .filter((sweep) => sweep.side === requiredSweepSide &&
-            sweep.index > priorBreakIndex && sweep.index < i)
-          .sort((a, b) => b.index - a.index);
+        // OB discovery is constrained by the active protected pivot from the
+        // outset. Do not generate candidates from unrelated sweeps or search
+        // for an origin candle on the forbidden side of that structural level.
+        const protectedAnchor = event.direction === "LONG" ? protectedLow : protectedHigh;
+        const qualifyingSweeps = protectedAnchor
+          ? sweeps
+              .filter((sweep) => sweep.side === requiredSweepSide &&
+                sweep.index === protectedAnchor.index &&
+                sweep.index > priorBreakIndex && sweep.index < i)
+              .sort((a, b) => b.index - a.index)
+          : [];
 
         let qualifiedOriginIndex = -1;
         let qualifiedSweepIndex = -1;
@@ -497,7 +504,13 @@ export function evaluateInstitutionalSMC(
           // sweep < opposing origin < directional FVG completion. The FVG
           // may complete on the same HTF candle whose close confirms BOS/CHoCH;
           // both become knowable together at that candle close.
-          if (originIndex >= sweep.index && originIndex < fvgIndex && fvgIndex <= i) {
+          const origin = originIndex >= 0 ? candles[originIndex] : undefined;
+          const originRespectsProtectedLevel = !!origin && !!protectedAnchor &&
+            (event.direction === "LONG"
+              ? origin.low > protectedAnchor.price
+              : origin.high < protectedAnchor.price);
+          if (originRespectsProtectedLevel &&
+              originIndex >= sweep.index && originIndex < fvgIndex && fvgIndex <= i) {
             qualifiedOriginIndex = originIndex;
             qualifiedSweepIndex = sweep.index;
             qualifiedFvgIndex = fvgIndex;
