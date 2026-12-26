@@ -1,6 +1,9 @@
 import type { Candle, ConfluenceModule, Direction } from "./types";
 
-export const CONFLUENCE_THRESHOLD = 75;
+// Temporary experiment: the 35-point Core SMC anchor alone qualifies a setup.
+// The Core SMC checklist itself remains unchanged; supplemental confluence modules
+// still add points but are no longer required to reach the qualification threshold.
+export const CONFLUENCE_THRESHOLD = 35;
 
 export function scoreConfluence(params: { coreSMCValid: boolean; sdVolumeBacked: boolean; crtVelocity: boolean; breakoutRetest: boolean; horizontalSR: boolean; }): { modules: ConfluenceModule[]; total: number; triggered: boolean; threshold: number } {
   const modules: ConfluenceModule[] = [
