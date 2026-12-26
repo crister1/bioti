@@ -71,6 +71,40 @@ export interface PipelineProfileDiagnostics {
   stageCalls: Record<string, number>;
 }
 
+export interface PipelineOptimizationCache {
+  feedIds: WeakMap<Candle[], number>;
+  nextFeedId: number;
+  values: Map<string, unknown>;
+  hits: number;
+  misses: number;
+}
+
+export function createPipelineOptimizationCache(): PipelineOptimizationCache {
+  return { feedIds: new WeakMap(), nextFeedId: 1, values: new Map(), hits: 0, misses: 0 };
+}
+
+function memoized<T>(
+  input: ProcessInput,
+  operation: string,
+  feeds: Candle[][],
+  params: string,
+  compute: () => T,
+): T {
+  const cache = input.optimizationCache;
+  if (!cache) return compute();
+  const feedKeys = feeds.map((feed) => {
+    let id = cache.feedIds.get(feed);
+    if (id == null) { id = cache.nextFeedId++; cache.feedIds.set(feed, id); }
+    return `${id}:${feed.length}`;
+  }).join(",");
+  const key = `${operation}|${feedKeys}|${params}`;
+  if (cache.values.has(key)) { cache.hits++; return cache.values.get(key) as T; }
+  cache.misses++;
+  const value = compute();
+  cache.values.set(key, value);
+  return value;
+}
+
 export interface ProcessInput {
   symbol: string;
   matrix: TimeframeMatrix;
@@ -112,7 +146,7 @@ export interface ProcessInput {
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
   /** Optional forensic timings. Never read by strategy decisions. */
-  profileDiagnostics?: PipelineProfileDiagnostics;
+  profileDiagnostics?: PipelineProfileDiagnostics;\n  /** Per-backtest memoization for immutable closed-feed prefixes. */\n  optimizationCache?: PipelineOptimizationCache;
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -206,7 +240,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const atr14 = atr(ltfCandles, 14);
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
-  const bias = measure("bias", () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf }));
+  const bias = measure("bias", () => memoized(input, "bias", [views.htf, views.mtf], `${mode}|${matrix.mtf}|${matrix.htf}`, () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })));
   // A forced direction never rewrites the bias read — it only decides which side we build.
   const direction = input.forcedDirection ?? bias.direction;
   const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
@@ -219,7 +253,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
-    const r = measure("pdArrayEngine", () => runPDArrayEngine(c.slice(-500)));
+    const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "last500", () => runPDArrayEngine(c.slice(-500))));
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
@@ -234,8 +268,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const extremePoi = measure("buildPOI", () => buildPOI(extremeSrc, direction));
-  const decisionalPoi = measure("buildPOI", () => buildPOI(views.mtf, direction));
+  const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
+  const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
   // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
   // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
   const mtfAligned = bias.mtfBias === direction;
@@ -252,11 +286,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = measure("protectedLevels", () => validateProtectedLevels(views.mtf));
-  const extLevels = measure("protectedLevels", () => validateProtectedLevels(extremeSrc));
+  const decLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [views.mtf], "", () => validateProtectedLevels(views.mtf)));
+  const extLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [extremeSrc], "", () => validateProtectedLevels(extremeSrc)));
   const decS1 = decisionalEligible ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction)) : null;
   const extS1 = measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
-  const extZone = measure("latestZone", () => latestZone(extremeSrc, direction));
+  const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
   const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
