@@ -142,7 +142,34 @@ function AnalysisPage() {
     );
   }
 
-  const planReady = analysis.institutionalEngine?.plan != null;
+  const engine = analysis.institutionalEngine;
+  const planReady = engine?.plan != null;
+  // Show the actual lifecycle stage instead of a generic authorization
+  // placeholder. A price is only printed when the engine has produced it.
+  const entryStage = planReady
+    ? fmt(analysis.entryConservative)
+    : engine?.ltfConfirmationTs != null
+      ? "LTF confirmed · awaiting risk validation"
+      : engine?.poiTapTs != null
+        ? "POI tapped · awaiting LTF confirmation"
+        : engine?.inducement != null
+          ? "IDM swept · awaiting HTF POI tap"
+          : analysis.poi.status !== "PENDING"
+            ? "HTF POI set · awaiting IDM"
+            : "Awaiting qualified HTF POI";
+  const stopStage = planReady
+    ? fmt(analysis.stopLoss)
+    : engine?.inducement != null
+      ? "Awaiting sweep-anchored stop validation"
+      : "Awaiting IDM sweep";
+  const targetOneStage = planReady
+    ? fmt(analysis.tp1)
+    : "Pending valid entry and TP2";
+  const targetTwoStage = planReady
+    ? fmt(analysis.tp2)
+    : analysis.dealingRange
+      ? "Range found · TP2 not yet validated"
+      : "Awaiting confirmed external range";
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
     ? `Core SMC Authorized · Confluence ${analysis.confluence.total}/100`
@@ -260,11 +287,11 @@ function AnalysisPage() {
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
-          <Row label="Entry (confirmed LTF close)"><span className="tabular-nums text-bull">{planReady ? fmt(analysis.entryConservative) : "not authorized"}</span></Row>
-          <Row label="Stop Loss (protected swing / OB buffered)"><span className="tabular-nums text-bear">{planReady ? fmt(analysis.stopLoss) : "not authorized"}</span></Row>
+          <Row label="Entry (LTF execution OB midpoint)"><span className="tabular-nums text-bull">{entryStage}</span></Row>
+          <Row label="Stop Loss (sweep-anchored / buffered)"><span className="tabular-nums text-bear">{stopStage}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{planReady ? fmt(analysis.tp1) : "not authorized"}</span></Row>
-          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{planReady ? fmt(analysis.tp2) : "not authorized"}</span></Row>
+          <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{targetOneStage}</span></Row>
+          <Row label="Take Profit 2 (external liquidity)"><span className="tabular-nums">{targetTwoStage}</span></Row>
           <Row label="Realised R:R"><span className="tabular-nums">{planReady ? `1:${analysis.rr.rr.toFixed(2)}` : "—"}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
           <Row label="Un-swept pools beyond SL"><span className="tabular-nums text-warn">{analysis.unsweptPools}</span></Row>
