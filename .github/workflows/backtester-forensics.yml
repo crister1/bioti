@@ -2,7 +2,7 @@ name: Backtester forensic tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, perf/real-market-backtest-benchmark]
     paths:
       - "src/lib/smc/**"
       - "package.json"
@@ -35,7 +35,7 @@ jobs:
       - name: Run backtester forensic tests
         run: npm test -- --reporter=verbose
       - name: Run opt-in real-market benchmark
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/perf/real-market-backtest-benchmark'
         env:
           BIOTI_REAL_MARKET_BENCHMARK: "1"
         run: npm test -- --reporter=verbose src/lib/smc/backtest.real-market.performance.test.ts
