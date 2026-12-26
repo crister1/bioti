@@ -29,7 +29,29 @@ export interface BacktestTrade {
   r: number;
 }
 
+export interface BacktestPerformanceDiagnostics {
+  /** Wall-clock measurements from one run; timings are observational, never strategy inputs. */
+  matrix: string;
+  mode: Mode;
+  symbol: string;
+  totalMs: number;
+  loopMs: number;
+  engineMs: number;
+  nonEngineLoopMs: number;
+  summaryMs: number;
+  loopIterations: number;
+  busySkips: number;
+  engineCalls: number;
+  totalLtfCandlesEvaluated: number;
+  maxLtfWindow: number;
+  fillCandlesScanned: number;
+  tradeCandlesScanned: number;
+  closedUpToCalls: number;
+}
+
 export interface BacktestResult {
+  /** Present only when BacktestOptions.profile is true. */
+  diagnostics?: BacktestPerformanceDiagnostics;
   trades: BacktestTrade[];
   winRate: number;
   profitFactor: number;
@@ -79,6 +101,8 @@ export interface BacktestOptions {
   holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
+  /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
+  profile?: boolean;
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -117,6 +141,16 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candl
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
+  const profiling = opts.profile === true;
+  const clock = () => profiling ? performance.now() : 0;
+  const totalStarted = clock();
+  const profile: BacktestPerformanceDiagnostics = {
+    matrix: matrix.name, mode, symbol,
+    totalMs: 0, loopMs: 0, engineMs: 0, nonEngineLoopMs: 0, summaryMs: 0,
+    loopIterations: 0, busySkips: 0, engineCalls: 0,
+    totalLtfCandlesEvaluated: 0, maxLtfWindow: 0,
+    fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0,
+  };
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
@@ -146,36 +180,47 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
+  const loopStarted = clock();
   for (let i = window ?? 1; i < candles.length - 1; i += step) {
-    if (i <= busyUntil) continue;
+    if (profiling) profile.loopIterations++;
+    if (i <= busyUntil) { if (profiling) profile.busySkips++; continue; }
     const slice = window == null ? candles.slice(0, i) : candles.slice(i - window, i);
+    if (profiling) {
+      profile.totalLtfCandlesEvaluated += slice.length;
+      profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
+    }
     const cutoff = slice[slice.length - 1].ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.
-    const crossLtf = matrix.ltf === "M15" ? closedUpTo(opts.crossLtfCandles, cutoff) : undefined;
+    const closeAtCutoff = (feed: Candle[] | undefined) => {
+      if (profiling) profile.closedUpToCalls++;
+      return closedUpTo(feed, cutoff);
+    };
+    const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles) : undefined;
     const crossHierarchy =
       crossLtf && crossLtf.length >= 60
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtf,
-            mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
-            htfCandles: closedUpTo(opts.crossHtfCandles, cutoff),
+            mtfCandles: closeAtCutoff(opts.mtfCandles),
+            htfCandles: closeAtCutoff(opts.crossHtfCandles),
           }
         : undefined;
     scored++;
+    const engineStarted = clock();
     const res = processSMCStream({
       symbol,
       matrix,
       mode,
       ltfCandles: slice,
-      mtfCandles: closedUpTo(opts.mtfCandles, cutoff),
-      htfCandles: closedUpTo(opts.htfCandles, cutoff),
+      mtfCandles: closeAtCutoff(opts.mtfCandles),
+      htfCandles: closeAtCutoff(opts.htfCandles),
       crossHierarchy,
       btc: opts.btc
         ? (() => {
-            const macro = closedUpTo(opts.btc.macro, cutoff);
-            const inter = closedUpTo(opts.btc.inter, cutoff);
-            const micro = closedUpTo(opts.btc.micro, cutoff);
+            const macro = closeAtCutoff(opts.btc.macro);
+            const inter = closeAtCutoff(opts.btc.inter);
+            const micro = closeAtCutoff(opts.btc.micro);
             return macro && micro && macro.length >= 30 && micro.length >= 30
               ? { macro, inter: inter ?? [], micro }
               : undefined;
@@ -185,6 +230,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       requirePoiReach: false,
       assetType: opts.assetType,
     });
+    if (profiling) { profile.engineMs += clock() - engineStarted; profile.engineCalls++; }
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
     // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
@@ -218,6 +264,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const fillLimit = scobPre ? 1 : fillWindow;
     for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
       const c = candles[j];
+      if (profiling) profile.fillCandlesScanned++;
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
       // Stopped out before the entry ever filled — the setup simply never happened.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
@@ -261,6 +308,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
     for (let j = fillIdx; j <= lastIdx; j++) {
       const c = candles[j];
+      if (profiling) profile.tradeCandlesScanned++;
       exitIdx = j;
       const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
       // A candle spanning both levels is resolved conservatively: SL first.
@@ -285,6 +333,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const releaseIdx = Math.min(lastIdx, candles.length - 1);
       for (let j = releaseIdx + 1; j < candles.length; j++) {
         const c = candles[j];
+        if (profiling) profile.tradeCandlesScanned++;
         const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
         const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
         const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
@@ -329,6 +378,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     busyUntil = exitIdx;
   }
 
+  if (profiling) {
+    profile.loopMs = clock() - loopStarted;
+    profile.nonEngineLoopMs = Math.max(0, profile.loopMs - profile.engineMs);
+  }
+  const summaryStarted = clock();
   const wins = trades.filter((t) => t.outcome === "WIN");
   const losses = trades.filter((t) => t.outcome === "LOSS");
   const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
@@ -336,7 +390,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Equity is accumulated in entry order but stamped with the exit time — sort so the
   // rendered curve is monotonic in time.
   equityCurve.sort((a, b) => a.ts - b.ts);
+  if (profiling) {
+    profile.summaryMs = clock() - summaryStarted;
+    profile.totalMs = clock() - totalStarted;
+  }
   return {
+    ...(profiling ? { diagnostics: profile } : {}),
     trades,
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
