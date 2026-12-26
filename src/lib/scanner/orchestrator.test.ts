@@ -62,3 +62,10 @@ describe("timeframe-aware OHLCV cache TTL", () => {
     expect(getOhlcvCacheTtlMs(request("4H", "XBTUSD"))).toBe(15_000);
   });
 });
+
+describe("deep-history cache tier", () => {
+  it("keeps full-history requests warm longer than live scan requests", () => {
+    expect(getOhlcvCacheTtlMs(request("M1"))).toBe(20_000);
+    expect(getOhlcvCacheTtlMs({ data: { symbol: "ETH/USDT", assetType: "crypto", timeframe: "M1", limit: 43_202 } })).toBe(300_000);
+  });
+});
