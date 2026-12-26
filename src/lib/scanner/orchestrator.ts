@@ -291,7 +291,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
   const scanPair = async (asset: MarketSymbol) => {
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-    for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
+    await Promise.all((ALL_MATRICES as TimeframeMatrix[]).map(async (matrix) => {
       const cacheKey = `${asset.symbol}|${asset.type}|${asset.pythSymbol ?? ""}|${matrix.name}|${mode}`;
       try {
         // Reuse fresh cross-user results in both modes. Shadow metrics therefore describe
@@ -306,7 +306,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
               if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
               push({ type: "setup", metrics: snapshot(), setup: hit.setup });
             }
-            continue;
+            return;
           }
         }
         const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
@@ -348,7 +348,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         // runs the unchanged Core SMC/backtest pipeline for comparison.
         if (!stage1.pass && stage1Mode === "filter") {
           share(false);
-          continue;
+          return;
         }
 
         if (stage1Mode === "filter") {
@@ -359,9 +359,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         }
 
         // Filter mode assigns LTF/MTF only after Stage 1 passes.
-        if (!ltf || !mtf) { share(false); continue; }
+        if (!ltf || !mtf) { share(false); return; }
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        if (!l.length) { share(false); continue; }
+        if (!l.length) { share(false); return; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
         const rawLast = ltf.candles.at(-1);
@@ -383,7 +383,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           assetType: asset.type,
         });
         phaseTimings.liveAnalysisMs += Date.now() - analysisStartedAt;
-        if (!analysis.confluence.triggered) { share(false); continue; }
+        if (!analysis.confluence.triggered) { share(false); return; }
 
         // Only qualified candidates pay for deep history; backtesting retains full native history.
         const deepHistoryStartedAt = Date.now();
@@ -396,7 +396,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
         const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
         const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
-        if (!deepL.length || !deepM.length || !deepH.length) { share(false); continue; }
+        if (!deepL.length || !deepM.length || !deepH.length) { share(false); return; }
         const deepBtc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         phaseTimings.deepHistoryMs += Date.now() - deepHistoryStartedAt;
         const backtestStartedAt = Date.now();
@@ -404,7 +404,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
-        if (winRate < WIN_RATE_MIN) { share(false); continue; }
+        if (winRate < WIN_RATE_MIN) { share(false); return; }
 
         // A Stage-1 reject that reaches this point is a measured false negative:
         // the existing Core SMC and win-rate gates both accepted the candidate.
@@ -442,7 +442,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         metrics.errors++;
         push({ type: "error", symbol: asset.symbol, error: e instanceof Error ? e.message : String(e), metrics: snapshot() });
       }
-    }
+    }));
     metrics.pairsScanned++;
     push({ type: "progress", symbol: asset.symbol, metrics: snapshot() });
   };
