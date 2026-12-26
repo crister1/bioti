@@ -4,7 +4,7 @@ import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getOhlcvClient } from "@/lib/market/ohlcv.client";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit } from "@/lib/market/history";
 import {
   ALL_MATRICES,
