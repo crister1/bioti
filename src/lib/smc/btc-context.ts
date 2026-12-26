@@ -3,6 +3,7 @@
  * One fetch per BTC timeframe every 15s, shared by every altcoin evaluated in this runtime.
  */
 import type { Candle, TimeframeMatrix } from "./types";
+import { historyLimit } from "@/lib/market/history";
 
 export interface BTCCandles { macro: Candle[]; inter: Candle[]; micro: Candle[] }
 
@@ -44,10 +45,10 @@ export async function loadBtcCandles(
   limits: { micro?: number; inter?: number; macro?: number } = {},
 ): Promise<BTCCandles | undefined> {
   const [micro, inter, macro] = await Promise.all([
-    loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv),
-    loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv),
-    loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv),
+    loadTf(matrix.ltf, limits.micro ?? historyLimit(matrix.ltf), fetchOhlcv),
+    loadTf(matrix.mtf, limits.inter ?? historyLimit(matrix.mtf), fetchOhlcv),
+    loadTf(matrix.htf, limits.macro ?? historyLimit(matrix.htf), fetchOhlcv),
   ]);
-  if (macro.length < 30 || micro.length < 30) return undefined;
+  if (!macro.length || !micro.length) return undefined;
   return { macro, inter, micro };
 }

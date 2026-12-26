@@ -22,24 +22,20 @@ async function oandaGet<T>(path: string): Promise<T> {
 interface OCandle { time: string; volume: number; complete: boolean; mid?: { o: string; h: string; l: string; c: string } }
 
 export async function fetchOandaCandles(instrument: string, tf: TF, limit: number): Promise<Candle[]> {
-  const count = Math.max(1, Math.min(5000, limit));
-  const j = await oandaGet<{ candles?: OCandle[] }>(
-    `/instruments/${encodeURIComponent(instrument)}/candles?price=M&granularity=${GRAN[tf]}&count=${count}`,
-  );
-  const out: Candle[] = [];
-  for (const c of j.candles ?? []) {
-    if (!c.mid) continue;
-    const candle = {
-      ts: Date.parse(c.time),
-      open: Number(c.mid.o),
-      high: Number(c.mid.h),
-      low: Number(c.mid.l),
-      close: Number(c.mid.c),
-      volume: Number(c.volume) || 0,
-    };
-    if (Number.isFinite(candle.ts) && Number.isFinite(candle.close)) out.push(candle as Candle);
+  const target=Math.max(1,Math.floor(limit)),byTs=new Map<number,Candle>();
+  let to:string|undefined,previousOldest=Infinity;
+  while(byTs.size<target){
+    const params=new URLSearchParams({price:"M",granularity:GRAN[tf],count:String(Math.min(5000,target-byTs.size))});
+    if(to)params.set("to",to);
+    const j=await oandaGet<{candles?:OCandle[]}>(`/instruments/${encodeURIComponent(instrument)}/candles?${params}`);
+    const rows=j.candles??[];if(!rows.length)break;
+    for(const c of rows){if(!c.mid)continue;const candle={ts:Date.parse(c.time),open:Number(c.mid.o),high:Number(c.mid.h),low:Number(c.mid.l),close:Number(c.mid.c),volume:Number(c.volume)||0};if(Number.isFinite(candle.ts)&&Number.isFinite(candle.close))byTs.set(candle.ts,candle as Candle);}
+    const oldest=Math.min(...rows.map(c=>Date.parse(c.time)));
+    if(!Number.isFinite(oldest)||oldest>=previousOldest)break;
+    previousOldest=oldest;to=new Date(oldest-1).toISOString();
+    if(rows.length<Math.min(5000,target-byTs.size+rows.length))break;
   }
-  return out;
+  return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
 }
 
 /** Live midpoints from the pricing endpoint: (best bid + best ask) / 2. */

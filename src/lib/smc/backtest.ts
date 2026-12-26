@@ -114,7 +114,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
   // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
-  const window = opts.window ?? 200;
+  const window = opts.window;
   const step = opts.step ?? 1;
   const fillWindow = opts.fillWindow ?? 30;
   const holdWindow = opts.holdWindow ?? 60;
@@ -140,9 +140,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  for (let i = window; i < candles.length - 5; i += step) {
+  for (let i = window ?? 1; i < candles.length - 5; i += step) {
     if (i <= busyUntil) continue;
-    const slice = candles.slice(i - window, i);
+    const slice = window == null ? candles.slice(0, i) : candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.

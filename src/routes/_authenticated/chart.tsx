@@ -6,6 +6,7 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { historyLimit } from "@/lib/market/history";
 import {
   ALL_MATRICES,
   MATRIX_C,
@@ -51,7 +52,6 @@ function ChartPage() {
   const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const [backtestSize, setBacktestSize] = useState(3000);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const fetchOhlcv = useServerFn(getOhlcv);
 
@@ -61,9 +61,9 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
         // Deep LTF history so the backtester has enough qualified setups to be meaningful.
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -71,8 +71,8 @@ function ChartPage() {
       setSource(res.source);
       if (matrix.ltf === "M15") {
         const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 1500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } }),
         ]);
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);
@@ -193,9 +193,9 @@ function ChartPage() {
   }, [currentKey]);
 
   const runBacktests = () => {
-    if (candles.length < 400 || btRunning) return;
+    if (!candles.length || btRunning) return;
     setBtRunning(true);
-    const slice = candles.slice(-Math.min(backtestSize, candles.length));
+    const slice = candles;
     const shared = {
       symbol, matrix, candles: slice,
       mtfCandles, htfCandles,
@@ -226,14 +226,13 @@ function ChartPage() {
   };
 
   // Any change of symbol, matrix or window invalidates the previous run.
-  useEffect(() => { setBtResult(null); }, [symbol, matrix, backtestSize]);
+  useEffect(() => { setBtResult(null); }, [symbol, matrix]);
 
   const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
   const strictVsFreq = btResult;
-  // 200 bars of warm-up are consumed before the first score, and the sweep stops 5 bars early.
-  const sweptCandles = Math.min(backtestSize, candles.length);
-  const evaluatedCandles = Math.max(0, sweptCandles - 205);
-  const evaluatedLabel = `${sweptCandles} loaded · ${evaluatedCandles} evaluated · 200 warm-up`;
+  const sweptCandles = candles.length;
+  const evaluatedCandles = Math.max(0, sweptCandles - 5);
+  const evaluatedLabel = `${sweptCandles} provider-native bars loaded · ${evaluatedCandles} cutoffs evaluated · up to 30 days`;
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
@@ -304,19 +303,14 @@ function ChartPage() {
           <div className="flex items-center justify-between mb-2">
             <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Backtest</div>
             <div className="flex items-center gap-2 text-xs">
-              <label className="text-muted-foreground">Candles</label>
-              <select value={backtestSize} onChange={(e) => setBacktestSize(Number(e.target.value))} className="bg-background border border-border rounded px-1 py-0.5">
-                {[500, 1000, 2000, 3000]
-                  .filter((n) => n <= Math.max(candles.length, 500))
-                  .map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
+              <span className="text-muted-foreground">{candles.length.toLocaleString()} native bars · 30-day maximum</span>
               <div className="flex rounded border border-border overflow-hidden">
                 <button onClick={() => setMode("strict")} className={`px-2 py-0.5 ${mode === "strict" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Strict</button>
                 <button onClick={() => setMode("frequency")} className={`px-2 py-0.5 ${mode === "frequency" ? "bg-primary/20 text-primary" : "text-muted-foreground"}`}>Freq</button>
               </div>
               <button
                 onClick={runBacktests}
-                disabled={btRunning || candles.length < 400}
+                disabled={btRunning || candles.length === 0}
                 className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary disabled:opacity-50"
               >
                 {btRunning ? "Running…" : btResult ? "Re-run" : "Run"}
@@ -324,7 +318,7 @@ function ChartPage() {
             </div>
           </div>
           {btRunning ? (
-            <p className="text-xs text-muted-foreground">Sweeping {Math.min(backtestSize, candles.length)} candles…</p>
+            <p className="text-xs text-muted-foreground">Sweeping {candles.length.toLocaleString()} candles…</p>
           ) : backtest ? (
             <>
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -352,11 +346,11 @@ function ChartPage() {
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              {candles.length < 400 ? "Load enough candles to run backtest." : "Press Run to sweep the selected window — the engine no longer re-runs on every price tick."}
+              {candles.length === 0 ? "Waiting for provider-native candles." : "Press Run to evaluate the complete available 30-day provider-native history."}
             </p>
           )}
-          {!btRunning && !backtest && candles.length >= 400 ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} candles fetched.</p>
+          {!btRunning && !backtest && candles.length > 0 ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} provider-native candles fetched.</p>
           ) : null}
           {strictVsFreq ? (
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">

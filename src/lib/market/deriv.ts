@@ -156,7 +156,7 @@ class DerivHistoryClient {
   }
 
   /** One correlated history request; rejects on timeout / drop / API error. */
-  async candles(symbolId: string, granularity: number, count: number): Promise<DerivRawCandle[]> {
+  async candles(symbolId: string, granularity: number, count: number, end: number | "latest" = "latest"): Promise<DerivRawCandle[]> {
     const ws = await this.socket();
     const reqId = this.nextId++;
     return new Promise<DerivRawCandle[]>((resolve, reject) => {
@@ -171,7 +171,7 @@ class DerivHistoryClient {
             ticks_history: symbolId,
             adjust_start_time: 1,
             count,
-            end: "latest",
+            end,
             granularity,
             style: "candles",
             req_id: reqId,
@@ -198,23 +198,33 @@ export async function fetchDerivCandles(symbol: string, timeframe: string, limit
   const id = derivSymbolId(symbol);
   const granularity = DERIV_GRANULARITY[timeframe];
   if (!id || !granularity) return [];
-  const count = Math.min(Math.max(limit, 1), 5000);
-  const normalize = (rows: DerivRawCandle[]) =>
-    rows.map(normalizeDerivCandle).sort((a, b) => a.ts - b.ts);
-
-  // Fast path: shared multiplexed socket.
+  const target = Math.min(Math.max(Math.floor(limit), 1), 50_000);
+  const normalize = (rows: DerivRawCandle[]) => rows.map(normalizeDerivCandle).sort((a,b)=>a.ts-b.ts);
+  const byTs = new Map<number,DerivCandle>();
+  let end: number | "latest" = "latest", previousOldest = Infinity;
+  // Deriv synthetic indices are real provider instruments: retrieve their actual
+  // OHLC candles in 5,000-bar pages rather than generating substitute candles.
   if (historyFailures < 3) {
     try {
-      const candles = await historyClient.candles(id, granularity, count);
-      historyFailures = 0;
-      return normalize(candles);
-    } catch (e) {
+      while(byTs.size<target){
+        const rows=normalize(await historyClient.candles(id,granularity,Math.min(5000,target-byTs.size),end));
+        if(!rows.length)break;
+        for(const c of rows)byTs.set(c.ts,c);
+        const oldest=rows[0].ts/1000;
+        if(oldest>=previousOldest)break;
+        previousOldest=oldest;end=Math.floor(oldest)-1;
+        if(rows.length<5000)break;
+      }
+      historyFailures=0;
+      if(byTs.size)return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
+    } catch(e) {
       historyFailures++;
-      console.warn("[deriv] multiplexed history failed", symbol, (e as Error).message);
+      console.warn("[deriv] multiplexed history failed",symbol,(e as Error).message);
     }
   }
 
-  // Degraded path: dedicated socket per request (previous behaviour).
+  // Degraded single-request fallback if the multiplexed socket is unavailable.
+  const count = Math.min(target, 5000);
   let ws: SocketLike | null = null;
   try {
     ws = await openDerivSocket();

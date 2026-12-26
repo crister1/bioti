@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { historyLimit } from "@/lib/market/history";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
@@ -76,9 +77,9 @@ function AnalysisPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const needsCross = matrix.ltf === "M15";
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 500 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 500 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
@@ -87,8 +88,8 @@ function AnalysisPage() {
       setLastUpdate(Date.now());
       if (needsCross) {
         const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: 500 } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: 500 } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } }),
+          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } }),
         ]);
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);

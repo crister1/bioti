@@ -43,12 +43,13 @@ const TF_MS: Record<TF, number> = {
  */
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
-  const target = Math.min(limit, 3000);
+  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
   let endTime: number | undefined;
 
-  for (let page = 0; page < 8 && byTs.size < target; page++) {
+  let previousOldest = Infinity;
+  while (byTs.size < target) {
     const params = new URLSearchParams({ symbol: s, interval: MEXC_TF[tf], limit: "500" });
     if (endTime != null) {
       params.set("startTime", String(endTime - span));
@@ -66,29 +67,29 @@ async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[
       byTs.set(ts, { ts, open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) });
     }
     const oldest = Math.min(...rows.map((r) => Number(r[0])));
-    if (endTime != null && oldest >= endTime) break;
+    if (!Number.isFinite(oldest) || oldest >= previousOldest) break;
+    previousOldest = oldest;
     endTime = oldest - 1;
+    if (rows.length < 500) break;
   }
 
   return [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-target);
 }
 
 async function fetchBitget(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
-  const s = normalizeCryptoSymbol(symbol);
-  const url = `https://api.bitget.com/api/v2/spot/market/candles?symbol=${s}&granularity=${BITGET_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Bitget ${res.status}`);
-  const j = (await res.json()) as { data: string[][] };
-  return (j.data ?? [])
-    .map((r) => ({
-      ts: Number(r[0]),
-      open: Number(r[1]),
-      high: Number(r[2]),
-      low: Number(r[3]),
-      close: Number(r[4]),
-      volume: Number(r[5]),
-    }))
-    .sort((a, b) => a.ts - b.ts);
+  const s = normalizeCryptoSymbol(symbol), target = Math.max(1, Math.floor(limit));
+  const byTs = new Map<number, Candle>(); let endTime: number | undefined, previousOldest = Infinity;
+  while (byTs.size < target) {
+    const params = new URLSearchParams({symbol:s,granularity:BITGET_TF[tf],limit:"1000"});
+    if(endTime!=null) params.set("endTime",String(endTime));
+    const res=await fetch(`https://api.bitget.com/api/v2/spot/market/candles?${params}`);
+    if(!res.ok){if(byTs.size)break;throw new Error(`Bitget ${res.status}`);}
+    const j=(await res.json()) as {data?:string[][]}; const rows=j.data??[]; if(!rows.length)break;
+    for(const r of rows){const ts=Number(r[0]);if(Number.isFinite(ts))byTs.set(ts,{ts,open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4]),volume:Number(r[5])});}
+    const oldest=Math.min(...rows.map(r=>Number(r[0])));if(!Number.isFinite(oldest)||oldest>=previousOldest)break;
+    previousOldest=oldest;endTime=oldest-1;if(rows.length<1000)break;
+  }
+  return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
 }
 
 /** Pyth Benchmarks (TradingView shim) resolutions. */
@@ -117,7 +118,7 @@ async function fetchPyth(symbol: string, pythSymbol: string | undefined, tf: TF,
   const feed = pythSymbol ?? (await resolvePythSymbol(symbol));
   if (!feed) return [];
   const to = Math.floor(Date.now() / 1000);
-  const from = to - TF_SECONDS[tf] * Math.min(limit, 5000);
+  const from = to - TF_SECONDS[tf] * Math.max(1, Math.floor(limit));
   const url = `https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=${encodeURIComponent(feed)}&resolution=${PYTH_RES[tf]}&from=${from}&to=${to}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Pyth ${res.status}`);
@@ -139,39 +140,55 @@ const BYBIT_TF: Record<TF, string> = {
   M1: "1", M5: "5", M15: "15", M30: "30", "1H": "60", "4H": "240", "1D": "D",
 };
 
+async function fetchBybitKlines(category: "spot" | "linear", symbol: string, tf: TF, limit: number): Promise<Candle[]> {
+  const target = Math.max(1, Math.floor(limit));
+  const byTs = new Map<number, Candle>();
+  let end: number | undefined;
+  let previousOldest = Infinity;
+  while (byTs.size < target) {
+    const params = new URLSearchParams({ category, symbol, interval: BYBIT_TF[tf], limit: "1000" });
+    if (end != null) params.set("end", String(end));
+    const res = await fetch(`https://api.bybit.com/v5/market/kline?${params}`);
+    if (!res.ok) { if (byTs.size) break; throw new Error(`Bybit ${category} ${res.status}`); }
+    const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
+    if (j.retCode && j.retCode !== 0) throw new Error(`Bybit ${category} code ${j.retCode}`);
+    const rows = j.result?.list ?? [];
+    if (!rows.length) break;
+    for (const r of rows) { const ts=Number(r[0]); if(Number.isFinite(ts)) byTs.set(ts,{ts,open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4]),volume:Number(r[5])}); }
+    const oldest=Math.min(...rows.map(r=>Number(r[0])));
+    if(!Number.isFinite(oldest)||oldest>=previousOldest) break;
+    previousOldest=oldest; end=oldest-1;
+    if(rows.length<1000) break;
+  }
+  return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
+}
 async function fetchBybitSpot(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`BybitSpot ${res.status}`);
-  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
-  const rows = j.result?.list ?? [];
-  return rows
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  return fetchBybitKlines("spot", symbol, tf, limit);
 }
 const BITGET_MIX_TF: Record<TF, string> = {
   M1: "1m", M5: "5m", M15: "15m", M30: "30m", "1H": "1H", "4H": "4H", "1D": "1D",
 };
 
 async function fetchBybitLinear(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${native}&interval=${BYBIT_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Bybit ${res.status}`);
-  const j = (await res.json()) as { retCode?: number; result?: { list?: string[][] } };
-  const rows = j.result?.list ?? [];
-  return rows
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  return fetchBybitKlines("linear", native, tf, limit);
 }
 
 async function fetchBitgetMix(native: string, tf: TF, limit: number): Promise<Candle[]> {
-  const url = `https://api.bitget.com/api/v2/mix/market/candles?symbol=${native}&productType=USDT-FUTURES&granularity=${BITGET_MIX_TF[tf]}&limit=${Math.min(limit, 1000)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`BitgetMix ${res.status}`);
-  const j = (await res.json()) as { data?: string[][] };
-  return (j.data ?? [])
-    .map((r) => ({ ts: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]), volume: Number(r[5]) }))
-    .sort((a, b) => a.ts - b.ts);
+  const target=Math.max(1,Math.floor(limit)), byTs=new Map<number,Candle>();
+  let endTime:number|undefined, previousOldest=Infinity;
+  while(byTs.size<target){
+    const params=new URLSearchParams({symbol:native,productType:"USDT-FUTURES",granularity:BITGET_MIX_TF[tf],limit:"1000"});
+    if(endTime!=null)params.set("endTime",String(endTime));
+    const res=await fetch(`https://api.bitget.com/api/v2/mix/market/candles?${params}`);
+    if(!res.ok){if(byTs.size)break;throw new Error(`BitgetMix ${res.status}`);}
+    const j=(await res.json()) as {data?:string[][]},rows=j.data??[];
+    if(!rows.length)break;
+    for(const r of rows){const ts=Number(r[0]);if(Number.isFinite(ts))byTs.set(ts,{ts,open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4]),volume:Number(r[5])});}
+    const oldest=Math.min(...rows.map(r=>Number(r[0])));
+    if(!Number.isFinite(oldest)||oldest>=previousOldest)break;
+    previousOldest=oldest;endTime=oldest-1;if(rows.length<1000)break;
+  }
+  return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
 }
 
 /** Ordered REST attempts for a catalog display symbol. */
@@ -201,22 +218,30 @@ const MEXC_CONTRACT_TF: Record<TF, string> = {
 
 async function fetchMexcContract(native: string, tf: TF, limit: number): Promise<Candle[]> {
   const sym = native.replace(/USDT$/, "_USDT");
-  const end = Math.floor(Date.now() / 1000);
-  const start = end - (TF_MS[tf] / 1000) * Math.min(limit, 2000);
-  const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${MEXC_CONTRACT_TF[tf]}&start=${start}&end=${end}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`MEXC-perp ${res.status}`);
-  const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
-  const d = j.data;
-  if (!d?.time?.length) return [];
-  return d.time.map((t, i) => ({
-    ts: t * 1000,
-    open: Number(d.open?.[i]),
-    high: Number(d.high?.[i]),
-    low: Number(d.low?.[i]),
-    close: Number(d.close?.[i]),
-    volume: Number(d.vol?.[i] ?? 0),
-  }));
+  const target = Math.max(1, Math.floor(limit));
+  const stepSeconds = TF_MS[tf] / 1000;
+  const pageSeconds = stepSeconds * 2000;
+  const byTs = new Map<number, Candle>();
+  let end = Math.floor(Date.now() / 1000);
+  let previousOldest = Infinity;
+  while (byTs.size < target) {
+    const start = Math.max(0, end - pageSeconds);
+    const url = `https://contract.mexc.com/api/v1/contract/kline/${sym}?interval=${MEXC_CONTRACT_TF[tf]}&start=${start}&end=${end}`;
+    const res = await fetch(url);
+    if (!res.ok) { if (byTs.size) break; throw new Error(`MEXC-perp ${res.status}`); }
+    const j = (await res.json()) as { data?: { time?: number[]; open?: number[]; high?: number[]; low?: number[]; close?: number[]; vol?: number[] } };
+    const d = j.data;
+    if (!d?.time?.length) break;
+    for (let i=0;i<d.time.length;i++) {
+      const ts=Number(d.time[i])*1000;
+      byTs.set(ts,{ts,open:Number(d.open?.[i]),high:Number(d.high?.[i]),low:Number(d.low?.[i]),close:Number(d.close?.[i]),volume:Number(d.vol?.[i]??0)});
+    }
+    const oldest=Math.min(...d.time.map(Number));
+    if(!Number.isFinite(oldest)||oldest>=previousOldest)break;
+    previousOldest=oldest;end=oldest-1;
+    if(d.time.length<2000)break;
+  }
+  return [...byTs.values()].sort((a,b)=>a.ts-b.ts).slice(-target);
 }
 
 /** Perp display symbols end with ".P" — try Bybit linear, MEXC futures, then Bitget mix. */
