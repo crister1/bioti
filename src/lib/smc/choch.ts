@@ -38,16 +38,6 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
 }
 
 /**
- * "No wick blocking" break test.
- * The breaking candle must (a) be a real directional body candle, and
- * (b) close fully beyond the level — never merely wick through it.
- */
-function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
-  if (dir === "SHORT") return c.close < c.open && c.close < level;
-  return c.close > c.open && c.close > level;
-}
-
-/**
  * Find the most recent BOS using a min-heap of unbroken prior swing levels.
  * This is exactly equivalent to scanning every swing against every later candle,
  * but reduces that nested O(swings × candles) search to O(n log n).
