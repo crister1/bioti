@@ -41,6 +41,12 @@ describe("Backtester performance forensics", () => {
     expect(d!.totalLtfCandlesEvaluated).toBe((94 * 95) / 2);
     expect(d!.maxLtfWindow).toBe(94);
     expect(d!.totalMs).toBeGreaterThanOrEqual(d!.engineMs);
+    expect(d!.pipelineStageCalls.buildPOI).toBe(d!.engineCalls * 2);
+    expect(d!.pipelineStageCalls.protectedLevels).toBe(d!.engineCalls * 2);
+    expect(d!.pipelineStageCalls.choch).toBe(d!.engineCalls);
+    expect(d!.pipelineStageCalls.latestChoch).toBe(d!.engineCalls);
+    expect(d!.pipelineStageMs.protectedLevels).toBeGreaterThanOrEqual(0);
+    expect(d!.pipelineStageMs.pdArrayEngine).toBeGreaterThanOrEqual(0);
     expect(profiled.trades).toEqual(plain.trades);
     expect(profiled.signalsScored).toBe(plain.signalsScored);
     expect(profiled.qualifiedSignals).toBe(plain.qualifiedSignals);
@@ -56,6 +62,10 @@ describe("Backtester performance forensics", () => {
 
     // Emit raw measurements for CI artifacts/logs; deliberately no flaky wall-clock threshold.
     console.info("[backtester-forensics:matrix-baseline]", JSON.stringify(reports));
+    for (const report of reports) {
+      expect(report.pipelineStageCalls.protectedLevels).toBe(report.engineCalls * 2);
+      expect(report.pipelineStageCalls.buildPOI).toBe(report.engineCalls * 2);
+    }
     expect(reports.map((report) => report.matrix)).toEqual(["A", "B", "C", "D"]);
   });
 
@@ -69,6 +79,8 @@ describe("Backtester performance forensics", () => {
     });
 
     console.info("[backtester-forensics:scaling-baseline]", JSON.stringify(reports));
+    expect(reports[2].pipelineStageCalls.protectedLevels).toBe(reports[2].engineCalls * 2);
+    expect(reports[2].pipelineStageMs).toBeDefined();
     expect(reports.map((report) => report.totalLtfCandlesEvaluated)).toEqual([
       (126 * 127) / 2,
       (254 * 255) / 2,
