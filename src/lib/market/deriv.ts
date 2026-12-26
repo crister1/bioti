@@ -183,11 +183,11 @@ class DerivHistoryClient {
 }
 
 const historyClient = new DerivHistoryClient();
-/** Consecutive persistent-socket failures before we degrade to the legacy one-shot socket. */
+/** Consecutive persistent-socket failures before using the one-shot fallback socket. */
 let historyFailures = 0;
 
 /**
- * One-shot historical OHLCV fetch through `ticks_history` + `style: "candles"`.
+ * Historical OHLCV fetch through the current public `ticks_history` WebSocket.
  * Returns [] on any failure — never throws into the engine.
  */
 export async function fetchDerivCandles(symbol: string, timeframe: string, limit: number): Promise<DerivCandle[]> {
