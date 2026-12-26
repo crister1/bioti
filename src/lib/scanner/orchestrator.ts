@@ -9,7 +9,7 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
+import { getOhlcvDiagnostics, recordOhlcvRetry, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
 export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
@@ -152,6 +152,7 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
     } catch (e) {
       lastErr = e;
       if (i === attempts - 1 || !isTransientOhlcvError(e)) break;
+      recordOhlcvRetry();
       await sleep(Math.min(8_000, 2 ** i * 500) + Math.random() * 250);
     }
   }
