@@ -128,7 +128,7 @@ export function ActiveExecution({
         <div className="mt-1 grid grid-cols-3 gap-2 text-[10px] tabular-nums">
           <div><span className="text-muted-foreground">Avg queue</span><div className="font-semibold">{avgQueueWait} ms</div></div>
           <div><span className="text-muted-foreground">Avg provider</span><div className="font-semibold">{avgProvider} ms</div></div>
-          <div><span className="text-muted-foreground">Cache hits</span><div className="font-semibold">{queueStats.cacheHits.toLocaleString()}</div></div>
+          <div><span className="text-muted-foreground">Cache reuse</span><div className="font-semibold">{queueStats.cacheHits.toLocaleString()}</div></div>
           <div><span className="text-muted-foreground">Requests</span><div className="font-semibold">{queueStats.requestsCompleted.toLocaleString()}/{queueStats.requestsStarted.toLocaleString()}</div></div>
           <div><span className="text-muted-foreground">Failures</span><div className="font-semibold">{queueStats.requestsFailed}</div></div>
           <div><span className="text-muted-foreground">Max queue</span><div className="font-semibold">{queueStats.maxQueueDepth}</div></div>
