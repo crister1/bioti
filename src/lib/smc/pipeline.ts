@@ -209,12 +209,12 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = total >= res.confluence.threshold;
+  const triggered = res.confluence.triggered;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
+    criticalFilterFailed: res.failureReasons.length > 0 && !triggered,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
@@ -748,7 +748,7 @@ function processCore(input: ProcessInput): AnalysisResult {
       : m,
   );
   const total = modules.reduce((a, m) => a + m.points, 0);
-  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: total >= crossRes.confluence.threshold };
+  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: coreValid };
   const failureReasons = crossRes.failureReasons.filter((f) => !f.startsWith("CHoCH did not break"));
 
   return {
@@ -761,7 +761,7 @@ function processCore(input: ProcessInput): AnalysisResult {
     confluence,
     failureReasons,
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: failureReasons.length > 0 && total < confluence.threshold,
+    criticalFilterFailed: failureReasons.length > 0 && !confluence.triggered,
     tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
     hierarchyOverride: {
       active: true,
