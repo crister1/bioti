@@ -11,9 +11,10 @@ export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 export function matrixFromLTF(ltf: Timeframe, matrixName?: TimeframeMatrix["name"]): TimeframeMatrix {
   if (matrixName) {
     return ALL_MATRICES.find((matrix) => matrix.name === matrixName && matrix.ltf === ltf)
-      ?? (ltf === "M5" ? MATRIX_A : ltf === "M15" ? MATRIX_C : MATRIX_C);
+      ?? (ltf === "M5" ? MATRIX_B : MATRIX_C);
   }
-  if (ltf === "M5") return MATRIX_A;
+  // M5 is shared by A and B; retain B as the legacy default when no identity is supplied.
+  if (ltf === "M5") return MATRIX_B;
   if (ltf === "M15") return MATRIX_C;
   return MATRIX_C;
 }
