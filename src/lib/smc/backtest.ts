@@ -82,12 +82,18 @@ export interface BacktestOptions {
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
+const intervalCache = new WeakMap<Candle[], number>();
+
 export function barInterval(candles: Candle[]): number {
+  const cached = intervalCache.get(candles);
+  if (cached !== undefined) return cached;
   if (candles.length < 3) return 0;
   const diffs: number[] = [];
   for (let i = 1; i < Math.min(candles.length, 50); i++) diffs.push(candles[i].ts - candles[i - 1].ts);
   diffs.sort((a, b) => a - b);
-  return diffs[diffs.length >> 1] ?? 0;
+  const interval = diffs[diffs.length >> 1] ?? 0;
+  intervalCache.set(candles, interval);
+  return interval;
 }
 
 /**
