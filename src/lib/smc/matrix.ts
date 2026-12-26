@@ -1,16 +1,20 @@
 import type { Candle, Timeframe, TimeframeMatrix } from "./types";
 
 // Model 1 — Balanced Harmonic Framework + Matrix D (Institutional Macro).
-export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M1", mtf: "M5", htf: "M15" };
+export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M5", mtf: "M15", htf: "M30" };
 export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "M15", htf: "1H" };
 export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" };
 export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macro", ltf: "M15", mtf: "4H", htf: "1D" };
 
 export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
-export function matrixFromLTF(ltf: Timeframe): TimeframeMatrix {
-  if (ltf === "M1") return MATRIX_A;
-  if (ltf === "M5") return MATRIX_B;
+export function matrixFromLTF(ltf: Timeframe, matrixName?: TimeframeMatrix["name"]): TimeframeMatrix {
+  if (matrixName) {
+    return ALL_MATRICES.find((matrix) => matrix.name === matrixName && matrix.ltf === ltf)
+      ?? (ltf === "M5" ? MATRIX_A : ltf === "M15" ? MATRIX_C : MATRIX_C);
+  }
+  if (ltf === "M5") return MATRIX_A;
+  if (ltf === "M15") return MATRIX_C;
   return MATRIX_C;
 }
 
