@@ -35,9 +35,9 @@ export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
 }
 
 // One process-wide gate covers scanner, monitor and pre-entry polling.
-// Five concurrent requests reduce observed queue congestion while the 175 ms
+// Seven concurrent requests reduce observed queue congestion while the 175 ms
 // start spacing remains unchanged to preserve provider request-rate protection.
-export const OHLCV_MAX_IN_FLIGHT = 5;
+export const OHLCV_MAX_IN_FLIGHT = 7;
 export const OHLCV_MIN_START_GAP_MS = 175;
 const MAX_IN_FLIGHT = OHLCV_MAX_IN_FLIGHT;
 const MIN_START_GAP_MS = OHLCV_MIN_START_GAP_MS;
