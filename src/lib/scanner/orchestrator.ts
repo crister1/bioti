@@ -131,12 +131,11 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
   };
 }
 
-/** Exponential backoff + jitter, so provider rate limits never abort a scan. */
 /** Retry only transient provider/network failures. Request timeouts are not retried. */
 export function isTransientOhlcvError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
   if (!(error instanceof Error) || /timed out|timeout|abort|aborted/i.test(error.message)) return false;
-  if (/(?:^|\\D)(429|5\\d\\d)(?:\\D|$)/.test(error.message)) return true;
+  if (/(?:^|\D)(429|5\d\d)(?:\D|$)/.test(error.message)) return true;
   const code = (error as Error & { code?: string }).code;
   return !!code && /^(ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENETUNREACH|ETIMEDOUT)$/i.test(code);
 }
