@@ -176,6 +176,7 @@ function ChartPage() {
   const [btRunning, setBtRunning] = useState(false);
   const [btResult, setBtResult] = useState<BacktestResult | null>(null);
   const btRunId = useRef(0);
+  const btAbortRef = useRef<AbortController | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
   const [cumulative, setCumulative] = useState<BacktestResult | null>(null);
@@ -210,7 +211,9 @@ function ChartPage() {
     try {
       // Only the selected mode is evaluated. The full candle chronology runs in a Web Worker,
       // leaving scrolling, chart gestures, and the rest of the app responsive.
-      const result = await runBacktestInWorker(snapshot);
+      const controller = new AbortController();
+      btAbortRef.current = controller;
+      const result = await runBacktestInWorker(snapshot, controller.signal);
       if (runId !== btRunId.current) return;
       setBtResult(result);
       const coverage = { from: candles[0].ts, to: candles[candles.length - 1].ts };
@@ -224,11 +227,19 @@ function ChartPage() {
       if (runId === btRunId.current) console.error("[backtest] worker failed", e);
     } finally {
       if (runId === btRunId.current) setBtRunning(false);
+      if (btAbortRef.current?.signal.aborted || runId === btRunId.current) btAbortRef.current = null;
     }
   };
 
   // Any change of symbol, matrix or window invalidates the previous run.
-  useEffect(() => { btRunId.current++; setBtRunning(false); setBtResult(null); }, [symbol, matrix, mode]);
+  useEffect(() => {
+    btRunId.current++;
+    btAbortRef.current?.abort();
+    btAbortRef.current = null;
+    setBtRunning(false);
+    setBtResult(null);
+    return () => btAbortRef.current?.abort();
+  }, [symbol, matrix, mode]);
 
   const backtest = btResult;
   const sweptCandles = candles.length;
