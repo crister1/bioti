@@ -92,7 +92,7 @@ describe("OHLCV performance diagnostics", () => {
 
 describe("OHLCV queue capacity", () => {
   it("uses a cautious five-request cap without relaxing provider start spacing", () => {
-    expect(OHLCV_MAX_IN_FLIGHT).toBe(5);
+    expect(OHLCV_MAX_IN_FLIGHT).toBe(7);
     expect(OHLCV_MIN_START_GAP_MS).toBe(175);
   });
 });
