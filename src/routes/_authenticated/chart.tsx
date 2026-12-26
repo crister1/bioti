@@ -43,6 +43,15 @@ export const Route = createFileRoute("/_authenticated/chart")({
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
 type ChartTimeframe = "M5" | "M15" | "M30" | "1H" | "4H" | "1D";
+const HISTORY_DAYS = 30;
+const TIMEFRAME_MINUTES: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
+/** Request up to 30 days of provider-native candles, plus two boundary bars only. */
+function historyLimit(tf: string): number {
+  const minutes = TIMEFRAME_MINUTES[tf];
+  if (!minutes) throw new Error(`Unsupported timeframe: ${tf}`);
+  return Math.ceil(HISTORY_DAYS * 24 * 60 / minutes) + 2;
+}
+
 const CHART_TIMEFRAMES: { value: ChartTimeframe; label: string }[] = [
   { value: "M5", label: "5m" },
   { value: "M15", label: "15m" },
@@ -160,9 +169,9 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Match Analysis exactly: same native timeframe limits and concurrent stream snapshot.
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: backtestHistoryLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: backtestHistoryLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: backtestHistoryLimit(matrix.htf) } }),
       ]);
       setCandles((previous) => sameCandleSeries(previous, res.candles) ? previous : res.candles);
       setMtfCandles((previous) => sameCandleSeries(previous, mtfRes.candles) ? previous : mtfRes.candles);
@@ -179,7 +188,7 @@ function ChartPage() {
             ? htfRes
             : null;
       const displayRes = matchingStream ?? await fetchOhlcv({
-        data: { ...base, timeframe: chartTimeframe, limit: 2000 },
+        data: { ...base, timeframe: chartTimeframe, limit: historyLimit(chartTimeframe) },
       });
       setChartCandles((previous) => sameCandleSeries(previous, displayRes.candles) ? previous : displayRes.candles);
       setChartSource(displayRes.source);
@@ -207,7 +216,7 @@ function ChartPage() {
     if (!needsBtcFilter(symbol, asset.type)) return;
     const run = () => {
       if (!alive || exclusiveRef.current || btcLoadPromiseRef.current) return;
-      const pending = loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 });
+      const pending = loadBtcCandles(matrix, fetchOhlcv as never, { micro: historyLimit(matrix.ltf), inter: historyLimit(matrix.mtf), macro: historyLimit(matrix.htf) });
       btcLoadPromiseRef.current = pending;
       void pending.then((b) => { if (alive && b) setBtcCtx((previous) => previous && sameCandleSeries(previous.micro, b.micro) && sameCandleSeries(previous.inter, b.inter) && sameCandleSeries(previous.macro, b.macro) && previous.source === b.source ? previous : b); }).catch(() => {}).finally(() => {
         if (btcLoadPromiseRef.current === pending) btcLoadPromiseRef.current = null;
@@ -533,12 +542,9 @@ function ChartPage() {
       // Let any BTC context poll that began before the lock finish before requesting history.
       if (btcLoadPromiseRef.current) await btcLoadPromiseRef.current;
 
-      const minutes: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
-      // Request up to 30 days plus structural warm-up. MEXC history is paginated
-      // server-side; if the provider has less history, use every available native
-      // candle rather than rejecting the run for missing a minimum-day threshold.
-      const BACKTEST_DAYS = 30;
-      const historyLimit = (tf: keyof typeof minutes) => Math.ceil((BACKTEST_DAYS * 24 * 60) / minutes[tf]) + 205;
+      // Request up to 30 days of provider-native candles. Warm-up bars, when available,
+      // are part of this same window; no synthetic candles or extra history are added.
+      const backtestHistoryLimit = (tf: keyof typeof TIMEFRAME_MINUTES) => historyLimit(tf);
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Fetch 30 days plus structural warm-up, one timeframe at a time.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
@@ -568,9 +574,9 @@ function ChartPage() {
       const btcStarted = performance.now();
       const btc = btcRequired
         ? await loadBtcCandles(matrix, fetchOhlcv as never, {
-            micro: historyLimit(matrix.ltf),
-            inter: historyLimit(matrix.mtf),
-            macro: historyLimit(matrix.htf),
+            micro: backtestHistoryLimit(matrix.ltf),
+            inter: backtestHistoryLimit(matrix.mtf),
+            macro: backtestHistoryLimit(matrix.htf),
           })
         : undefined;
       btcMs = performance.now() - btcStarted;
