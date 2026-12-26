@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { RefreshCw, Zap } from "lucide-react";
-import { getOhlcvClient } from "@/lib/market/ohlcv.client";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { getSymbolUniverse } from "@/lib/market/symbols.functions";
 import { getAutoFavorites, setAutoFavorites } from "@/lib/scanner/auto-favorites";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
