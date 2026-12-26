@@ -80,6 +80,37 @@ describe("Backtester performance forensics", () => {
   });
 
 
+  it("uses the prefix cache in a chronological backtest with native provider feeds", () => {
+    const baseTs = 1_700_000_000_000;
+    const makeFeed = (count: number, interval: number): Candle[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ts: baseTs + i * interval,
+        open: 100,
+        high: 101,
+        low: 99,
+        close: 100,
+        volume: 100,
+      }));
+    const result = runBacktest({
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles: flatCandles(1_500),
+      mtfCandles: makeFeed(600, 15 * 60_000),
+      htfCandles: makeFeed(160, 60 * 60_000),
+      profile: true,
+    });
+    expect(result.diagnostics!.engineCalls).toBe(1_498);
+    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
+    expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
+    console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
+      engineCalls: result.diagnostics!.engineCalls,
+      cacheHits: result.diagnostics!.pipelineCacheHits,
+      cacheMisses: result.diagnostics!.pipelineCacheMisses,
+      totalMs: result.diagnostics!.totalMs,
+    }));
+  });
+
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
     const base = {
