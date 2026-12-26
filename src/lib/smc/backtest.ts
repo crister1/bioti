@@ -1,5 +1,5 @@
 import type { Candle, Mode, TimeframeMatrix } from "./types";
-import { processSMCStream } from "./pipeline";
+import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { CONFLUENCE_THRESHOLD } from "./confluence";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
@@ -52,6 +52,8 @@ export interface BacktestPerformanceDiagnostics {
   /** Per-operation engine timings collected only when profile=true. */
   pipelineStageMs: Record<string, number>;
   pipelineStageCalls: Record<string, number>;
+  pipelineCacheHits: number;
+  pipelineCacheMisses: number;
 }
 
 export interface BacktestResult {
@@ -181,7 +183,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     loopIterations: 0, busySkips: 0, engineCalls: 0,
     totalLtfCandlesEvaluated: 0, maxLtfWindow: 0,
     fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
-    pipelineStageMs: {}, pipelineStageCalls: {},
+    pipelineStageMs: {}, pipelineStageCalls: {}, pipelineCacheHits: 0, pipelineCacheMisses: 0,
   };
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
@@ -234,6 +236,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // With the default full-history window, append only the newly eligible LTF bars instead
   // of allocating a fresh expanding `candles.slice(0, i)` on every engine call.
   const expandingLtfPrefix: Candle[] = [];
+  const pipelineCache = createPipelineOptimizationCache();
   const loopStarted = clock();
   for (let i = window ?? 1; i < candles.length - 1; i += step) {
     if (profiling) profile.loopIterations++;
@@ -287,6 +290,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       requirePoiReach: false,
       assetType: opts.assetType,
       profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
+      optimizationCache: pipelineCache,
     });
     if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
@@ -437,6 +441,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   }
 
   if (profiling) {
+    profile.pipelineCacheHits = pipelineCache.hits;
+    profile.pipelineCacheMisses = pipelineCache.misses;
     profile.loopMs = clock() - loopStarted;
     profile.nonEngineLoopMs = Math.max(0, profile.loopMs - profile.engineMs);
   }
