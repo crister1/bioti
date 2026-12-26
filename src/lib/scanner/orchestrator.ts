@@ -10,7 +10,7 @@ import { historyLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
-export const CONFLUENCE_MIN = 75;
+export const CONFLUENCE_MIN = 35;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
