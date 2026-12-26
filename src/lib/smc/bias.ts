@@ -47,10 +47,10 @@ export function structuralBias(candles: Candle[], tf?: Timeframe): TrendRead {
 
   // Latest confirmed bullish BOS: a bullish BODY close above the swing high wick
   // (nothing left blocking it — a wick through the level is a sweep, not a break).
-  const bullBreak = findLatestBreak(candles, highs, "LONG");
+  const bullBreak = findLatestBreak(candles, highs, "LONG", 2);
   const bullBos = bullBreak ? { at: bullBreak.at, level: candles[bullBreak.swing].high } : null;
   // Latest confirmed bearish BOS: a bearish BODY close below the swing low wick.
-  const bearBreak = findLatestBreak(candles, lows, "SHORT");
+  const bearBreak = findLatestBreak(candles, lows, "SHORT", 2);
   const bearBos = bearBreak ? { at: bearBreak.at, level: candles[bearBreak.swing].low } : null;
 
   if (!bullBos && !bearBos) return { dir: "RANGING", reason: `${tag}ranging — no confirmed break of structure` };
