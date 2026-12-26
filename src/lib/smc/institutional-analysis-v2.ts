@@ -96,7 +96,7 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
   // Once the external range is confirmed, enforce its opposing boundary too.
   const activeOb = hasDirectionalBias ? (state.plan?.ob
     ?? [...state.orderBlocks].reverse().find((ob) =>
-      ob.direction === direction && !ob.invalidated &&
+      ob.direction === direction && !ob.invalidated && !ob.mitigated &&
       (direction === "LONG"
         ? state.protectedLow != null &&
           ob.low > state.protectedLow.price &&
