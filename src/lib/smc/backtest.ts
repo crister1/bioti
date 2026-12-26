@@ -144,6 +144,32 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candl
   return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
+/**
+ * Monotonic historical-feed cursor. Backtests advance chronologically, so rebuilding
+ * `candles.slice(0, lo)` at every step is unnecessary O(n²) copying. This cursor appends
+ * only newly closed provider candles and reuses the same prefix array between evaluations.
+ * The returned prefix is read-only by convention; pipeline helpers must not mutate inputs.
+ */
+export function createClosedFeedCursor(candles: Candle[]) {
+  const interval = barInterval(candles);
+  const prefix: Candle[] = [];
+  let next = 0;
+  let lastCutoff = Number.NEGATIVE_INFINITY;
+  return (cutoff: number): Candle[] | undefined => {
+    // The backtester is chronological. Retain a safe fallback for callers that rewind.
+    if (cutoff < lastCutoff) {
+      prefix.length = 0;
+      next = 0;
+    }
+    lastCutoff = cutoff;
+    while (next < candles.length && candles[next].ts + interval <= cutoff + 1) {
+      prefix.push(candles[next]);
+      next++;
+    }
+    return prefix.length ? prefix : undefined;
+  };
+}
+
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   const profiling = opts.profile === true;
@@ -186,11 +212,39 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
+  // Cache each real provider feed's growing closed prefix. A single mutable prefix is safe
+  // because processSMCStream is synchronous and the pipeline treats candle inputs as read-only.
+  const closedFeedCursors = new WeakMap<Candle[], (cutoff: number) => Candle[] | undefined>();
+  const closeAtCutoff = (feed: Candle[] | undefined, cutoff: number) => {
+    if (!feed?.length) return undefined;
+    let cursor = closedFeedCursors.get(feed);
+    if (!cursor) {
+      cursor = createClosedFeedCursor(feed);
+      closedFeedCursors.set(feed, cursor);
+    }
+    if (profiling) profile.closedUpToCalls++;
+    const started = clock();
+    const closed = cursor(cutoff);
+    if (profiling) {
+      profile.cutoffMs += clock() - started;
+      profile.closedFeedCandlesReturned += closed?.length ?? 0;
+    }
+    return closed;
+  };
+  // With the default full-history window, append only the newly eligible LTF bars instead
+  // of allocating a fresh expanding `candles.slice(0, i)` on every engine call.
+  const expandingLtfPrefix: Candle[] = [];
   const loopStarted = clock();
   for (let i = window ?? 1; i < candles.length - 1; i += step) {
     if (profiling) profile.loopIterations++;
     if (i <= busyUntil) { if (profiling) profile.busySkips++; continue; }
-    const slice = window == null ? candles.slice(0, i) : candles.slice(i - window, i);
+    let slice: Candle[];
+    if (window == null) {
+      for (let k = expandingLtfPrefix.length; k < i; k++) expandingLtfPrefix.push(candles[k]);
+      slice = expandingLtfPrefix;
+    } else {
+      slice = candles.slice(i - window, i);
+    }
     if (profiling) {
       profile.totalLtfCandlesEvaluated += slice.length;
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
@@ -198,24 +252,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const cutoff = slice[slice.length - 1].ts;
     // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
     // override is exercised historically exactly as it is live. Never synthesised.
-    const closeAtCutoff = (feed: Candle[] | undefined) => {
-      if (profiling) profile.closedUpToCalls++;
-      const started = clock();
-      const closed = closedUpTo(feed, cutoff);
-      if (profiling) {
-        profile.cutoffMs += clock() - started;
-        profile.closedFeedCandlesReturned += closed?.length ?? 0;
-      }
-      return closed;
-    };
-    const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles) : undefined;
+    const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles, cutoff) : undefined;
     const crossHierarchy =
       crossLtf && crossLtf.length >= 60
         ? {
             matrix: MATRIX_B,
             ltfCandles: crossLtf,
-            mtfCandles: closeAtCutoff(opts.mtfCandles),
-            htfCandles: closeAtCutoff(opts.crossHtfCandles),
+            mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
+            htfCandles: closeAtCutoff(opts.crossHtfCandles, cutoff),
           }
         : undefined;
     scored++;
@@ -227,13 +271,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       mode,
       ltfCandles: slice,
       mtfCandles: closeAtCutoff(opts.mtfCandles),
-      htfCandles: closeAtCutoff(opts.htfCandles),
+      htfCandles: closeAtCutoff(opts.htfCandles, cutoff),
       crossHierarchy,
       btc: opts.btc
         ? (() => {
-            const macro = closeAtCutoff(opts.btc.macro);
-            const inter = closeAtCutoff(opts.btc.inter);
-            const micro = closeAtCutoff(opts.btc.micro);
+            const macro = closeAtCutoff(opts.btc.macro, cutoff);
+            const inter = closeAtCutoff(opts.btc.inter, cutoff);
+            const micro = closeAtCutoff(opts.btc.micro, cutoff);
             return macro && micro && macro.length >= 30 && micro.length >= 30
               ? { macro, inter: inter ?? [], micro }
               : undefined;
