@@ -504,8 +504,10 @@ describe("institutional SMC engine v2", () => {
       candle(17, 98, 100, 99, 99.5),
       candle(18, 99, 100, 98, 99),       // later qualifying IDM
       candle(19, 99, 100, 99, 99.5),     // confirms later IDM
-      candle(20, 99.5, 100, 97.5, 98),   // sweeps later IDM, not first IDM
-      candle(21, 94, 94.5, 92.5, 93),    // subsequent tap of the OB
+      candle(20, 99.5, 100, 97.5, 98),   // sweeps the later IDM, but not the first
+      // This OB tap also trades below 96, so it sweeps the FIRST IDM too.
+      // The engine must keep 96 as authoritative rather than promote 98.
+      candle(21, 94, 94.5, 92.5, 93),
     ];
     const result = evaluateInstitutionalSMC([], execution, {
       pivotLookback: 1,
@@ -513,13 +515,14 @@ describe("institutional SMC engine v2", () => {
       candleDurationMs: 1,
     }, stopAnchorStructure("LONG"));
 
-    // The first qualifying IDM at 96 remains unswept. The later IDM at 98
-    // must not be promoted to authorize a trade just because its own chain passes.
-    expect(result.inducement).toBeNull();
-    expect(result.poiTapTs).toBeUndefined();
+    // The POI tap at 21 also sweeps the first IDM at 96. It is therefore
+    // the first IDM that must be retained; the later IDM at 98 is never promoted.
+    // Authorization still fails because there is no post-tap LTF confirmation.
+    expect(result.inducement).toMatchObject({ level: 96, pivotTs: 15, sweptTs: 21 });
+    expect(result.poiTapTs).toBe(21);
     expect(result.authorized).toBe(false);
     expect(result.blockedReasons).toContain(
-      "No valid chronology: a confirmed IDM sweep must precede the first unmitigated Order Block tap.",
+      "No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.",
     );
   });
 
