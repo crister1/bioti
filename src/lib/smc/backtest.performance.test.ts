@@ -41,6 +41,35 @@ describe("Backtester performance forensics", () => {
     expect(previous).toHaveLength(40);
   });
 
+  it("reuses stable native MTF/HTF analysis between provider candle closes", () => {
+    const baseTs = 1_700_000_000_000;
+    const makeFeed = (count: number, interval: number): Candle[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ts: baseTs + i * interval,
+        open: 100,
+        high: 101,
+        low: 99,
+        close: 100,
+        volume: 100,
+      }));
+    const result = runBacktest({
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles: flatCandles(1_650),
+      mtfCandles: makeFeed(160, 60 * 60_000),
+      htfCandles: makeFeed(45, 4 * 60 * 60_000),
+      profile: true,
+    });
+    expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
+    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
+    console.info("[backtester-forensics:cache]", JSON.stringify({
+      hits: result.diagnostics!.pipelineCacheHits,
+      misses: result.diagnostics!.pipelineCacheMisses,
+      totalMs: result.diagnostics!.totalMs,
+    }));
+  });
+
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
     const base = {
