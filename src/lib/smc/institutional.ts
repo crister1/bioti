@@ -227,7 +227,8 @@ export function evaluateSetup1(
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for POI reaction" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
-    if (c.length < 10) continue;    const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
+    if (c.length < 10) continue;
+    const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
     const pip = pipSize(c[c.length - 1].close);
     // Candle feeds are chronological: binary-search the first bar at/after the POI.
     let startLo = 0;
