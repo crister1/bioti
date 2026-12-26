@@ -266,6 +266,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             continue;
           }
         }
+        const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
+        const share = (found: boolean, setup?: ValidatedSetup) => {
+          if (opts.shared) void opts.shared.write(cacheKey, parts, { found, setup }).catch(() => {});
+        };
+
         // Stage 1 deliberately fetches only the matrix-native HTF stream.
         const htf = await withRetry(() =>
           fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
@@ -296,15 +301,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
         ]);
 
-        const parts = { symbol: asset.symbol, matrix: matrix.name, mode };
-        const share = (found: boolean, setup?: ValidatedSetup) => {
-          if (opts.shared) void opts.shared.write(cacheKey, parts, { found, setup }).catch(() => {});
-        };
-
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
-        const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
         const rawLast = ltf.candles.at(-1);
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
