@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "@/lib/smc/types";
-import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
+import { createRateSafeOhlcvFetcher, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
 
 const candle: Candle = { ts: 1_700_000_000_000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 };
 
@@ -29,5 +29,25 @@ describe("Active Execution rate-safe OHLCV fetcher", () => {
     await fetch({ data: { ...common, assetType: "forex", pythSymbol: "FX.TEST/QUOTE" } });
 
     expect(provider).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a provider request that never settles instead of holding a queue slot forever", async () => {
+    vi.useFakeTimers();
+    // Move beyond the process-wide queue's previous start timestamp so this job starts immediately.
+    vi.setSystemTime(Date.now() + 1_000);
+    try {
+      const provider = vi.fn(() => new Promise<{ candles: Candle[] }>(() => {}));
+      const fetch = createRateSafeOhlcvFetcher(provider);
+      const pending = fetch({
+        data: { symbol: "HUNG-REQUEST-TEST", assetType: "crypto", timeframe: "M5", limit: 100 },
+      });
+      // Let the queue pump start the provider request and arm its deadline.
+      await Promise.resolve();
+      const rejection = expect(pending).rejects.toThrow(/OHLCV request timed out/);
+      await vi.advanceTimersByTimeAsync(OHLCV_REQUEST_TIMEOUT_MS);
+      await rejection;
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

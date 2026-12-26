@@ -82,6 +82,22 @@ export type OhlcvFetcher = (args: {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A stalled shared-cache request must not block a symbol/matrix indefinitely. */
+const SHARED_CACHE_READ_TIMEOUT_MS = 5_000;
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Shared timeframe cache for one scan: 1H is fetched once for matrices B/C/D, 15m for A/C,
  * BTC once for the whole universe — instead of once per (pair, matrix). In-flight requests
@@ -254,6 +270,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     pairsPerSecond: metrics.pairsScanned / Math.max(0.001, (Date.now() - metrics.startedAt) / 1000),
   });
 
+  // Publish metrics immediately. The UI previously remained on “Streaming scan…” with
+  // no metrics until an entire pair (all four matrices) completed or failed.
+  push({ type: "progress", symbol: "Starting scan", metrics: snapshot() });
+
   const scanPair = async (asset: MarketSymbol) => {
     if (opts.signal?.aborted) return;
     const base = { symbol: asset.symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
@@ -263,7 +283,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         // Reuse fresh cross-user results in both modes. Shadow metrics therefore describe
         // cache-miss evaluations only; they must not disable the production result cache.
         if (opts.shared) {
-          const hit = await opts.shared.read(cacheKey).catch(() => null);
+          const hit = opts.shared.read
+            ? await withTimeout(opts.shared.read(cacheKey), SHARED_CACHE_READ_TIMEOUT_MS, `Shared scan cache read for ${asset.symbol}/${matrix.name}`).catch(() => null)
+            : null;
           if (hit) {
             if (hit.found && hit.setup) {
               metrics.setupsEmitted++;
