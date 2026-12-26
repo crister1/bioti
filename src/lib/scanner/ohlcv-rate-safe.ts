@@ -35,10 +35,11 @@ export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
 }
 
 // One process-wide gate covers scanner, monitor and pre-entry polling.
-// Seven concurrent requests reduce queue congestion; 150 ms start spacing
-// modestly increases throughput while retaining a shared provider request gate.
-export const OHLCV_MAX_IN_FLIGHT = 7;
-export const OHLCV_MIN_START_GAP_MS = 150;
+// Matrix-parallel scans need enough in-flight slots to keep provider latency from
+// serializing the 4 matrix workers. 40 ms pacing caps starts at 25/s, below MEXC's
+// published 30 weight/s shared IP budget for weight-1 klines requests.
+export const OHLCV_MAX_IN_FLIGHT = 24;
+export const OHLCV_MIN_START_GAP_MS = 40;
 const MAX_IN_FLIGHT = OHLCV_MAX_IN_FLIGHT;
 const MIN_START_GAP_MS = OHLCV_MIN_START_GAP_MS;
 /** A provider request must not hold a global queue slot forever. */
