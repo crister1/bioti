@@ -274,7 +274,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
   const ckAtr = atr(ck, 14);
 
-  const pools = measure("liquidityPools", () => buildLiquidityPools(ck));
+  const pools = measure("liquidityPools", () => memoized(input, "liquidityPools", [ck], "", () => buildLiquidityPools(ck)));
 
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
@@ -340,7 +340,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = measure("liquiditySweep", () => detectLiquiditySweep(ck, direction));
+  const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
   const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
