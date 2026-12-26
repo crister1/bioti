@@ -19,7 +19,7 @@ on:
 jobs:
   backtester-forensics:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +34,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Run backtester forensic tests
         run: npm test -- --reporter=verbose
+      - name: Run opt-in real-market benchmark
+        if: github.event_name == 'workflow_dispatch'
+        run: npm test -- --reporter=verbose src/lib/smc/backtest.real-market.performance.test.ts
       - name: Build application
         if: always()
         run: npm run build
