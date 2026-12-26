@@ -37,6 +37,15 @@ export const Route = createFileRoute("/_authenticated/analysis")({
 
 const DEFAULT_ASSET: MarketSymbol = { symbol: "BTC/USDT", type: "crypto", venue: "mexc" };
 
+const HISTORY_DAYS = 30;
+const TIMEFRAME_MINUTES: Record<string, number> = { M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440 };
+/** Request up to 30 days of genuine provider-native history. */
+function historyLimit(tf: string): number {
+  const minutes = TIMEFRAME_MINUTES[tf];
+  if (!minutes) throw new Error(`Unsupported timeframe: ${tf}`);
+  return Math.ceil(HISTORY_DAYS * 24 * 60 / minutes) + 2;
+}
+
 function sameCandleSeries(a: Candle[], b: Candle[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -85,9 +94,9 @@ function AnalysisPage() {
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: 3000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: 1000 } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: 2000 } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       setCandles((previous) => sameCandleSeries(previous, res.candles) ? previous : res.candles);
       setMtfCandles((previous) => sameCandleSeries(previous, mtfRes.candles) ? previous : mtfRes.candles);
@@ -113,7 +122,7 @@ function AnalysisPage() {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive && b) setBtcCtx((previous) => previous && sameCandleSeries(previous.micro, b.micro) && sameCandleSeries(previous.inter, b.inter) && sameCandleSeries(previous.macro, b.macro) && previous.source === b.source ? previous : b); }).catch(() => {});
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: historyLimit(matrix.ltf), inter: historyLimit(matrix.mtf), macro: historyLimit(matrix.htf) }).then((b) => { if (alive && b) setBtcCtx((previous) => previous && sameCandleSeries(previous.micro, b.micro) && sameCandleSeries(previous.inter, b.inter) && sameCandleSeries(previous.macro, b.macro) && previous.source === b.source ? previous : b); }).catch(() => {});
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
