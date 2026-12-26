@@ -132,11 +132,15 @@ export function ActiveExecution({
           {metrics.timeToFirstSetup != null ? ` · first setup ${(metrics.timeToFirstSetup / 1000).toFixed(1)}s` : ""}
         </p>
       )}
-      <div className="mt-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
-        <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <details className="mt-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-muted-foreground [&::-webkit-details-marker]:hidden">
           <span>Scanner diagnostics</span>
-          <span>{queueStats.inFlight} active · peak {queueStats.maxInFlightObserved}/{OHLCV_MAX_IN_FLIGHT} · {queueStats.queueDepth} queued</span>
-        </div>
+          <span className="flex items-center gap-2">
+            <span>{queueStats.inFlight} active · peak {queueStats.maxInFlightObserved}/{OHLCV_MAX_IN_FLIGHT} · {queueStats.queueDepth} queued</span>
+            <span aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div className="mt-2 border-t border-border/60 pt-2">
         <div className="mt-1 grid grid-cols-3 gap-2 text-[10px] tabular-nums">
           <div><span className="text-muted-foreground">Avg queue</span><div className="font-semibold">{avgQueueWait} ms</div></div>
           <div><span className="text-muted-foreground">Avg provider</span><div className="font-semibold">{avgProvider} ms</div></div>
@@ -164,7 +168,8 @@ export function ActiveExecution({
             )}
           </div>
         </details>
-      </div>
+        </div>
+      </details>
 
       {pairs.length === 0 && setups.length === 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
