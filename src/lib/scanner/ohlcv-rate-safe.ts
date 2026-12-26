@@ -38,7 +38,7 @@ export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
 // Seven concurrent requests reduce observed queue congestion while the 175 ms
 // start spacing remains unchanged to preserve provider request-rate protection.
 export const OHLCV_MAX_IN_FLIGHT = 7;
-export const OHLCV_MIN_START_GAP_MS = 175;
+export const OHLCV_MIN_START_GAP_MS = 150;
 const MAX_IN_FLIGHT = OHLCV_MAX_IN_FLIGHT;
 const MIN_START_GAP_MS = OHLCV_MIN_START_GAP_MS;
 /** A provider request must not hold a global queue slot forever. */
