@@ -93,7 +93,7 @@ function ChartPage() {
       console.error(e);
     } finally {
       if (requestId === refreshSequence.current) setLoading(false);
-      refreshInFlight.current = false;
+      if (requestId === refreshSequence.current) refreshInFlight.current = false;
     }
   };
 
