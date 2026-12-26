@@ -64,6 +64,8 @@ export interface ScanMetrics {
   stage1Passed: number;
   /** Screens that would be discarded; in shadow mode they still continue to Stage 2. */
   pairsFilteredStage1: number;
+  /** Stage-1 rejects that reached the full Core SMC evaluation with usable LTF/MTF data. */
+  stage1RejectedEvaluated: number;
   /** Stage-1 rejects that nevertheless clear both Core SMC and the existing backtest gate. */
   stage1FalseNegatives: number;
 }
@@ -235,6 +237,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     stage1Evaluated: 0,
     stage1Passed: 0,
     pairsFilteredStage1: 0,
+    stage1RejectedEvaluated: 0,
     stage1FalseNegatives: 0,
   };
 
@@ -311,6 +314,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
         const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+        if (!stage1.pass) metrics.stage1RejectedEvaluated++;
         const analysis = processSMCStream({
           btc,
           symbol: asset.symbol,
@@ -380,8 +384,11 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     }
     finished = true;
     const finalMetrics = snapshot();
+    const falseNegativeRate = finalMetrics.stage1RejectedEvaluated > 0
+      ? (finalMetrics.stage1FalseNegatives / finalMetrics.stage1RejectedEvaluated) * 100
+      : null;
     console.info(
-      `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} rejected; ${finalMetrics.stage1FalseNegatives} rejected candidates still passed Core SMC + backtest gates.`,
+      `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} rejected; ${finalMetrics.stage1RejectedEvaluated} rejected candidates reached Core SMC; ${finalMetrics.stage1FalseNegatives} passed Core SMC + backtest gates; false-negative rate ${falseNegativeRate == null ? "n/a" : `${falseNegativeRate.toFixed(2)}%`}.`,
     );
     push({ type: "done", metrics: finalMetrics });
   })();
