@@ -96,7 +96,8 @@ export function processInstitutionalSMCAnalysis(input: ProcessInput): AnalysisRe
       (direction === "LONG"
         ? ob.low > state.protectedLow!.price && ob.high < externalRange.high.price
         : ob.high < state.protectedHigh!.price && ob.low > externalRange.low.price))) : undefined;
-  const entry = state.plan?.entry ?? (activeOb ? (activeOb.high + activeOb.low) / 2 : currentPrice);
+  // Without an authorized post-tap LTF execution OB, do not mislabel the HTF POI midpoint as an entry.
+  const entry = state.plan?.entry ?? currentPrice;
   const stopLoss = state.plan?.stopLoss ?? (activeOb
     ? (direction === "LONG" ? activeOb.low : activeOb.high)
     : currentPrice);
