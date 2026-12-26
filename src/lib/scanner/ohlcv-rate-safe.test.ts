@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "@/lib/smc/types";
-import { createRateSafeOhlcvFetcher, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
+import { createRateSafeOhlcvFetcher, getOhlcvDiagnostics, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
 import { isTransientOhlcvError } from "./orchestrator";
 
 const candle: Candle = { ts: 1_700_000_000_000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 };
@@ -64,5 +64,28 @@ describe("scanner retry classification", () => {
     expect(isTransientOhlcvError(new Error("OHLCV request timed out after 25000ms"))).toBe(false);
     expect(isTransientOhlcvError(new Error("MEXC 400"))).toBe(false);
     expect(isTransientOhlcvError(new Error("invalid timeframe"))).toBe(false);
+  });
+});
+
+
+describe("OHLCV performance diagnostics", () => {
+  it("counts provider requests, cache hits and coalesced requests", async () => {
+    const before = getOhlcvDiagnostics();
+    const provider = vi.fn(async () => ({ candles: [candle] }));
+    const fetch = createRateSafeOhlcvFetcher(provider);
+    const args = {
+      data: { symbol: "PROFILE-COUNTER-TEST/USDT", assetType: "crypto", timeframe: "M15", limit: 777 },
+    };
+
+    await fetch(args);
+    await fetch(args);
+    const after = getOhlcvDiagnostics();
+
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(after.requestsStarted - before.requestsStarted).toBe(1);
+    expect(after.requestsCompleted - before.requestsCompleted).toBe(1);
+    expect(after.cacheHits - before.cacheHits).toBe(1);
+    expect(after.byTimeframe.M15.requests - (before.byTimeframe.M15?.requests ?? 0)).toBe(1);
+    expect(after.byTimeframe.M15.providerMs).toBeGreaterThanOrEqual(before.byTimeframe.M15?.providerMs ?? 0);
   });
 });
