@@ -111,6 +111,40 @@ describe("Backtester performance forensics", () => {
     }));
   });
 
+  it("processes the complete 30-day M5 history without a lookback cap", () => {
+    const baseTs = 1_700_000_000_000;
+    const makeFeed = (count: number, interval: number): Candle[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ts: baseTs + i * interval,
+        open: 100,
+        high: 101,
+        low: 99,
+        close: 100,
+        volume: 100,
+      }));
+    const result = runBacktest({
+      symbol: "PROFILE/USDT",
+      matrix: MATRIX_B,
+      mode: "strict",
+      candles: flatCandles(8_640), // 30 days × 288 M5 bars.
+      mtfCandles: makeFeed(2_880, 15 * 60_000),
+      htfCandles: makeFeed(720, 60 * 60_000),
+      profile: true,
+    });
+    expect(result.diagnostics!.engineCalls).toBe(8_638);
+    expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
+    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
+    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
+    console.info("[backtester-forensics:30-day]", JSON.stringify({
+      candles: 8_640,
+      engineCalls: result.diagnostics!.engineCalls,
+      maxLtfWindow: result.diagnostics!.maxLtfWindow,
+      cacheHits: result.diagnostics!.pipelineCacheHits,
+      cacheMisses: result.diagnostics!.pipelineCacheMisses,
+      totalMs: result.diagnostics!.totalMs,
+    }));
+  }, 120_000);
+
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
     const base = {
