@@ -166,8 +166,8 @@ function AnalysisPage() {
 
   const scorePct = Math.min(100, Math.max(0, analysis.confluence.total));
   const scoreLabel = analysis.confluence.triggered
-    ? `Execution Triggered — ${analysis.confluence.total}/100 Matrix Score`
-    : `Filtered — ${analysis.confluence.total}/100 Matrix Score`;
+    ? `Execution Triggered — ${analysis.confluence.total}/100 · Pass ≥${analysis.confluence.threshold}`
+    : `Filtered — ${analysis.confluence.total}/100 · Pass ≥${analysis.confluence.threshold}`;
 
   return (
     <AppShell
