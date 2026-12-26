@@ -287,7 +287,7 @@ function AnalysisPage() {
           <Row label="Bias source"><span>{analysis.biasTimeframe} structure{analysis.counterTrendAllowed ? " · counter-trend" : ""}</span></Row>
           <Row label="LTF / MTF / HTF"><span>{matrix.ltf} · {matrix.mtf} · {matrix.htf}</span></Row>
           <Row label="LTF Execution Trigger"><span>{ltfTriggerLabel}</span></Row>
-          <Row label="Entry (LTF execution OB midpoint)"><span className="tabular-nums text-bull">{entryStage}</span></Row>
+          <Row label="Entry (HTF execution OB midpoint)"><span className="tabular-nums text-bull">{entryStage}</span></Row>
           <Row label="Stop Loss (sweep-anchored / buffered)"><span className="tabular-nums text-bear">{stopStage}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
           <Row label="Take Profit 1 (50% partial)"><span className="tabular-nums">{targetOneStage}</span></Row>
