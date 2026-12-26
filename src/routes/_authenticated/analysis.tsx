@@ -109,7 +109,7 @@ function AnalysisPage() {
       console.error("[analysis] ohlcv error", e);
     } finally {
       if (requestId === refreshSequence.current) setLoading(false);
-      refreshInFlight.current = false;
+      if (requestId === refreshSequence.current) refreshInFlight.current = false;
     }
   };
 
