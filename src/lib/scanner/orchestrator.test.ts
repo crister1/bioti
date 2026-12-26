@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateHTFMacroScreen, STAGE1_MIN_HTF_BARS } from "./orchestrator";
+import { DEFAULT_CONCURRENCY, SCAN_PAIR_COMPLETION_GAP_MS, evaluateHTFMacroScreen, STAGE1_MIN_HTF_BARS } from "./orchestrator";
 import { getOhlcvCacheTtlMs } from "./ohlcv-rate-safe";
 import type { Candle } from "@/lib/smc/types";
 
@@ -68,5 +68,12 @@ describe("deep-history cache tier", () => {
   it("keeps full-history requests warm longer than live scan requests", () => {
     expect(getOhlcvCacheTtlMs({ data: { symbol: "ETH/USDT", assetType: "crypto", timeframe: "M1", limit: 1_000 } })).toBe(20_000);
     expect(getOhlcvCacheTtlMs({ data: { symbol: "ETH/USDT", assetType: "crypto", timeframe: "M1", limit: 43_202 } })).toBe(300_000);
+  });
+});
+
+describe("scanner throughput guardrails", () => {
+  it("defaults to ten concurrent symbol workers and caps completed pairs at two per second", () => {
+    expect(DEFAULT_CONCURRENCY).toBe(10);
+    expect(SCAN_PAIR_COMPLETION_GAP_MS).toBe(500);
   });
 });

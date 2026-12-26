@@ -14,7 +14,8 @@ import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedReque
 export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
-export const DEFAULT_CONCURRENCY = 12;
+export const DEFAULT_CONCURRENCY = 10;
+export const SCAN_PAIR_COMPLETION_GAP_MS = 500;
 export const STAGE1_DEFAULT_MODE: "shadow" | "filter" = "shadow";
 export const STAGE1_MIN_HTF_BARS = 30;
 export const STAGE1_ATR_MULTIPLIER = 1.5;
@@ -251,7 +252,7 @@ export function evaluateHTFMacroScreen(candles: Candle[]): { pass: boolean; atr:
  */
 export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent> {
   const { pairs, mode, volumeMultiplier } = opts;
-  const concurrency = Math.min(20, Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY));
+  const concurrency = Math.min(12, Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY));
   const apiCalls = { n: 0 };
   const fetchOhlcv = sharedTfFetcher(opts.fetchOhlcv, apiCalls);
   const queueDiagnosticsAtStart = getOhlcvDiagnostics();
@@ -273,6 +274,25 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
   const queue: ScanEvent[] = [];
   let notify: (() => void) | null = null;
+  // Serialize completed-pair progress events and cap reported scan throughput at 2 pairs/s.
+  // Matrix analysis remains parallel; this prevents a burst of simultaneous completions.
+  let lastPairProgressAt = 0;
+  let pairProgressTail: Promise<void> = Promise.resolve();
+  const publishPairProgress = async (symbol: string) => {
+    let release!: () => void;
+    const previous = pairProgressTail;
+    pairProgressTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const waitMs = Math.max(0, SCAN_PAIR_COMPLETION_GAP_MS - (Date.now() - lastPairProgressAt));
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      lastPairProgressAt = Date.now();
+      metrics.pairsScanned++;
+      push({ type: "progress", symbol, metrics: snapshot() });
+    } finally {
+      release();
+    }
+  };
   const push = (e: ScanEvent) => {
     queue.push(e);
     notify?.();
@@ -443,8 +463,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         push({ type: "error", symbol: asset.symbol, error: e instanceof Error ? e.message : String(e), metrics: snapshot() });
       }
     }));
-    metrics.pairsScanned++;
-    push({ type: "progress", symbol: asset.symbol, metrics: snapshot() });
+    await publishPairProgress(asset.symbol);
   };
 
   let finished = false;

@@ -91,9 +91,9 @@ describe("OHLCV performance diagnostics", () => {
 });
 
 describe("OHLCV queue capacity", () => {
-  it("supports matrix-parallel scans within a paced 25-request-per-second ceiling", () => {
-    expect(OHLCV_MAX_IN_FLIGHT).toBe(24);
-    expect(OHLCV_MIN_START_GAP_MS).toBe(40);
+  it("keeps matrix-parallel scans within a paced 20-request-per-second ceiling", () => {
+    expect(OHLCV_MAX_IN_FLIGHT).toBe(16);
+    expect(OHLCV_MIN_START_GAP_MS).toBe(50);
   });
 });
 
