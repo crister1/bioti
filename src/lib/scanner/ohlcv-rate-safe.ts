@@ -65,6 +65,8 @@ const diagnostics = {
   requestsStarted: 0,
   requestsCompleted: 0,
   requestsFailed: 0,
+  retryAttempts: 0,
+  failureKinds: { timeout: 0, rateLimit: 0, server: 0, network: 0, client: 0, other: 0 },
   timeouts: 0,
   cacheHits: 0,
   coalescedRequests: 0,
@@ -84,10 +86,24 @@ export function recordScannerCacheHit() { diagnostics.cacheHits++; }
 /** Count identical timeframe requests joined while the first request is pending. */
 export function recordScannerCoalescedRequest() { diagnostics.coalescedRequests++; }
 
+export function recordOhlcvRetry() { diagnostics.retryAttempts++; }
+
+function classifyOhlcvFailure(error: unknown): keyof typeof diagnostics.failureKinds {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/timed out|timeout|abort|aborted/i.test(message)) return "timeout";
+  if (/(?:^|\\D)429(?:\\D|$)|rate.?limit/i.test(message)) return "rateLimit";
+  if (/(?:^|\\D)5\\d\\d(?:\\D|$)/.test(message)) return "server";
+  const code = error instanceof Error ? (error as Error & { code?: string }).code ?? "" : "";
+  if (error instanceof TypeError || /ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENETUNREACH|ETIMEDOUT/i.test(code)) return "network";
+  if (/(?:^|\\D)4\\d\\d(?:\\D|$)/.test(message)) return "client";
+  return "other";
+}
+
 /** Read-only cumulative queue/cache/provider timings for scanner profiling. */
 export function getOhlcvDiagnostics() {
   return {
     ...diagnostics,
+    failureKinds: { ...diagnostics.failureKinds },
     byTimeframe: Object.fromEntries(
       Object.entries(diagnostics.byTimeframe).map(([tf, value]) => [tf, { ...value }]),
     ),
@@ -142,6 +158,7 @@ function pumpQueue() {
       job.resolve(result);
     }, (error) => {
       diagnostics.requestsFailed++;
+      diagnostics.failureKinds[classifyOhlcvFailure(error)]++;
       timeframeStats(job.timeframe).failures++;
       if (error instanceof Error && /OHLCV request timed out/i.test(error.message)) diagnostics.timeouts++;
       job.reject(error);
