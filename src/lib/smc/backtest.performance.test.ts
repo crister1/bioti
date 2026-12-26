@@ -47,8 +47,10 @@ describe("Backtester performance forensics", () => {
     const mtf = flatCandles(40);
     const htf = flatCandles(40);
     const cache = createPipelineOptimizationCache();
-    const run = (optimizationCache?: ReturnType<typeof createPipelineOptimizationCache>) =>
-      processSMCStream({
+    const run = (
+      optimizationCache?: ReturnType<typeof createPipelineOptimizationCache>,
+      profileDiagnostics?: { stageMs: Record<string, number>; stageCalls: Record<string, number> },
+    ) => processSMCStream({
         symbol: "PROFILE/USDT",
         matrix: MATRIX_B,
         mode: "strict",
@@ -57,11 +59,14 @@ describe("Backtester performance forensics", () => {
         htfCandles: htf,
         requirePoiReach: false,
         optimizationCache,
+        profileDiagnostics,
       });
 
     const uncached = run();
-    const firstCached = run(cache);
+    const profileDiagnostics = { stageMs: {} as Record<string, number>, stageCalls: {} as Record<string, number> };
+    const firstCached = run(cache, profileDiagnostics);
     expect(firstCached).toEqual(uncached);
+    expect(profileDiagnostics.stageCalls.timeframeViews).toBeUndefined();
     const repeated = run(cache);
     expect(repeated).toEqual(uncached);
     expect(cache.hits).toBeGreaterThan(0);
