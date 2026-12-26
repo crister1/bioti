@@ -293,7 +293,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       optimizationCache: pipelineCache,
     });
     if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
-    // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
+    // Experimental run: the shared 35-point Core SMC threshold qualifies setups in both live analysis and backtests.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
     // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
     if (res.confluence.total < CONFLUENCE_THRESHOLD) continue;
