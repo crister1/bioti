@@ -2,7 +2,7 @@ name: Backtester forensic tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/restore-choch-body-break-helper]
     paths:
       - "src/lib/smc/**"
       - "package.json"
