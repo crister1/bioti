@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
-import { runBacktest, type BacktestOptions } from "./backtest";
+import { closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
 import type { Candle } from "./types";
 
 const flatCandles = (count: number): Candle[] =>
@@ -23,6 +23,24 @@ const runProfile = (matrix: BacktestOptions["matrix"], count: number) =>
   });
 
 describe("Backtester performance forensics", () => {
+  it("reuses growing closed-feed prefixes without look-ahead or candle loss", () => {
+    const feed = flatCandles(40);
+    const cursor = createClosedFeedCursor(feed);
+    let previous: Candle[] | undefined;
+    for (let i = 0; i < 40; i++) {
+      const cutoff = feed[i].ts + 300_000;
+      const actual = cursor(cutoff);
+      const expected = closedUpTo(feed, cutoff);
+      expect(actual).toEqual(expected);
+      if (actual) {
+        expect(actual[actual.length - 1].ts + 300_000).toBeLessThanOrEqual(cutoff + 1);
+        if (previous) expect(actual).toBe(previous);
+        previous = actual;
+      }
+    }
+    expect(previous).toHaveLength(40);
+  });
+
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
     const base = {
