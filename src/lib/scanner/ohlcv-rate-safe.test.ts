@@ -32,7 +32,8 @@ describe("Active Execution rate-safe OHLCV fetcher", () => {
   });
   it("rejects a provider request that never settles instead of holding a queue slot forever", async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(Date.now());
+    // Move beyond the process-wide queue's previous start timestamp so this job starts immediately.
+    vi.setSystemTime(Date.now() + 1_000);
     try {
       const provider = vi.fn(() => new Promise<{ candles: Candle[] }>(() => {}));
       const fetch = createRateSafeOhlcvFetcher(provider);
