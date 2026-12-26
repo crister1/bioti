@@ -3,7 +3,7 @@
  * navigates between pages. Components just subscribe to its state.
  */
 import { getOhlcv } from "@/lib/market/ohlcv.functions";
-import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
