@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - "src/lib/smc/**"
+      - "src/lib/scanner/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backtester-forensics.yml"
