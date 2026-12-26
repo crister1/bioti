@@ -10,6 +10,7 @@ import { CORE_SMC_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from 
 import { configureScanRunner, runScan, subscribeScanRunner } from "@/lib/scanner/scan-runner";
 import type { ActiveSetupRow } from "@/lib/scanner/active-setups";
 import { formatPrice } from "@/lib/format-price";
+import { getOhlcvDiagnostics } from "@/lib/scanner/ohlcv-rate-safe";
 
 function fmt(n: number) {
   return formatPrice(n);
@@ -31,6 +32,22 @@ export function ActiveExecution({
   const [metrics, setMetrics] = useState<ScanMetrics | null>(null);
   const [auto, setAuto] = useState(false);
   const [universe, setUniverse] = useState<MarketSymbol[]>([]);
+  const [queueStats, setQueueStats] = useState(() => getOhlcvDiagnostics());
+
+  // Keep profiling visible in the app; no browser-console inspection is required.
+  useEffect(() => {
+    const refresh = () => setQueueStats(getOhlcvDiagnostics());
+    refresh();
+    const id = setInterval(refresh, 1_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const avgQueueWait = queueStats.requestsStarted
+    ? Math.round(queueStats.queueWaitMs / queueStats.requestsStarted)
+    : 0;
+  const avgProvider = queueStats.requestsCompleted
+    ? Math.round(queueStats.providerMs / queueStats.requestsCompleted)
+    : 0;
 
   // Runner lives outside React: scanning continues while the user navigates away.
   useEffect(() =>
@@ -103,6 +120,20 @@ export function ActiveExecution({
           {metrics.timeToFirstSetup != null ? ` · first setup ${(metrics.timeToFirstSetup / 1000).toFixed(1)}s` : ""}
         </p>
       )}
+      <div className="mt-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
+        <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span>Scanner diagnostics</span>
+          <span>{queueStats.inFlight} active · {queueStats.queueDepth} queued</span>
+        </div>
+        <div className="mt-1 grid grid-cols-3 gap-2 text-[10px] tabular-nums">
+          <div><span className="text-muted-foreground">Avg queue</span><div className="font-semibold">{avgQueueWait} ms</div></div>
+          <div><span className="text-muted-foreground">Avg provider</span><div className="font-semibold">{avgProvider} ms</div></div>
+          <div><span className="text-muted-foreground">Cache hits</span><div className="font-semibold">{queueStats.cacheHits.toLocaleString()}</div></div>
+          <div><span className="text-muted-foreground">Requests</span><div className="font-semibold">{queueStats.requestsCompleted.toLocaleString()}/{queueStats.requestsStarted.toLocaleString()}</div></div>
+          <div><span className="text-muted-foreground">Failures</span><div className="font-semibold">{queueStats.requestsFailed}</div></div>
+          <div><span className="text-muted-foreground">Max queue</span><div className="font-semibold">{queueStats.maxQueueDepth}</div></div>
+        </div>
+      </div>
 
       {pairs.length === 0 && setups.length === 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
