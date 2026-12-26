@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Candle, Direction } from "./types";
 import { findSwings } from "./liquidity";
-import { findLatestBreak } from "./choch";
+import { bodyBreaks, findLatestBreak } from "./choch";
 
 function naiveLatestBreak(
   candles: Candle[],
@@ -57,5 +57,26 @@ describe("Heap-based BOS scan parity", () => {
         }
       }
     }
+  });
+});
+
+describe("Strict CHoCH body-break predicate", () => {
+  const candle = (open: number, high: number, low: number, close: number): Candle => ({
+    ts: 1_700_000_000_000,
+    open,
+    high,
+    low,
+    close,
+    volume: 100,
+  });
+
+  it("requires a directional body and a close beyond the level", () => {
+    expect(bodyBreaks(candle(100, 101, 97, 98), 99, "SHORT")).toBe(true);
+    expect(bodyBreaks(candle(100, 102, 99, 101), 101, "LONG")).toBe(false);
+    expect(bodyBreaks(candle(100, 102, 98, 101), 100, "LONG")).toBe(true);
+    expect(bodyBreaks(candle(100, 101, 97, 99), 99, "SHORT")).toBe(false);
+    // A wick through the level with a close back inside is not a body break.
+    expect(bodyBreaks(candle(100, 102, 97, 100.5), 99, "SHORT")).toBe(false);
+    expect(bodyBreaks(candle(100, 103, 99, 100.5), 102, "LONG")).toBe(false);
   });
 });
