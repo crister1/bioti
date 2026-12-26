@@ -64,7 +64,7 @@ describe("Backtester performance forensics", () => {
       const result = runProfile(MATRIX_B, count);
       return {
         candles: count,
-        ...result.diagnostics,
+        ...result.diagnostics!,
       };
     });
 
