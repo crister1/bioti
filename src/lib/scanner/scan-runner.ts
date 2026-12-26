@@ -119,7 +119,7 @@ export async function runScan() {
   }
 }
 
-/** Real-time confluence monitoring of persisted setups — removal only below 75. */
+/** Real-time confluence monitoring of persisted setups — removal only below 35. */
 async function monitor(onlyPreEntry = false) {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
