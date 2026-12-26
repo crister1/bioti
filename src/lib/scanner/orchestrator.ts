@@ -64,6 +64,8 @@ export interface ScanMetrics {
   stage1Passed: number;
   /** Screens that would be discarded; in shadow mode they still continue to Stage 2. */
   pairsFilteredStage1: number;
+  /** Stage-1 rejects that nevertheless clear both Core SMC and the existing backtest gate. */
+  stage1FalseNegatives: number;
 }
 
 export type ScanEvent =
@@ -233,6 +235,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     stage1Evaluated: 0,
     stage1Passed: 0,
     pairsFilteredStage1: 0,
+    stage1FalseNegatives: 0,
   };
 
   const queue: ScanEvent[] = [];
@@ -256,7 +259,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
       try {
         // Cross-user distribution: if someone already scanned this pair/matrix recently,
         // reuse their result (setup or "no setup") instead of hitting the APIs again.
-        if (opts.shared) {
+        // Do not let cross-user result reuse bypass shadow measurement: every matrix must
+        // run Stage 1 and the full engine so false-negative candidates can be counted.
+        if (opts.shared && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) !== "shadow") {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
             if (hit.found && hit.setup) {
@@ -278,12 +283,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         );
         const now = Date.now();
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-        if (h.length < STAGE1_MIN_HTF_BARS) {
-          // Insufficient macro history is not a safe basis for screening this matrix.
-          share(false);
-          continue;
-        }
-
+        // Insufficient history is a Stage-1 rejection, not permission to suppress the
+        // full pipeline while shadow mode is active. evaluateHTFMacroScreen returns false.
         const stage1 = evaluateHTFMacroScreen(h);
         metrics.stage1Evaluated++;
         if (stage1.pass) metrics.stage1Passed++;
@@ -328,6 +329,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
+
+        // A Stage-1 reject that reaches this point is a measured false negative:
+        // the existing Core SMC and win-rate gates both accepted the candidate.
+        if (!stage1.pass) metrics.stage1FalseNegatives++;
 
         metrics.setupsEmitted++;
         if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
