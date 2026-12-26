@@ -5,9 +5,10 @@
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
  * 75-point confluence) is consumed as-is and never modified here.
  */
-import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, runBacktest, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { historyLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
+import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
 export const CONFLUENCE_MIN = 75;
 export const WIN_RATE_MIN = 70;
@@ -227,7 +228,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
-        const bt = runBacktest({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
+        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
