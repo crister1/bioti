@@ -204,7 +204,7 @@ export function configureScanRunner(
   next: { favorites: MarketSymbol[]; mode: Mode; volumeMultiplier: number },
   fetcher: OhlcvFetcher,
 ) {
-  fetchOhlcv = fetcher ?? (getOhlcv as unknown as OhlcvFetcher);
+  fetchOhlcv = createRateSafeOhlcvFetcher(fetcher ?? (getOhlcv as unknown as OhlcvFetcher));
   const modeChanged = config?.mode !== next.mode;
   config = next;
   if (modeChanged) {
