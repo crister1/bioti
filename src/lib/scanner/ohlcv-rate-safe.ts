@@ -73,6 +73,7 @@ const diagnostics = {
   providerMs: 0,
   maxProviderMs: 0,
   maxQueueDepth: 0,
+  maxInFlightObserved: 0,
   byTimeframe: {} as Record<string, TimeframeDiagnostics>,
 };
 const queue: QueueJob[] = [];
@@ -115,6 +116,7 @@ function pumpQueue() {
   diagnostics.requestsStarted++;
   timeframeStats(job.timeframe).requests++;
   inFlight++;
+  diagnostics.maxInFlightObserved = Math.max(diagnostics.maxInFlightObserved, inFlight);
   lastStartedAt = startedAt;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
