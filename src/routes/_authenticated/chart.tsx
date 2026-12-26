@@ -13,7 +13,7 @@ import {
   MATRIX_B,
   formatMatrix,
   processSMCStream,
-  runBacktest,
+  type BacktestResult,
   closedUpTo,
   ledgerKey,
   loadLedger,
@@ -25,6 +25,7 @@ import {
   type TimeframeMatrix,
 } from "@/lib/smc";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
+import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
@@ -173,13 +174,11 @@ function ChartPage() {
   // The backtest is a heavy synchronous sweep — it must NEVER run on every 15s price poll,
   // that is what froze the page. It runs on demand against a snapshot of the current data.
   const [btRunning, setBtRunning] = useState(false);
-  const [btResult, setBtResult] = useState<{
-    s: ReturnType<typeof runBacktest>;
-    f: ReturnType<typeof runBacktest>;
-  } | null>(null);
+  const [btResult, setBtResult] = useState<BacktestResult | null>(null);
+  const btRunId = useRef(0);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
   // whatever candle history the exchange can serve in one pull.
-  const [cumulative, setCumulative] = useState<ReturnType<typeof runBacktest> | null>(null);
+  const [cumulative, setCumulative] = useState<BacktestResult | null>(null);
   const [cumulativeAt, setCumulativeAt] = useState<number>(0);
 
   const currentKey = ledgerKey({ symbol, matrix: matrix.name, mode });
@@ -192,44 +191,46 @@ function ChartPage() {
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
 
-  const runBacktests = () => {
+  const runBacktests = async () => {
     if (!candles.length || btRunning) return;
+    const runId = ++btRunId.current;
     setBtRunning(true);
-    const slice = candles;
-    const shared = {
-      symbol, matrix, candles: slice,
-      mtfCandles, htfCandles,
-      crossLtfCandles: crossLtf, crossHtfCandles: crossHtf,
+    const snapshot = {
+      symbol,
+      matrix,
+      mode,
+      candles,
+      mtfCandles,
+      htfCandles,
+      crossLtfCandles: crossLtf,
+      crossHtfCandles: crossHtf,
       assetType: asset.type,
       btc: btcCtx,
     };
-    // Yield a frame first so the spinner paints before the main thread is blocked.
-    setTimeout(() => {
-      try {
-        const s = runBacktest({ ...shared, mode: "strict" as const });
-        const f = runBacktest({ ...shared, mode: "frequency" as const });
-        setBtResult({ s, f });
-        const coverage = { from: slice[0].ts, to: slice[slice.length - 1].ts };
-        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "strict" }), s, coverage);
-        mergeIntoLedger(ledgerKey({ symbol, matrix: matrix.name, mode: "frequency" }), f, coverage);
-        const l = loadLedger(ledgerKey({ symbol, matrix: matrix.name, mode }));
-        setCumulative(
-          l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
-        );
-        setCumulativeAt(l?.updatedAt ?? 0);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setBtRunning(false);
-      }
-    }, 50);
+    try {
+      // Only the selected mode is evaluated. The full candle chronology runs in a Web Worker,
+      // leaving scrolling, chart gestures, and the rest of the app responsive.
+      const result = await runBacktestInWorker(snapshot);
+      if (runId !== btRunId.current) return;
+      setBtResult(result);
+      const coverage = { from: candles[0].ts, to: candles[candles.length - 1].ts };
+      mergeIntoLedger(currentKey, result, coverage);
+      const l = loadLedger(currentKey);
+      setCumulative(
+        l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+      );
+      setCumulativeAt(l?.updatedAt ?? 0);
+    } catch (e) {
+      if (runId === btRunId.current) console.error("[backtest] worker failed", e);
+    } finally {
+      if (runId === btRunId.current) setBtRunning(false);
+    }
   };
 
   // Any change of symbol, matrix or window invalidates the previous run.
-  useEffect(() => { setBtResult(null); }, [symbol, matrix]);
+  useEffect(() => { btRunId.current++; setBtRunning(false); setBtResult(null); }, [symbol, matrix, mode]);
 
-  const backtest = btResult ? (mode === "strict" ? btResult.s : btResult.f) : null;
-  const strictVsFreq = btResult;
+  const backtest = btResult;
   const sweptCandles = candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 5);
   const evaluatedLabel = `${sweptCandles} provider-native bars loaded · ${evaluatedCandles} cutoffs evaluated · up to 30 days`;
@@ -351,20 +352,6 @@ function ChartPage() {
           )}
           {!btRunning && !backtest && candles.length > 0 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} provider-native candles fetched.</p>
-          ) : null}
-          {strictVsFreq ? (
-            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-              <div className="border border-border rounded-lg p-2">
-                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Strict</div>
-                <div>{strictVsFreq.s.totalTrades} trades · {strictVsFreq.s.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {strictVsFreq.s.filteredSetups}</div>
-              </div>
-              <div className="border border-border rounded-lg p-2">
-                <div className="text-muted-foreground uppercase tracking-widest text-[9px]">Frequency</div>
-                <div>{strictVsFreq.f.totalTrades} trades · {strictVsFreq.f.winRate.toFixed(0)}% WR</div>
-                <div className="text-muted-foreground">Filtered {strictVsFreq.f.filteredSetups}</div>
-              </div>
-            </div>
           ) : null}
           {cumulative && cumulative.totalTrades > 0 ? (
             <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
