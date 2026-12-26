@@ -6,7 +6,7 @@ import { getOhlcv } from "@/lib/market/ohlcv.functions";
 import { historyLimit } from "@/lib/market/history";
 import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
 import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { scanUniverse, CONFLUENCE_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
+import { scanUniverse, CORE_SMC_MIN, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
   listActiveSetups,
@@ -181,7 +181,7 @@ async function monitor(onlyPreEntry = false) {
         if (onlyPreEntry) continue;
       }
       const score = analysis.confluence.total;
-      if (score < CONFLUENCE_MIN) {
+      if (!analysis.confluence.triggered) {
         await dropSetup(s);
         continue;
       }
