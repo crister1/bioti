@@ -230,8 +230,16 @@ export function evaluateSetup1(
     if (c.length < 10) continue;
     const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
     const pip = pipSize(c[c.length - 1].close);
-    const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
-    if (startIdx < 0) continue;
+    // Candle feeds are chronological: binary-search the first bar at/after the POI.
+    let startLo = 0;
+    let startHi = c.length;
+    while (startLo < startHi) {
+      const mid = (startLo + startHi) >>> 1;
+      if (c[mid].ts < poi.ob.ts) startLo = mid + 1;
+      else startHi = mid;
+    }
+    const startIdx = startLo;
+    if (startIdx >= c.length) continue;
     // 1. First touch of the zone boundary after the zone formed.
     let touch = -1;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
@@ -295,16 +303,21 @@ export function evaluateSetup2(
   if (!zone) return { state: "TRACKING", detail: "no extreme OB" };
   const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
-  const breachTs = ltf.find((c) => c.ts > zone.ts && (direction === "LONG" ? c.close < zone.low : c.close > zone.high))?.ts;
-  if (breachTs == null) return { state: "TRACKING", protectedLevel: prot, detail: "extreme OB holding" };
+  // One chronological pass finds the first OB body breach and then tracks every
+  // subsequent protected-level wick raid. This preserves the original inclusive breach bar.
+  let breachTs: number | undefined;
   let raidExtreme: number | undefined;
   for (const c of ltf) {
-    if (c.ts < breachTs) continue;
+    if (breachTs == null) {
+      if (c.ts <= zone.ts || !(direction === "LONG" ? c.close < zone.low : c.close > zone.high)) continue;
+      breachTs = c.ts;
+    }
     if (direction === "LONG" ? c.low <= prot : c.high >= prot) {
       raidExtreme = raidExtreme == null ? (direction === "LONG" ? c.low : c.high)
         : direction === "LONG" ? Math.min(raidExtreme, c.low) : Math.max(raidExtreme, c.high);
     }
   }
+  if (breachTs == null) return { state: "TRACKING", detail: "extreme OB holding" };
   if (raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: "OB breached · extending toward protected level" };
   // HTF candle lock — LTF/MTF body closes during the HTF bar never invalidate.
   const htfBreak = htf.some((c) => c.ts >= breachTs - 1 && (direction === "LONG" ? c.close < prot : c.close > prot));
