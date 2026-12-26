@@ -150,7 +150,7 @@ async function monitor(onlyPreEntry = false) {
       const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
       const rawLast = ltf.candles.at(-1);
       const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
-      const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+      const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
       const analysis = processSMCStream({
         btc,
         symbol: s.symbol,
