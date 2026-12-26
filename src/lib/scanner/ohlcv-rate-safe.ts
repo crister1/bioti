@@ -35,6 +35,8 @@ export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
 // This limits simultaneous history downloads and smooths request bursts.
 const MAX_IN_FLIGHT = 3;
 const MIN_START_GAP_MS = 175;
+/** A provider request must not hold a global queue slot forever. */
+export const OHLCV_REQUEST_TIMEOUT_MS = 25_000;
 let inFlight = 0;
 let lastStartedAt = 0;
 let pumpTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,10 +62,17 @@ function pumpQueue() {
   const job = queue.shift()!;
   inFlight++;
   lastStartedAt = Date.now();
-  void Promise.resolve()
-    .then(job.run)
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(
+      () => reject(new Error(`OHLCV request timed out after ${OHLCV_REQUEST_TIMEOUT_MS}ms`)),
+      OHLCV_REQUEST_TIMEOUT_MS,
+    );
+  });
+  void Promise.race([Promise.resolve().then(job.run), deadline])
     .then(job.resolve, job.reject)
     .finally(() => {
+      if (timeout) clearTimeout(timeout);
       inFlight--;
       pumpQueue();
     });
