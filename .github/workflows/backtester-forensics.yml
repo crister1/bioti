@@ -35,4 +35,5 @@ jobs:
       - name: Run backtester forensic tests
         run: npm test -- --reporter=verbose
       - name: Build application
+        if: always()
         run: npm run build
