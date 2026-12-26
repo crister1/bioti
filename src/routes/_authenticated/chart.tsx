@@ -4,8 +4,7 @@ import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { getOhlcv } from "@/lib/market/ohlcv.functions";
+import { getOhlcvClient } from "@/lib/market/ohlcv.client";
 import { historyLimit } from "@/lib/market/history";
 import {
   ALL_MATRICES,
@@ -54,7 +53,7 @@ function ChartPage() {
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const chartRef = useRef<HTMLDivElement | null>(null);
-  const fetchOhlcv = useServerFn(getOhlcv);
+  const fetchOhlcv = getOhlcvClient;
   const refreshSequence = useRef(0);
   const refreshInFlight = useRef(false);
 
