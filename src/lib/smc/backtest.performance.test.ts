@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
 import { closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
+import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import type { Candle } from "./types";
 
 const flatCandles = (count: number): Candle[] =>
@@ -41,34 +42,38 @@ describe("Backtester performance forensics", () => {
     expect(previous).toHaveLength(40);
   });
 
-  it("reuses stable native MTF/HTF analysis between provider candle closes", () => {
-    const baseTs = 1_700_000_000_000;
-    const makeFeed = (count: number, interval: number): Candle[] =>
-      Array.from({ length: count }, (_, i) => ({
-        ts: baseTs + i * interval,
-        open: 100,
-        high: 101,
-        low: 99,
-        close: 100,
-        volume: 100,
-      }));
-    const result = runBacktest({
-      symbol: "PROFILE/USDT",
-      matrix: MATRIX_B,
-      mode: "strict",
-      candles: flatCandles(1_650),
-      mtfCandles: makeFeed(160, 60 * 60_000),
-      htfCandles: makeFeed(45, 4 * 60 * 60_000),
-      profile: true,
-    });
-    expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
-    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
-    console.info("[backtester-forensics:cache]", JSON.stringify({
-      hits: result.diagnostics!.pipelineCacheHits,
-      misses: result.diagnostics!.pipelineCacheMisses,
-      totalMs: result.diagnostics!.totalMs,
-    }));
+  it("memoizes only unchanged provider prefixes and preserves pipeline results", () => {
+    const ltf = flatCandles(40);
+    const mtf = flatCandles(40);
+    const htf = flatCandles(40);
+    const cache = createPipelineOptimizationCache();
+    const run = (optimizationCache?: ReturnType<typeof createPipelineOptimizationCache>) =>
+      processSMCStream({
+        symbol: "PROFILE/USDT",
+        matrix: MATRIX_B,
+        mode: "strict",
+        ltfCandles: ltf,
+        mtfCandles: mtf,
+        htfCandles: htf,
+        requirePoiReach: false,
+        optimizationCache,
+      });
+
+    const uncached = run();
+    const firstCached = run(cache);
+    expect(firstCached).toEqual(uncached);
+    const repeated = run(cache);
+    expect(repeated).toEqual(uncached);
+    expect(cache.hits).toBeGreaterThan(0);
+
+    // Appending a newly closed provider candle must invalidate that feed's cached result.
+    mtf.push({ ...mtf[mtf.length - 1], ts: mtf[mtf.length - 1].ts + 300_000 });
+    htf.push({ ...htf[htf.length - 1], ts: htf[htf.length - 1].ts + 300_000 });
+    const afterFeedClose = run(cache);
+    expect(afterFeedClose).toEqual(run());
+    expect(cache.misses).toBeGreaterThan(0);
   });
+
 
   it("reports call counts and stage timings without changing the backtest result", () => {
     const candles = flatCandles(96);
