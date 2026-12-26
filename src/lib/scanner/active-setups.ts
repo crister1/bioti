@@ -80,7 +80,7 @@ export async function updateSetupScore(id: string, score: number, winRate?: numb
   await supabase.from("active_setups").update(patch).eq("id", id);
 }
 
-/** Only ever called when confluence drops below 75 (existing invalidation rule). */
+/** Only ever called when confluence drops below the shared 35-point pass threshold (existing invalidation rule). */
 export async function removeActiveSetup(id: string): Promise<void> {
   await supabase.from("active_setups").delete().eq("id", id);
 }
