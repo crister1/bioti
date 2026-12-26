@@ -235,13 +235,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     try { return fn(); }
     finally { diagnostics.stageMs[name] = (diagnostics.stageMs[name] ?? 0) + performance.now() - started; }
   };
-  const aggregated = measure("timeframeViews", () => buildTimeframeViews(matrix, ltfCandles));
-  // Prefer real provider candles for MTF/HTF — aggregating an LTF stream starves the
-  // HTF structure read (e.g. 500 M5 bars => ~10 synthetic 4H bars).
+  const hasNativeMtf = (input.mtfCandles?.length ?? 0) >= 30;
+  const hasNativeHtf = (input.htfCandles?.length ?? 0) >= 30;
+  // Do not build unused aggregate views when both real provider timeframes are available.
+  // This avoids rescanning the expanding LTF history on every backtest evaluation.
+  const aggregated = !hasNativeMtf || !hasNativeHtf
+    ? measure("timeframeViews", () => buildTimeframeViews(matrix, ltfCandles))
+    : undefined;
   const views = {
     ltf: ltfCandles,
-    mtf: (input.mtfCandles?.length ?? 0) >= 30 ? input.mtfCandles! : aggregated.mtf,
-    htf: (input.htfCandles?.length ?? 0) >= 30 ? input.htfCandles! : aggregated.htf,
+    mtf: hasNativeMtf ? input.mtfCandles! : aggregated!.mtf,
+    htf: hasNativeHtf ? input.htfCandles! : aggregated!.htf,
   };
   const last = ltfCandles.at(-1)!;
   const atr14 = atr(ltfCandles, 14);
