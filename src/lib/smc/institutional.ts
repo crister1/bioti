@@ -66,19 +66,29 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const { highs, lows } = findSwings(candles);
   const pip = pipSize(candles[candles.length - 1].close);
   const tol = 0.1 * pip;
-  // Binary-search the previous opposite swing instead of rescanning the pivot list.
-  const prevBefore = (arr: number[], idx: number) => {
+
+  const lowerBound = (values: number[], target: number) => {
     let lo = 0;
-    let hi = arr.length;
+    let hi = values.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (arr[mid] < idx) lo = mid + 1;
+      if (values[mid] < target) lo = mid + 1;
       else hi = mid;
     }
-    return lo > 0 ? arr[lo - 1] : -1;
+    return lo;
+  };
+  const upperBound = (values: number[], target: number) => {
+    let lo = 0;
+    let hi = values.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (values[mid] <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   };
 
-  // Suffix extrema make the "was this protected level closed through?" check O(1).
+  // Suffix extrema preserve the exact intact-level retention test in O(1).
   const suffixMinClose = new Float64Array(candles.length + 1);
   const suffixMaxClose = new Float64Array(candles.length + 1);
   suffixMinClose[candles.length] = Infinity;
@@ -92,85 +102,194 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
-    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
+    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol);
 
-    // Segment-tree range extrema answer whether any candle swept a prior pool in O(log n),
-    // replacing the old full candle scan inside every (prior pivot, current pivot) pair.
-    const size = 1 << Math.ceil(Math.log2(candles.length));
-    const tree = new Float64Array(size * 2);
-    const isLow = side === "LOW";
-    tree.fill(isLow ? Infinity : -Infinity);
-    for (let i = 0; i < candles.length; i++) tree[size + i] = ext(candles[i]);
-    for (let i = size - 1; i > 0; i--) {
-      tree[i] = isLow ? Math.min(tree[i * 2], tree[i * 2 + 1]) : Math.max(tree[i * 2], tree[i * 2 + 1]);
-    }
-    const rangeExtreme = (from: number, to: number): number => {
-      let left = from + size;
-      let right = to + size;
-      let result = isLow ? Infinity : -Infinity;
-      while (left < right) {
-        if (left & 1) {
-          result = isLow ? Math.min(result, tree[left]) : Math.max(result, tree[left]);
-          left++;
-        }
-        if (right & 1) {
-          --right;
-          result = isLow ? Math.min(result, tree[right]) : Math.max(result, tree[right]);
-        }
-        left >>= 1;
-        right >>= 1;
-      }
-      return result;
+    // Keep prior unswept pools ordered by price. A Fenwick tree supports range-existence
+    // queries and deletes each pool at most once as subsequent candles raid it.
+    const orderedPools = pivots
+      .map((pivotIndex) => ({ pivotIndex, price: ext(candles[pivotIndex]) }))
+      .sort((a, b) => a.price - b.price || a.pivotIndex - b.pivotIndex);
+    const prices = orderedPools.map((pool) => pool.price);
+    const orderByPivot = new Map(orderedPools.map((pool, index) => [pool.pivotIndex, index]));
+    const poolCount = prices.length;
+    const fenwick = new Int32Array(poolCount + 1);
+    const active = new Uint8Array(poolCount);
+
+    const add = (index: number, delta: number) => {
+      for (let i = index + 1; i <= poolCount; i += i & -i) fenwick[i] += delta;
     };
-    const closedThrough = (from: number, price: number) =>
-      isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
+    const prefixCount = (endExclusive: number) => {
+      let total = 0;
+      for (let i = endExclusive; i > 0; i -= i & -i) total += fenwick[i];
+      return total;
+    };
+    const findByOrder = (order: number) => {
+      let index = 0;
+      let bit = 1;
+      while ((bit << 1) <= poolCount) bit <<= 1;
+      for (; bit > 0; bit >>= 1) {
+        const next = index + bit;
+        if (next <= poolCount && fenwick[next] < order) {
+          index = next;
+          order -= fenwick[next];
+        }
+      }
+      return index;
+    };
+    const firstActiveInRange = (start: number, end: number): number => {
+      if (start >= end || poolCount === 0) return -1;
+      const before = prefixCount(start);
+      if (prefixCount(end) <= before) return -1;
+      return findByOrder(before + 1);
+    };
+    const activate = (pivotIndex: number) => {
+      const index = orderByPivot.get(pivotIndex);
+      if (index == null || active[index]) return;
+      active[index] = 1;
+      add(index, 1);
+    };
+    const deactivate = (index: number) => {
+      if (!active[index]) return;
+      active[index] = 0;
+      add(index, -1);
+    };
+
+    // A prior pool remains eligible only until a later candle wicks through it by tol.
+    // Each pool is removed once, replacing the old pivot-pair × candle-range rescans.
+    const removeSweptPools = (candle: Candle) => {
+      if (side === "LOW") {
+        // Include one predecessor to preserve subtraction-based tolerance at FP boundaries.
+        let start = Math.max(0, lowerBound(prices, candle.low + tol) - 1);
+        while (start < poolCount) {
+          const index = firstActiveInRange(start, poolCount);
+          if (index < 0) break;
+          const pool = prices[index];
+          if (beyond(candle.low, pool)) deactivate(index);
+          else start = upperBound(prices, pool); // skip equal-price peers at the boundary
+        }
+      } else {
+        // Include one successor for the mirrored floating-point boundary case.
+        const end = Math.min(poolCount, upperBound(prices, candle.high - tol) + 1);
+        while (true) {
+          const index = firstActiveInRange(0, end);
+          if (index < 0) break;
+          if (!beyond(candle.high, prices[index])) break;
+          deactivate(index);
+        }
+      }
+    };
+
+    const hasRejectedSweep = (pivotIndex: number, tip: number): boolean => {
+      let maxClose = -Infinity;
+      let minClose = Infinity;
+      for (
+        let k = pivotIndex;
+        k < Math.min(candles.length, pivotIndex + 1 + REJECT_BARS);
+        k++
+      ) {
+        maxClose = Math.max(maxClose, candles[k].close);
+        minClose = Math.min(minClose, candles[k].close);
+      }
+
+      if (side === "LOW") {
+        // Candidate pool: current wick raids it, and at least one close returns above it.
+        let start = Math.max(0, lowerBound(prices, tip + tol) - 1);
+        const end = lowerBound(prices, maxClose);
+        while (start < end) {
+          const index = firstActiveInRange(start, end);
+          if (index < 0) return false;
+          const pool = prices[index];
+          if (beyond(tip, pool) && maxClose > pool) return true;
+          start = upperBound(prices, pool);
+        }
+        return false;
+      }
+
+      // Mirrored candidate pool: current wick raids it, and a close returns below it.
+      let start = upperBound(prices, minClose);
+      const end = Math.min(poolCount, upperBound(prices, tip - tol) + 1);
+      while (start < end) {
+        const index = firstActiveInRange(start, end);
+        if (index < 0) return false;
+        const pool = prices[index];
+        if (beyond(tip, pool) && minClose < pool) return true;
+        start = upperBound(prices, pool);
+      }
+      return false;
+    };
+
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
-    for (const pi of pivots) {
-      const tip = ext(candles[pi]);
-      // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
-      let swept = false;
-      for (const qi of pivots) {
-        if (qi >= pi) break;
-        const pool = ext(candles[qi]);
-        if (!beyond(tip, pool)) continue;
-        const priorExtreme = rangeExtreme(qi + 1, pi);
-        if (beyond(priorExtreme, pool)) continue;
-        // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
-        for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
-          const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
-        }
-        if (swept) break;
+    const prevBefore = (arr: number[], idx: number) => {
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (arr[mid] < idx) lo = mid + 1;
+        else hi = mid;
       }
-      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
-      const oi = prevBefore(opp, pi);
-      let bos = false;
-      if (oi >= 0) {
-        const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        for (let j = pi + 1; j < candles.length; j++) {
-          if (beyond(ext(candles[j]), tip)) break;
-          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
+      return lo > 0 ? arr[lo - 1] : -1;
+    };
+
+    let pivotCursor = 0;
+    for (let candleIndex = 0; candleIndex < candles.length; candleIndex++) {
+      const pi = pivots[pivotCursor];
+      if (pi === candleIndex) {
+        const tip = ext(candles[pi]);
+        const swept = hasRejectedSweep(pi, tip);
+
+        // BOS by body close beyond the nearest prior opposite swing, origin intact.
+        const oi = prevBefore(opp, pi);
+        let bos = false;
+        if (oi >= 0) {
+          const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
+          for (let j = pi + 1; j < candles.length; j++) {
+            if (beyond(ext(candles[j]), tip)) break;
+            if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) {
+              bos = true;
+              break;
+            }
+          }
         }
+
+        const prot = swept && bos;
+        const lvl: StructuralLevel = {
+          price: tip,
+          index: pi,
+          ts: candles[pi].ts,
+          side,
+          tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
+          idmTarget: !prot,
+        };
+        if (prot) protectedC.push(lvl);
+        else out.engineered.push(lvl);
+        if (bos) bosOrigins.push(lvl);
+
+        // The current pivot candle can sweep older pools, but cannot sweep its own pool.
+        removeSweptPools(candles[candleIndex]);
+        activate(pi);
+        pivotCursor++;
+      } else {
+        removeSweptPools(candles[candleIndex]);
       }
-      const prot = swept && bos;
-      const lvl: StructuralLevel = {
-        price: tip, index: pi, ts: candles[pi].ts, side,
-        tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
-        idmTarget: !prot,
-      };
-      if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
-      if (bos) bosOrigins.push(lvl);
     }
-    // 4. Retention: latest intact protected level, else external BOS-origin anchor.
+
+    const closedThrough = (from: number, price: number) =>
+      side === "LOW" ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
     for (let i = protectedC.length - 1; i >= 0; i--) {
       if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
     }
-    const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
+    const intact = bosOrigins.filter((level) => !closedThrough(level.index + 1, level.price));
     if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
-    out.engineered = out.engineered.filter((e) => e !== anchor);
-    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
+    const anchor = intact.reduce((a, b) =>
+      side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a),
+    );
+    out.engineered = out.engineered.filter((level) => level !== anchor);
+    return {
+      ...anchor,
+      tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
+      idmTarget: false,
+    } as StructuralLevel;
   };
 
   out.protectedLow = evalSide("LOW");
