@@ -413,7 +413,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
   const fibWindow = fibSource.slice(-50);
   // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
-  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => runPDArrayEngine(fibSource.slice(-500)));
+  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [fibSource], "last500", () => runPDArrayEngine(fibSource.slice(-500))));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
@@ -697,6 +697,7 @@ function processCore(input: ProcessInput): AnalysisResult {
     volumeMultiplier: input.volumeMultiplier,
     assetType: input.assetType,
     requirePoiReach: input.requirePoiReach,
+    optimizationCache: input.optimizationCache,
   };
   // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
   const crossNative = runPipeline(crossBase);
