@@ -34,6 +34,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let loaded = false;
 let fetchOhlcv: OhlcvFetcher | null = null;
 let fastTimer: ReturnType<typeof setInterval> | null = null;
+const monitoringSetups = new Set<string>();
 
 // ---- SCOB lifecycle (Pre-Entry → Confirmed | ❌ ⚠️ CANCELLED TRADE, held 120 s) ----
 export const CANCEL_HOLD_MS = 120_000;
@@ -133,7 +134,8 @@ async function monitor(onlyPreEntry = false) {
   for (const s of current) {
     if (s.phase === "CANCELLED") continue;
     const matrix = (ALL_MATRICES as TimeframeMatrix[]).find((m) => m.name === s.matrix);
-    if (!matrix) continue;
+    if (!matrix || monitoringSetups.has(s.setupKey)) continue;
+    monitoringSetups.add(s.setupKey);
     try {
       const base = { symbol: s.symbol, assetType: s.assetType, pythSymbol: s.pythSymbol };
       const [ltf, mtf, htf] = await Promise.all([
@@ -197,6 +199,8 @@ async function monitor(onlyPreEntry = false) {
       }
     } catch (e) {
       console.error("[scan-runner] monitor", s.symbol, e);
+    } finally {
+      monitoringSetups.delete(s.setupKey);
     }
   }
 }
