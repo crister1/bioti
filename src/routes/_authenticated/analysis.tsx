@@ -70,8 +70,14 @@ function AnalysisPage() {
   const [lastUpdate, setLastUpdate] = useState<number>(0);
   const fetchOhlcv = useServerFn(getOhlcv);
   const tick = useRef(0);
+  const refreshSequence = useRef(0);
+  const refreshInFlight = useRef(false);
 
   const load = async () => {
+    // Keep one OHLCV request batch in flight; slow providers must not create a request backlog.
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    const requestId = ++refreshSequence.current;
     setLoading(true);
     try {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
@@ -81,6 +87,7 @@ function AnalysisPage() {
         fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
+      if (requestId !== refreshSequence.current) return;
       setCandles(res.candles);
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
@@ -91,6 +98,7 @@ function AnalysisPage() {
           fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } }),
           fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } }),
         ]);
+        if (requestId !== refreshSequence.current) return;
         setCrossLtf(m5.candles);
         setCrossHtf(h4.candles);
       } else {
@@ -100,11 +108,17 @@ function AnalysisPage() {
     } catch (e) {
       console.error("[analysis] ohlcv error", e);
     } finally {
-      setLoading(false);
+      if (requestId === refreshSequence.current) setLoading(false);
+      refreshInFlight.current = false;
     }
   };
 
-  useEffect(() => { void load(); /* eslint-disable-next-line */ }, [symbol, matrix, asset.type]);
+  useEffect(() => {
+    refreshSequence.current++;
+    refreshInFlight.current = false;
+    void load();
+    /* eslint-disable-next-line */
+  }, [symbol, matrix, asset.type]);
   useEffect(() => {
     const id = setInterval(() => { tick.current++; void load(); }, 15000);
     return () => clearInterval(id);
