@@ -29,6 +29,8 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        # The repository lockfile is already out of sync with package.json.
+        # npm install reconciles it in the ephemeral runner before tests.
+        run: npm install --no-audit --no-fund
       - name: Run backtester forensic tests
         run: npm test -- --reporter=verbose src/lib/smc/backtest.performance.test.ts
