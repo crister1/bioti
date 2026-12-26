@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "@/lib/smc/types";
 import { createRateSafeOhlcvFetcher, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
+import { isTransientOhlcvError } from "./orchestrator";
 
 const candle: Candle = { ts: 1_700_000_000_000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 };
 
@@ -49,5 +50,19 @@ describe("Active Execution rate-safe OHLCV fetcher", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("scanner retry classification", () => {
+  it("retries rate limits, provider 5xx responses and network transport failures", () => {
+    expect(isTransientOhlcvError(new Error("MEXC 429"))).toBe(true);
+    expect(isTransientOhlcvError(new Error("Bitget 503"))).toBe(true);
+    expect(isTransientOhlcvError(new TypeError("Failed to fetch"))).toBe(true);
+  });
+
+  it("does not retry timeouts or permanent provider errors", () => {
+    expect(isTransientOhlcvError(new Error("OHLCV request timed out after 25000ms"))).toBe(false);
+    expect(isTransientOhlcvError(new Error("MEXC 400"))).toBe(false);
+    expect(isTransientOhlcvError(new Error("invalid timeframe"))).toBe(false);
   });
 });
