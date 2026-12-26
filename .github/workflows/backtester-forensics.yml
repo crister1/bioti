@@ -2,7 +2,7 @@ name: Backtester forensic tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/restore-choch-body-break-helper]
     paths:
       - "src/lib/smc/**"
       - "package.json"
@@ -19,7 +19,7 @@ on:
 jobs:
   backtester-forensics:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +34,11 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Run backtester forensic tests
         run: npm test -- --reporter=verbose
+      - name: Run opt-in real-market benchmark
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/fix/restore-choch-body-break-helper'
+        env:
+          BIOTI_REAL_MARKET_BENCHMARK: "1"
+        run: npm test -- --reporter=verbose src/lib/smc/backtest.real-market.performance.test.ts
       - name: Build application
         if: always()
         run: npm run build

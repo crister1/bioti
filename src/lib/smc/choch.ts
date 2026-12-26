@@ -119,6 +119,15 @@ export function findLatestBreak(
  *
  * Bullish path is the exact mirror (valid_LH_price after the most recent bearish BOS).
  */
+/**
+ * "No wick blocking" break test used by strict CHoCH confirmation.
+ * The candle must have a directional body and close fully beyond the level.
+ */
+export function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
+  if (dir === "SHORT") return c.close < c.open && c.close < level;
+  return c.close > c.open && c.close > level;
+}
+
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
 
