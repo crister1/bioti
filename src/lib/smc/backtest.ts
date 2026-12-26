@@ -37,6 +37,7 @@ export interface BacktestPerformanceDiagnostics {
   totalMs: number;
   loopMs: number;
   engineMs: number;
+  cutoffMs: number;
   nonEngineLoopMs: number;
   summaryMs: number;
   loopIterations: number;
@@ -47,6 +48,7 @@ export interface BacktestPerformanceDiagnostics {
   fillCandlesScanned: number;
   tradeCandlesScanned: number;
   closedUpToCalls: number;
+  closedFeedCandlesReturned: number;
 }
 
 export interface BacktestResult {
@@ -146,10 +148,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const totalStarted = clock();
   const profile: BacktestPerformanceDiagnostics = {
     matrix: matrix.name, mode, symbol,
-    totalMs: 0, loopMs: 0, engineMs: 0, nonEngineLoopMs: 0, summaryMs: 0,
+    totalMs: 0, loopMs: 0, engineMs: 0, cutoffMs: 0, nonEngineLoopMs: 0, summaryMs: 0,
     loopIterations: 0, busySkips: 0, engineCalls: 0,
     totalLtfCandlesEvaluated: 0, maxLtfWindow: 0,
-    fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0,
+    fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
   };
   // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
@@ -194,7 +196,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // override is exercised historically exactly as it is live. Never synthesised.
     const closeAtCutoff = (feed: Candle[] | undefined) => {
       if (profiling) profile.closedUpToCalls++;
-      return closedUpTo(feed, cutoff);
+      const started = clock();
+      const closed = closedUpTo(feed, cutoff);
+      if (profiling) {
+        profile.cutoffMs += clock() - started;
+        profile.closedFeedCandlesReturned += closed?.length ?? 0;
+      }
+      return closed;
     };
     const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles) : undefined;
     const crossHierarchy =
@@ -208,6 +216,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         : undefined;
     scored++;
     const engineStarted = clock();
+    const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
       symbol,
       matrix,
@@ -230,7 +239,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       requirePoiReach: false,
       assetType: opts.assetType,
     });
-    if (profiling) { profile.engineMs += clock() - engineStarted; profile.engineCalls++; }
+    if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
     // Backtest ALWAYS enforces the hardcoded 75-point matrix rule — never a live/user threshold.
     // Un-swept liquidity beyond SL is advisory only — it no longer rejects a qualified setup.
     // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
