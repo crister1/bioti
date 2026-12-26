@@ -43,11 +43,52 @@ export const OHLCV_REQUEST_TIMEOUT_MS = 25_000;
 let inFlight = 0;
 let lastStartedAt = 0;
 let pumpTimer: ReturnType<typeof setTimeout> | null = null;
-const queue: Array<{
+type QueueJob = {
   run: () => Promise<OhlcvResult>;
   resolve: (value: OhlcvResult) => void;
   reject: (reason: unknown) => void;
-}> = [];
+  queuedAt: number;
+  timeframe: string;
+};
+
+type TimeframeDiagnostics = {
+  requests: number;
+  failures: number;
+  queueWaitMs: number;
+  providerMs: number;
+};
+
+const diagnostics = {
+  requestsStarted: 0,
+  requestsCompleted: 0,
+  requestsFailed: 0,
+  timeouts: 0,
+  cacheHits: 0,
+  coalescedRequests: 0,
+  queueWaitMs: 0,
+  maxQueueWaitMs: 0,
+  providerMs: 0,
+  maxProviderMs: 0,
+  maxQueueDepth: 0,
+  byTimeframe: {} as Record<string, TimeframeDiagnostics>,
+};
+const queue: QueueJob[] = [];
+
+/** Read-only cumulative queue/cache/provider timings for scanner profiling. */
+export function getOhlcvDiagnostics() {
+  return {
+    ...diagnostics,
+    byTimeframe: Object.fromEntries(
+      Object.entries(diagnostics.byTimeframe).map(([tf, value]) => [tf, { ...value }]),
+    ),
+    queueDepth: queue.length,
+    inFlight,
+  };
+}
+
+function timeframeStats(tf: string): TimeframeDiagnostics {
+  return diagnostics.byTimeframe[tf] ??= { requests: 0, failures: 0, queueWaitMs: 0, providerMs: 0 };
+}
 
 function pumpQueue() {
   if (pumpTimer) {
@@ -63,8 +104,15 @@ function pumpQueue() {
   }
 
   const job = queue.shift()!;
+  const startedAt = Date.now();
+  const queueWait = startedAt - job.queuedAt;
+  diagnostics.queueWaitMs += queueWait;
+  diagnostics.maxQueueWaitMs = Math.max(diagnostics.maxQueueWaitMs, queueWait);
+  timeframeStats(job.timeframe).queueWaitMs += queueWait;
+  diagnostics.requestsStarted++;
+  timeframeStats(job.timeframe).requests++;
   inFlight++;
-  lastStartedAt = Date.now();
+  lastStartedAt = startedAt;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timeout = setTimeout(
@@ -72,8 +120,21 @@ function pumpQueue() {
       OHLCV_REQUEST_TIMEOUT_MS,
     );
   });
+  const providerStartedAt = Date.now();
   void Promise.race([Promise.resolve().then(job.run), deadline])
-    .then(job.resolve, job.reject)
+    .then((result) => {
+      const elapsed = Date.now() - providerStartedAt;
+      diagnostics.providerMs += elapsed;
+      diagnostics.maxProviderMs = Math.max(diagnostics.maxProviderMs, elapsed);
+      timeframeStats(job.timeframe).providerMs += elapsed;
+      diagnostics.requestsCompleted++;
+      job.resolve(result);
+    }, (error) => {
+      diagnostics.requestsFailed++;
+      timeframeStats(job.timeframe).failures++;
+      if (error instanceof Error && /OHLCV request timed out/i.test(error.message)) diagnostics.timeouts++;
+      job.reject(error);
+    })
     .finally(() => {
       if (timeout) clearTimeout(timeout);
       inFlight--;
@@ -87,7 +148,8 @@ function pumpQueue() {
 
 function schedule(fetcher: OhlcvFetcher, args: OhlcvRequest): Promise<OhlcvResult> {
   return new Promise((resolve, reject) => {
-    queue.push({ run: () => fetcher(args), resolve, reject });
+    queue.push({ run: () => fetcher(args), resolve, reject, queuedAt: Date.now(), timeframe: args.data.timeframe });
+    diagnostics.maxQueueDepth = Math.max(diagnostics.maxQueueDepth, queue.length);
     pumpQueue();
   });
 }
@@ -113,6 +175,7 @@ export function createRateSafeOhlcvFetcher(fetcher: OhlcvFetcher): OhlcvFetcher 
     const now = Date.now();
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now) {
+      diagnostics.cacheHits++;
       // Refresh insertion order for bounded LRU eviction.
       cache.delete(key);
       cache.set(key, hit);
@@ -121,7 +184,7 @@ export function createRateSafeOhlcvFetcher(fetcher: OhlcvFetcher): OhlcvFetcher 
     if (hit) cache.delete(key);
 
     const pending = inFlightRequests.get(key);
-    if (pending) return pending;
+    if (pending) { diagnostics.coalescedRequests++; return pending; }
 
     const request = schedule(fetcher, args)
       .then((result) => {
