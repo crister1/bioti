@@ -57,8 +57,9 @@ describe("timeframe-aware OHLCV cache TTL", () => {
     expect(getOhlcvCacheTtlMs(request("1D"))).toBe(600_000);
   });
 
-  it("keeps BTC context candles at 15 seconds on every timeframe", () => {
+  it("keeps live BTC context fresh while caching deep BTC history separately", () => {
     expect(getOhlcvCacheTtlMs(request("1H", "BTC/USDT"))).toBe(15_000);
+    expect(getOhlcvCacheTtlMs({ data: { symbol: "BTC/USDT", assetType: "crypto", timeframe: "1H", limit: 2_882 } })).toBe(300_000);
     expect(getOhlcvCacheTtlMs(request("4H", "XBTUSD"))).toBe(15_000);
   });
 });
