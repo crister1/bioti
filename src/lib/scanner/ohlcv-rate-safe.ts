@@ -25,9 +25,12 @@ const TTL_BY_TIMEFRAME: Record<string, number> = {
 /** BTC context deliberately refreshes independently of the general timeframe tier. */
 export function getOhlcvCacheTtlMs(args: OhlcvRequest): number {
   const normalized = args.data.symbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  // Full-history BTC context is also expensive and changes slowly; live BTC bars stay fresh.
   if (normalized.startsWith("BTC") || normalized.startsWith("XBT") || normalized.startsWith("WBTC")) {
-    return 15_000;
+    return args.data.limit > 1_000 ? 300_000 : 15_000;
   }
+  // Deep native history is expensive and changes slowly; cache it independently from live bars.
+  if (args.data.limit > 1_000) return 300_000;
   return TTL_BY_TIMEFRAME[args.data.timeframe] ?? 20_000;
 }
 
