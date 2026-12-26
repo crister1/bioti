@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "@/lib/smc/types";
-import { createRateSafeOhlcvFetcher, getOhlcvDiagnostics, recordOhlcvRetry, recordScannerCacheHit, recordScannerCoalescedRequest, OHLCV_MAX_IN_FLIGHT, OHLCV_MIN_START_GAP_MS, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
+import { classifyOhlcvFailure, createRateSafeOhlcvFetcher, getOhlcvDiagnostics, recordOhlcvRetry, recordScannerCacheHit, recordScannerCoalescedRequest, OHLCV_MAX_IN_FLIGHT, OHLCV_MIN_START_GAP_MS, OHLCV_REQUEST_TIMEOUT_MS } from "./ohlcv-rate-safe";
 import { isTransientOhlcvError } from "./orchestrator";
 
 const candle: Candle = { ts: 1_700_000_000_000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 };
@@ -115,5 +115,16 @@ describe("scanner retry diagnostics", () => {
     const after = getOhlcvDiagnostics();
     expect(after.retryAttempts - before.retryAttempts).toBe(1);
     expect(after.requestsFailed).toBe(before.requestsFailed);
+  });
+});
+
+describe("OHLCV failure classification", () => {
+  it("classifies HTTP, timeout, and network failures", () => {
+    expect(classifyOhlcvFailure(new Error("HTTP 429 rate limit"))).toBe("rateLimit");
+    expect(classifyOhlcvFailure(new Error("HTTP 503 service unavailable"))).toBe("server");
+    expect(classifyOhlcvFailure(new Error("HTTP 400 bad request"))).toBe("client");
+    expect(classifyOhlcvFailure(new Error("OHLCV request timed out"))).toBe("timeout");
+    expect(classifyOhlcvFailure(Object.assign(new Error("socket reset"), { code: "ECONNRESET" }))).toBe("network");
+    expect(classifyOhlcvFailure(new Error("unexpected response"))).toBe("other");
   });
 });
