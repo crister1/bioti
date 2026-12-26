@@ -3,14 +3,14 @@
  *
  * Streams validated setups as soon as each pair passes validation — it never waits for the
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
- * 35-point confluence) is consumed as-is and never modified here.
+ * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
 import { historyLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
-export const CONFLUENCE_MIN = 35;
+export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 12;
@@ -225,7 +225,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           formingCandle,
           assetType: asset.type,
         });
-        if (analysis.confluence.total < CONFLUENCE_MIN) { share(false); continue; }
+        if (!analysis.confluence.triggered) { share(false); continue; }
 
         // Same mode, same matrix, same candles — the existing backtester, untouched.
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
