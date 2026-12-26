@@ -2,7 +2,7 @@ import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-c
 import { formatPrice } from "@/lib/format-price";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getOhlcvClient } from "@/lib/market/ohlcv.client";
+import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit } from "@/lib/market/history";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
