@@ -42,8 +42,9 @@ describe("Active Execution rate-safe OHLCV fetcher", () => {
       });
       // Let the queue pump start the provider request and arm its deadline.
       await Promise.resolve();
+      const rejection = expect(pending).rejects.toThrow(/OHLCV request timed out/);
       await vi.advanceTimersByTimeAsync(OHLCV_REQUEST_TIMEOUT_MS);
-      await expect(pending).rejects.toThrow(/OHLCV request timed out/);
+      await rejection;
       expect(provider).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
