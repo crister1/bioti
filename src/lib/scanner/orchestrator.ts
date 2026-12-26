@@ -6,7 +6,7 @@
  * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { historyLimit } from "@/lib/market/history";
+import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 
@@ -132,6 +132,14 @@ function sharedTfFetcher(fetchOhlcv: OhlcvFetcher, calls: { n: number }): OhlcvF
 }
 
 /** Exponential backoff + jitter, so provider rate limits never abort a scan. */
+/** Retry only transient provider/network failures. Request timeouts are not retried. */
+export function isTransientOhlcvError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (!(error instanceof Error) || /timed out|timeout|abort|aborted/i.test(error.message)) return false;
+  if (/(?:^|\\D)(429|5\\d\\d)(?:\\D|$)/.test(error.message)) return true;
+  const code = (error as Error & { code?: string }).code;
+  return !!code && /^(ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENETUNREACH|ETIMEDOUT)$/i.test(code);
+}
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
@@ -139,8 +147,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
       return await fn();
     } catch (e) {
       lastErr = e;
-      if (i === attempts - 1) break;
-      await sleep(Math.min(8000, 2 ** i * 500) + Math.random() * 250);
+      if (i === attempts - 1 || !isTransientOhlcvError(e)) break;
+      await sleep(Math.min(8_000, 2 ** i * 500) + Math.random() * 250);
     }
   }
   throw lastErr;
@@ -301,8 +309,8 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         };
 
         const stage1Mode = opts.stage1Mode ?? STAGE1_DEFAULT_MODE;
-        let ltf: { candles: Candle[] };
-        let mtf: { candles: Candle[] };
+        let ltf: { candles: Candle[] } | undefined;
+        let mtf: { candles: Candle[] } | undefined;
         let htf: { candles: Candle[] };
         let now: number;
 
@@ -310,16 +318,16 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // Shadow mode must not add a serial network round-trip. Fetch all three
           // streams concurrently, as the scanner did before Stage 1 was introduced.
           [ltf, mtf, htf] = await Promise.all([
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: scanHistoryLimit(matrix.ltf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: scanHistoryLimit(matrix.mtf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } })),
           ]);
           now = Date.now();
         } else {
           // Filter mode may fetch HTF first because it can safely avoid LTF/MTF
           // requests when the macro screen rejects a candidate.
           htf = await withRetry(() =>
-            fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+            fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } }),
           );
           now = Date.now();
         }
@@ -339,11 +347,13 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         if (stage1Mode === "filter") {
           [ltf, mtf] = await Promise.all([
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: scanHistoryLimit(matrix.ltf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: scanHistoryLimit(matrix.mtf) } })),
           ]);
         }
 
+        // Filter mode assigns LTF/MTF only after Stage 1 passes.
+        if (!ltf || !mtf) { share(false); continue; }
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
@@ -367,8 +377,18 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         });
         if (!analysis.confluence.triggered) { share(false); continue; }
 
-        // Same mode, same matrix, same candles — the existing backtester, untouched.
-        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: l, mtfCandles: m, htfCandles: h, btc, assetType: asset.type });
+        // Only qualified candidates pay for deep history; backtesting retains full native history.
+        const [deepLtf, deepMtf, deepHtf] = await Promise.all([
+          fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+          fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+          fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+        ]);
+        const deepNow = Date.now();
+        const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
+        const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
+        const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
+        if (!deepL.length || !deepM.length || !deepH.length) { share(false); continue; }
+        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc, assetType: asset.type });
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); continue; }
 
