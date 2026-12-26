@@ -88,14 +88,14 @@ export function recordScannerCoalescedRequest() { diagnostics.coalescedRequests+
 
 export function recordOhlcvRetry() { diagnostics.retryAttempts++; }
 
-function classifyOhlcvFailure(error: unknown): keyof typeof diagnostics.failureKinds {
+export function classifyOhlcvFailure(error: unknown): keyof typeof diagnostics.failureKinds {
   const message = error instanceof Error ? error.message : String(error);
   if (/timed out|timeout|abort|aborted/i.test(message)) return "timeout";
-  if (/(?:^|\\D)429(?:\\D|$)|rate.?limit/i.test(message)) return "rateLimit";
-  if (/(?:^|\\D)5\\d\\d(?:\\D|$)/.test(message)) return "server";
+  if (/(?:^|\D)429(?:\D|$)|rate.?limit/i.test(message)) return "rateLimit";
+  if (/(?:^|\D)5\d\d(?:\D|$)/.test(message)) return "server";
   const code = error instanceof Error ? (error as Error & { code?: string }).code ?? "" : "";
   if (error instanceof TypeError || /ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENETUNREACH|ETIMEDOUT/i.test(code)) return "network";
-  if (/(?:^|\\D)4\\d\\d(?:\\D|$)/.test(message)) return "client";
+  if (/(?:^|\D)4\d\d(?:\D|$)/.test(message)) return "client";
   return "other";
 }
 
