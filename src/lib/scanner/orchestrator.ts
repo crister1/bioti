@@ -260,11 +260,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     for (const matrix of ALL_MATRICES as TimeframeMatrix[]) {
       const cacheKey = `${asset.symbol}|${asset.type}|${asset.pythSymbol ?? ""}|${matrix.name}|${mode}`;
       try {
-        // Cross-user distribution: if someone already scanned this pair/matrix recently,
-        // reuse their result (setup or "no setup") instead of hitting the APIs again.
-        // Do not let cross-user result reuse bypass shadow measurement: every matrix must
-        // run Stage 1 and the full engine so false-negative candidates can be counted.
-        if (opts.shared && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) !== "shadow") {
+        // Reuse fresh cross-user results in both modes. Shadow metrics therefore describe
+        // cache-miss evaluations only; they must not disable the production result cache.
+        if (opts.shared) {
           const hit = await opts.shared.read(cacheKey).catch(() => null);
           if (hit) {
             if (hit.found && hit.setup) {
@@ -280,31 +278,49 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           if (opts.shared) void opts.shared.write(cacheKey, parts, { found, setup }).catch(() => {});
         };
 
-        // Stage 1 deliberately fetches only the matrix-native HTF stream.
-        const htf = await withRetry(() =>
-          fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
-        );
-        const now = Date.now();
+        const stage1Mode = opts.stage1Mode ?? STAGE1_DEFAULT_MODE;
+        let ltf: { candles: Candle[] };
+        let mtf: { candles: Candle[] };
+        let htf: { candles: Candle[] };
+        let now: number;
+
+        if (stage1Mode === "shadow") {
+          // Shadow mode must not add a serial network round-trip. Fetch all three
+          // streams concurrently, as the scanner did before Stage 1 was introduced.
+          [ltf, mtf, htf] = await Promise.all([
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
+          ]);
+          now = Date.now();
+        } else {
+          // Filter mode may fetch HTF first because it can safely avoid LTF/MTF
+          // requests when the macro screen rejects a candidate.
+          htf = await withRetry(() =>
+            fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
+          );
+          now = Date.now();
+        }
+
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
-        // Insufficient history is a Stage-1 rejection, not permission to suppress the
-        // full pipeline while shadow mode is active. evaluateHTFMacroScreen returns false.
         const stage1 = evaluateHTFMacroScreen(h);
         metrics.stage1Evaluated++;
         if (stage1.pass) metrics.stage1Passed++;
         else metrics.pairsFilteredStage1++;
 
-        // Shadow mode is the default: record would-discard decisions but never hide a
-        // valid Core SMC opportunity until the screen has been empirically validated.
-        if (!stage1.pass && (opts.stage1Mode ?? STAGE1_DEFAULT_MODE) === "filter") {
+        // Only explicit filter mode may suppress Stage 2. Shadow mode always
+        // runs the unchanged Core SMC/backtest pipeline for comparison.
+        if (!stage1.pass && stage1Mode === "filter") {
           share(false);
           continue;
         }
 
-        // Stage 2 fetches only the execution and intermediate streams. HTF is reused.
-        const [ltf, mtf] = await Promise.all([
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
-          withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
-        ]);
+        if (stage1Mode === "filter") {
+          [ltf, mtf] = await Promise.all([
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+          ]);
+        }
 
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); continue; }
