@@ -480,7 +480,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         currentInFlight: q.inFlight,
       },
       phases: phaseTimings,
-      byTimeframe: q.byTimeframe,
+      byTimeframe: Object.fromEntries(Object.entries(q.byTimeframe).map(([tf, value]) => { const before = queueDiagnosticsAtStart.byTimeframe[tf] ?? { requests: 0, failures: 0, queueWaitMs: 0, providerMs: 0 }; const requests = value.requests - before.requests; return [tf, { requests, failures: value.failures - before.failures, averageQueueWaitMs: requests ? Math.round((value.queueWaitMs - before.queueWaitMs) / requests) : 0, averageProviderMs: requests ? Math.round((value.providerMs - before.providerMs) / requests) : 0 }]; })),
     });
     push({ type: "done", metrics: finalMetrics });
   })();
