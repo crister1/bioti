@@ -74,7 +74,7 @@ export interface PipelineProfileDiagnostics {
 export interface PipelineOptimizationCache {
   feedIds: WeakMap<Candle[], number>;
   nextFeedId: number;
-  values: Map<string, unknown>;
+  values: Map<string, { lengths: string; value: unknown }>;
   hits: number;
   misses: number;
 }
@@ -91,17 +91,22 @@ function memoized<T>(
   compute: () => T,
 ): T {
   const cache = input.optimizationCache;
-  if (!cache) return compute();
-  const feedKeys = feeds.map((feed) => {
+  // Only provider-owned prefix arrays are stable and append-only. Aggregated fallback views
+  // are rebuilt per evaluation and are deliberately not retained in this cache.
+  if (!cache || !feeds.every((feed) => feed === input.mtfCandles || feed === input.htfCandles)) return compute();
+  const ids = feeds.map((feed) => {
     let id = cache.feedIds.get(feed);
     if (id == null) { id = cache.nextFeedId++; cache.feedIds.set(feed, id); }
-    return `${id}:${feed.length}`;
-  }).join(",");
-  const key = `${operation}|${feedKeys}|${params}`;
-  if (cache.values.has(key)) { cache.hits++; return cache.values.get(key) as T; }
+    return id;
+  });
+  const key = `${operation}|${ids.join(",")}|${params}`;
+  const lengths = feeds.map((feed) => feed.length).join(",");
+  const previous = cache.values.get(key);
+  if (previous?.lengths === lengths) { cache.hits++; return previous.value as T; }
   cache.misses++;
   const value = compute();
-  cache.values.set(key, value);
+  // Keep only the newest closed-prefix result for each operation/feed combination.
+  cache.values.set(key, { lengths, value });
   return value;
 }
 
