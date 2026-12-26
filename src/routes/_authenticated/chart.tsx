@@ -169,9 +169,9 @@ function ChartPage() {
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
       // Match Analysis exactly: same native timeframe limits and concurrent stream snapshot.
       const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: backtestHistoryLimit(matrix.ltf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: backtestHistoryLimit(matrix.mtf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: backtestHistoryLimit(matrix.htf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
+        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       setCandles((previous) => sameCandleSeries(previous, res.candles) ? previous : res.candles);
       setMtfCandles((previous) => sameCandleSeries(previous, mtfRes.candles) ? previous : mtfRes.candles);
@@ -546,7 +546,7 @@ function ChartPage() {
       // are part of this same window; no synthetic candles or extra history are added.
       const backtestHistoryLimit = (tf: keyof typeof TIMEFRAME_MINUTES) => historyLimit(tf);
       const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      // Fetch 30 days plus structural warm-up, one timeframe at a time.
+      // Fetch the same 30-day native window independently for LTF, MTF and HTF.
       setBacktestPhase("Downloading native LTF / MTF / HTF candles");
       const [ltfRes, mtfRes, htfRes] = await Promise.all([
         timedFetch({ ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) }),
