@@ -77,6 +77,12 @@ const diagnostics = {
 };
 const queue: QueueJob[] = [];
 
+/** Count reuse performed by the scanner per-run timeframe cache. */
+export function recordScannerCacheHit() { diagnostics.cacheHits++; }
+
+/** Count identical timeframe requests joined while the first request is pending. */
+export function recordScannerCoalescedRequest() { diagnostics.coalescedRequests++; }
+
 /** Read-only cumulative queue/cache/provider timings for scanner profiling. */
 export function getOhlcvDiagnostics() {
   return {
