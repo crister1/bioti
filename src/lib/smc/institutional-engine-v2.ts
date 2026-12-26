@@ -520,7 +520,7 @@ export function evaluateInstitutionalSMC(
 
         if (qualifiedOriginIndex >= 0) {
           const origin = candles[qualifiedOriginIndex];
-          orderBlocks.push({
+          const newOb: InstitutionalOrderBlock = {
             direction: event.direction,
             high: origin.high,
             low: origin.low,
@@ -536,7 +536,26 @@ export function evaluateInstitutionalSMC(
             sweepIndex: qualifiedSweepIndex,
             fvgIndex: qualifiedFvgIndex,
             structureBreakIndex: i,
-          });
+          };
+          orderBlocks.push(newOb);
+
+          // The qualified HTF OB defines the protected boundary. Preserve the
+          // confirmed sweep pivot's chronology/provenance, but align its price
+          // and the matching dealing-range edge to the OB's distal boundary.
+          // LONG: Protected Low = bullish OB low. SHORT: Protected High = bearish OB high.
+          if (event.direction === "LONG" && protectedLow &&
+              protectedLow.index === qualifiedSweepIndex) {
+            protectedLow = { ...protectedLow, price: newOb.low };
+            if (externalDealingRange?.low.index === protectedLow.index) {
+              externalDealingRange = { ...externalDealingRange, low: protectedLow };
+            }
+          } else if (event.direction === "SHORT" && protectedHigh &&
+              protectedHigh.index === qualifiedSweepIndex) {
+            protectedHigh = { ...protectedHigh, price: newOb.high };
+            if (externalDealingRange?.high.index === protectedHigh.index) {
+              externalDealingRange = { ...externalDealingRange, high: protectedHigh };
+            }
+          }
         }
       }
 
@@ -595,8 +614,8 @@ export function evaluateInstitutionalSMC(
   // Do not substitute an equilibrium/midpoint test for this protected-level rule.
   const orderedCandidateObs = rangeIsValid && externalDealingRange
     ? candidateObs.filter((ob) => direction === "LONG"
-        ? ob.low > protectedLow!.price && ob.high < externalDealingRange!.high.price
-        : ob.high < protectedHigh!.price && ob.low > externalDealingRange!.low.price)
+        ? ob.low === protectedLow!.price && ob.high < externalDealingRange!.high.price
+        : ob.high === protectedHigh!.price && ob.low > externalDealingRange!.low.price)
     : [];
   const rangeEquilibrium = rangeIsValid && externalDealingRange
     ? externalDealingRange.low.price +
