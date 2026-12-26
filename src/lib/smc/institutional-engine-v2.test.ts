@@ -522,7 +522,7 @@ describe("institutional SMC engine v2", () => {
     expect(result.poiTapTs).toBe(21);
     expect(result.authorized).toBe(false);
     expect(result.blockedReasons).toContain(
-      "No confirmed lower-timeframe CHoCH or engulfing confirmation after the tap.",
+      "No post-tap LTF execution Order Block and confirmed CHoCH / engulfing shift.",
     );
   });
 
@@ -546,7 +546,7 @@ describe("institutional SMC engine v2", () => {
     expect(result.plan!.stopLoss).toBeLessThan(result.plan!.ob.low);
     expect(result.plan!.executionOb.ts).toBeGreaterThan(result.poiTapTs!);
     expect(result.plan!.entry).toBe((result.plan!.executionOb.high + result.plan!.executionOb.low) / 2);
-    expect(result.plan!.ob).toMatchObject({ direction: "LONG", high: 100, low: 90 });
+    expect(result.plan!.ob).toMatchObject({ direction: "LONG", high: 93, low: 92 });
     expect(result.plan!.executionOb).not.toMatchObject({ high: result.plan!.ob.high, low: result.plan!.ob.low });
     expect(result.plan!.riskReward).toBeGreaterThanOrEqual(3);
   });
@@ -571,7 +571,7 @@ describe("institutional SMC engine v2", () => {
     expect(result.plan!.stopLoss).toBeGreaterThan(result.plan!.ob.high);
     expect(result.plan!.executionOb.ts).toBeGreaterThan(result.poiTapTs!);
     expect(result.plan!.entry).toBe((result.plan!.executionOb.high + result.plan!.executionOb.low) / 2);
-    expect(result.plan!.ob).toMatchObject({ direction: "SHORT", high: 110, low: 100 });
+    expect(result.plan!.ob).toMatchObject({ direction: "SHORT", high: 108, low: 107 });
     expect(result.plan!.executionOb).not.toMatchObject({ high: result.plan!.ob.high, low: result.plan!.ob.low });
     expect(result.plan!.riskReward).toBeGreaterThanOrEqual(3);
   });
