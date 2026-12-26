@@ -381,7 +381,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
     finished = true;
     const finalMetrics = snapshot();
     console.info(
-      `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} shadow-discard candidates (full evaluation retained).`,
+      `[Scanner Stage-1] Screened ${finalMetrics.stage1Evaluated} matrix checks: ${finalMetrics.stage1Passed} passed, ${finalMetrics.pairsFilteredStage1} rejected; ${finalMetrics.stage1FalseNegatives} rejected candidates still passed Core SMC + backtest gates.`,
     );
     push({ type: "done", metrics: finalMetrics });
   })();
