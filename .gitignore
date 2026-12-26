@@ -17,8 +17,12 @@ dist-ssr
 *.local
 
 # Environment files: keep real credentials out of Git.
+# Lovable needs public VITE_* values in the committed root .env file.
 .env
+
 .env.*
+!.env
+
 !.env.example
 
 # Wrangler / Cloudflare
