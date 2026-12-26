@@ -145,7 +145,11 @@ export function ActiveExecution({
           <div><span className="text-muted-foreground">Failures</span><div className="font-semibold">{queueStats.requestsFailed}</div></div>
           <div><span className="text-muted-foreground">Max queue</span><div className="font-semibold">{queueStats.maxQueueDepth}</div></div>
           <div><span className="text-muted-foreground">Peak active</span><div className="font-semibold">{queueStats.maxInFlightObserved}/{OHLCV_MAX_IN_FLIGHT}</div></div>
+          <div><span className="text-muted-foreground">Retries</span><div className="font-semibold">{queueStats.retryAttempts}</div></div>
         </div>
+        <p className="mt-1 text-[9px] text-muted-foreground">
+          Request failures: {queueStats.failureKinds.timeout} timeout · {queueStats.failureKinds.rateLimit} rate-limit · {queueStats.failureKinds.server} server · {queueStats.failureKinds.network} network · {queueStats.failureKinds.client} client · {queueStats.failureKinds.other} other
+        </p>
         <details className="mt-2 border-t border-border/60 pt-2">
           <summary className="cursor-pointer text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
             Timeframe breakdown
