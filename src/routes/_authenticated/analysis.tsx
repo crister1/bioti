@@ -123,7 +123,7 @@ function AnalysisPage() {
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
   const analysis = useMemo(() => {
-    if (candles.length < 60) return null;
+    if (!candles.length) return null;
     // Only CLOSED bars may inform structure — the forming bar is look-ahead, LTF included.
     const now = Date.now();
     const ltfClosed = closedUpTo(candles, now) ?? candles;

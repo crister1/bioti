@@ -204,7 +204,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         const now = Date.now();
         const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-        if (l.length < 60) { share(false); continue; }
+        if (!l.length) { share(false); continue; }
         const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.

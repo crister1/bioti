@@ -140,7 +140,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
    */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  for (let i = window ?? 1; i < candles.length - 5; i += step) {
+  for (let i = window ?? 1; i < candles.length - 1; i += step) {
     if (i <= busyUntil) continue;
     const slice = window == null ? candles.slice(0, i) : candles.slice(i - window, i);
     const cutoff = slice[slice.length - 1].ts;

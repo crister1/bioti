@@ -100,14 +100,14 @@ function ChartPage() {
     let alive = true;
     setBtcCtx(undefined);
     if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, { micro: 3000, inter: 1000, macro: 500 }).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
+    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, {}).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
     void run();
     const id = setInterval(run, 15000);
     return () => { alive = false; clearInterval(id); };
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
   const analysis = useMemo(() => {
-    if (candles.length < 60) return null;
+    if (!candles.length) return null;
     const now = Date.now();
     // LTF too: the still-forming bar must never feed CHoCH / structure.
     const ltfClosed = closedUpTo(candles, now) ?? candles;
