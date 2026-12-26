@@ -146,7 +146,9 @@ export interface ProcessInput {
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
   /** Optional forensic timings. Never read by strategy decisions. */
-  profileDiagnostics?: PipelineProfileDiagnostics;\n  /** Per-backtest memoization for immutable closed-feed prefixes. */\n  optimizationCache?: PipelineOptimizationCache;
+  profileDiagnostics?: PipelineProfileDiagnostics;
+  /** Per-backtest memoization for immutable closed-feed prefixes. */
+  optimizationCache?: PipelineOptimizationCache;
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
