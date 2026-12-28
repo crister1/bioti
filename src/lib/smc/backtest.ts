@@ -50,6 +50,7 @@ export interface BacktestTrade {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
+  extremePoiFibPercent: number | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
   poiLow: number;
@@ -73,6 +74,7 @@ export interface BacktestNoFillReport {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
+  extremePoiFibPercent: number | null;
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
@@ -329,7 +331,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
     setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
-    htfPdQualified: boolean | null; poiHigh: number; poiLow: number;
+    htfPdQualified: boolean | null; extremePoiFibPercent: number | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
@@ -341,6 +343,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
       sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
+      extremePoiFibPercent: p.extremePoiFibPercent,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
@@ -368,6 +371,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       breakevenMoved: p.breakevenMoved,
       setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
+      extremePoiFibPercent: p.extremePoiFibPercent,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice,
@@ -532,6 +536,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
       setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
+      extremePoiFibPercent: res.extremePoiFibPercent ?? null,
       poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
