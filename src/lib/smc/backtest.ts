@@ -32,6 +32,16 @@ export interface BacktestTrade {
   rewardR: number;
   /** True when the original stop was moved to entry after reaching +1R. */
   breakevenMoved: boolean;
+  /** Which POI track produced the setup. */
+  poiType: "DECISIONAL" | "EXTREME";
+  poiHigh: number;
+  poiLow: number;
+  /** LTF confirmation(s) present on the signal candle. */
+  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+  /** Closest post-confirmation price that did not touch the OB entry, before eventual fill. */
+  closestMissPrice: number | null;
+  closestMissDistance: number | null;
+  closestMissTs: number | null;
 }
 
 export interface BacktestPerformanceDiagnostics {
@@ -260,6 +270,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Setup = {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
+    poiType: "DECISIONAL" | "EXTREME"; poiHigh: number; poiLow: number;
+    ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+    closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
@@ -283,6 +296,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       reward: p.bestFavorablePrice,
       rewardR,
       breakevenMoved: p.breakevenMoved,
+      poiType: p.poiType, poiHigh: p.poiHigh, poiLow: p.poiLow,
+      ltfConfirmation: p.ltfConfirmation,
+      closestMissPrice: p.closestMissPrice,
+      closestMissDistance: p.closestMissDistance,
+      closestMissTs: p.closestMissTs,
     });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
   };
@@ -342,6 +360,20 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
       const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
+      // Record the closest non-fill approach to the OB mean after confirmation. The fill
+      // candle itself is excluded because it touched the entry. For LONGs price approaches
+      // from above (lowest low); for SHORTs it approaches from below (highest high).
+      if (decision !== "FILLED") {
+        const candidate = p.direction === "LONG" ? candle.low : candle.high;
+        const distance = Math.abs(candidate - p.entry);
+        if ((p.direction === "LONG" && candidate > p.entry) || (p.direction === "SHORT" && candidate < p.entry)) {
+          if (p.closestMissDistance == null || distance < p.closestMissDistance) {
+            p.closestMissPrice = candidate;
+            p.closestMissDistance = distance;
+            p.closestMissTs = candle.ts;
+          }
+        }
+      }
       if (decision === "FILLED") {
         pending.splice(pIdx, 1);
         const position: Position = { ...p, fillIdx: i, tp1Touched: false, activeSl: p.sl, breakevenMoved: false, bestFavorablePrice: p.entry };
@@ -418,9 +450,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
+    const chochPresent = res.choch.valid;
+    const scobPresent = res.scob.phase === "PRE_ENTRY" || res.scob.phase === "TRIGGERED";
+    const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : scobPresent ? "SCOB" : "NONE";
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
+      poiType: res.poiTrack, poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
+      ltfConfirmation,
+      closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
@@ -440,6 +478,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       noFill++;
       tp2BeforeEntry++;
     } else {
+      // The signal candle is the first post-confirmation candle and is also eligible for
+      // closest-miss reporting when it does not touch the OB mean.
+      const candidate = setup.direction === "LONG" ? candle.low : candle.high;
+      if ((setup.direction === "LONG" && candidate > setup.entry) || (setup.direction === "SHORT" && candidate < setup.entry)) {
+        setup.closestMissPrice = candidate;
+        setup.closestMissDistance = Math.abs(candidate - setup.entry);
+        setup.closestMissTs = candle.ts;
+      }
       pending.push(setup);
     }
   }
