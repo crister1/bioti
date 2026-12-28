@@ -171,6 +171,46 @@ export function createClosedFeedCursor(candles: Candle[]) {
   };
 }
 
+export interface ResolvedExecution {
+  exitReason: ExitReason;
+  exit: number;
+  exitTs: number;
+  exitIdx: number;
+  tp1Touched: boolean;
+}
+
+/** Resolve a filled position within its holding window without assuming intrabar order. */
+export function resolveFilledExecution(
+  candles: Candle[], fillIdx: number, holdWindow: number,
+  direction: "LONG" | "SHORT", sl: number, tp1: number, tp2: number, fastTF: boolean,
+): ResolvedExecution {
+  const lastIdx = Math.min(fillIdx + Math.max(1, holdWindow) - 1, candles.length - 1);
+  const fillCandle = candles[fillIdx];
+  const fillStopped = direction === "LONG" ? fillCandle.low <= sl : fillCandle.high >= sl;
+  // On the entry candle, only SL is actionable: OHLC cannot prove a target printed after fill.
+  if (fillStopped) return { exitReason: "SL", exit: sl, exitTs: fillCandle.ts, exitIdx: fillIdx, tp1Touched: false };
+
+  let tp1Touched = false;
+  for (let j = fillIdx + 1; j <= lastIdx; j++) {
+    const candle = candles[j];
+    const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
+    const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+    const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
+    if (slPrint) {
+      if (tp1Print) tp1Touched = true;
+      return { exitReason: "SL", exit: sl, exitTs: candle.ts, exitIdx: j, tp1Touched };
+    }
+    if (tp1Print) {
+      tp1Touched = true;
+      if (fastTF) return { exitReason: "TP1", exit: tp1, exitTs: candle.ts, exitIdx: j, tp1Touched };
+    }
+    if (tp2Print) return { exitReason: "TP2", exit: tp2, exitTs: candle.ts, exitIdx: j, tp1Touched };
+  }
+
+  const timeoutCandle = candles[lastIdx];
+  return { exitReason: "TIMEOUT", exit: timeoutCandle.close, exitTs: timeoutCandle.ts, exitIdx: lastIdx, tp1Touched };
+}
+
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   const profiling = opts.profile === true;
@@ -316,8 +356,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     // ---- Limit fill: the OB mean must actually be traded through ----------
     let fillIdx = -1;
-    let runnerIdx = -1;
-    let runnerTarget: "TP1" | "TP2" | null = null;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
@@ -326,94 +364,14 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const c = candles[j];
       if (profiling) profile.fillCandlesScanned++;
       if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // Stopped out before the entry ever filled — the setup simply never happened.
+      // A stop before entry means the order never filled; a target run is also not a trade.
       if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
-      // Price ran the intended direction WITHOUT ever returning to the OB (CHoCH printed
-      // right at / just off the block). It reached target without risking the stop — a win.
-      if (dir === "LONG" ? c.high >= tp : c.low <= tp) { runnerIdx = j; runnerTarget = "TP2"; break; }
-      if (fastTF && (dir === "LONG" ? c.high >= tp1 : c.low <= tp1)) { runnerIdx = j; runnerTarget = "TP1"; break; }
-    }
-    if (fillIdx < 0 && runnerIdx >= 0 && runnerTarget) {
-      const target = runnerTarget === "TP1" ? tp1 : tp;
-      const r = Math.abs(target - entry) / risk - fric;
-      equity += r;
-      unfilledRunners++;
-      trades.push({
-        ts: candles[i].ts,
-        direction: dir,
-        entry,
-        sl,
-        tp1,
-        tp,
-        exit: target,
-        outcome: r > 0 ? "WIN" : "LOSS",
-        exitReason: runnerTarget,
-        tp1Touched: true,
-        hitTP1: runnerTarget === "TP1",
-        timedOut: false,
-        unfilledRunner: true,
-        r,
-      });
-      equityCurve.push({ ts: candles[runnerIdx].ts, equity });
-      busyUntil = runnerIdx;
-      continue;
     }
     if (fillIdx < 0) { noFill++; continue; }
 
-    let exitReason: ExitReason | null = null;
-    let exit = entry;
-    let exitTs = candles[fillIdx].ts;
-    let exitIdx = fillIdx;
-    let tp1Touched = false;
-    const lastIdx = Math.min(fillIdx + holdWindow, candles.length) - 1;
-    for (let j = fillIdx; j <= lastIdx; j++) {
-      const c = candles[j];
-      if (profiling) profile.tradeCandlesScanned++;
-      exitIdx = j;
-      const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-      // A candle spanning both levels is resolved conservatively: SL first.
-      const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
-      const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
-      if (slPrint) {
-        // TP1 is still recorded as touched when the same candle also reached it.
-        if (tp1Print) tp1Touched = true;
-        exitReason = "SL"; exit = sl; exitTs = c.ts; break;
-      }
-      if (tp1Print) {
-        tp1Touched = true;
-        // Fast timeframes bank TP1 as the win; slower matrices keep running to TP2.
-        if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
-      }
-      if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
-    }
-    if (!exitReason) {
-      // Neither level printed inside the holding window. The slot is still released at the
-      // window end (busyUntil = lastIdx) so later setups aren't blocked, but the trade is
-      // tracked forward and attributed to whichever of SL / TP1 / TP2 price reaches first.
-      const releaseIdx = Math.min(lastIdx, candles.length - 1);
-      for (let j = releaseIdx + 1; j < candles.length; j++) {
-        const c = candles[j];
-        if (profiling) profile.tradeCandlesScanned++;
-        const slPrint = dir === "LONG" ? c.low <= sl : c.high >= sl;
-        const tp1Print = dir === "LONG" ? c.high >= tp1 : c.low <= tp1;
-        const tp2Print = dir === "LONG" ? c.high >= tp : c.low <= tp;
-        if (slPrint) { if (tp1Print) tp1Touched = true; exitReason = "SL"; exit = sl; exitTs = c.ts; break; }
-        if (tp1Print) {
-          tp1Touched = true;
-          if (fastTF) { exitReason = "TP1"; exit = tp1; exitTs = c.ts; break; }
-        }
-        if (tp2Print) { exitReason = "TP2"; exit = tp; exitTs = c.ts; break; }
-      }
-      if (!exitReason) {
-        // Dataset ended before any level printed — close at the last available price.
-        const closeCandle = candles[candles.length - 1];
-        exit = closeCandle.close;
-        exitTs = closeCandle.ts;
-        exitReason = "TIMEOUT";
-        timedOut++;
-      }
-      exitIdx = releaseIdx;
-    }
+    const resolved = resolveFilledExecution(candles, fillIdx, holdWindow, dir, sl, tp1, tp, fastTF);
+    const { exitReason, exit, exitTs, exitIdx, tp1Touched } = resolved;
+    if (exitReason === "TIMEOUT") timedOut++;
     // R is always derived from the real exit against the OB entry, never hardcoded.
     const signed = dir === "LONG" ? exit - entry : entry - exit;
     const r = signed / risk - fric;
@@ -449,9 +407,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const losses = trades.filter((t) => t.outcome === "LOSS");
   const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
   const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
-  // Equity is accumulated in entry order but stamped with the exit time — sort so the
-  // rendered curve is monotonic in time.
-  equityCurve.sort((a, b) => a.ts - b.ts);
+  // Positions cannot overlap, so equity is realized in chronological exit order.
   if (profiling) {
     profile.summaryMs = clock() - summaryStarted;
     profile.totalMs = clock() - totalStarted;
