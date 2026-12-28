@@ -1,6 +1,5 @@
 import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
-import { MATRIX_B } from "./matrix";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
@@ -193,10 +192,6 @@ export interface BacktestOptions {
   mtfCandles?: Candle[];
   /** Native HTF candles so each historical step is scored with live-equivalent inputs. */
   htfCandles?: Candle[];
-  /** Real M5 stream for the M15 cross-hierarchy override (never synthesised). */
-  crossLtfCandles?: Candle[];
-  /** Real 4H stream for the M15 cross-hierarchy override. */
-  crossHtfCandles?: Candle[];
   window?: number;
   step?: number;
   /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
@@ -517,12 +512,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
     }
     const cutoff = slice[slice.length - 1].ts;
-    const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles, cutoff) : undefined;
-    const crossHierarchy =
-      crossLtf && crossLtf.length >= 60
-        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
-            htfCandles: closeAtCutoff(opts.crossHtfCandles, cutoff) }
-        : undefined;
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
@@ -530,7 +519,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       symbol, matrix, mode, ltfCandles: slice,
       mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
       htfCandles: closeAtCutoff(opts.htfCandles, cutoff),
-      crossHierarchy,
       btc: opts.btc ? (() => {
         const macro = closeAtCutoff(opts.btc!.macro, cutoff);
         const inter = closeAtCutoff(opts.btc!.inter, cutoff);
