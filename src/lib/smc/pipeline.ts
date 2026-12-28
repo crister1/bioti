@@ -453,8 +453,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
   // Compare the same Decisional entry against the matrix-native HTF dealing range.
   // Backtests supply only HTF candles closed at this setup cutoff, preventing look-ahead.
-  const htfPdRange = views.htf.length >= 30
-    ? measure("htfPdComparison", () => memoized(input, "htfPdComparison", [views.htf], "last500", () => runPDArrayEngine(views.htf.slice(-500))))
+  const htfPdRange = views.htf.length
+    ? measure("htfPdComparison", () => memoized(input, "htfPdComparison", [views.htf], "full-htf-history", () => runPDArrayEngine(views.htf)))
     : undefined;
   const htfPdQualified = poiTrack !== "DECISIONAL"
     ? null
