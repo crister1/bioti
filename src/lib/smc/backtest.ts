@@ -101,10 +101,6 @@ export interface BacktestOptions {
   step?: number;
   /** BTC candles for the Two-Tier BTC modifier (altcoins only); sliced to each step's cutoff. */
   btc?: import("./btc-context").BTCCandles;
-  /** Candles allowed for the OB limit entry to fill before the setup is abandoned. */
-  fillWindow?: number;
-  /** Candles a filled trade is held before it is closed at market. */
-  holdWindow?: number;
   /** Asset class for the spread estimate. */
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
@@ -243,13 +239,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
     pipelineStageMs: {}, pipelineStageCalls: {}, pipelineCacheHits: 0, pipelineCacheMisses: 0,
   };
-  // Drop the still-forming LTF bar: structure must only ever see CLOSED candles.
   const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
-  // Evaluate EVERY closed candle: a step > 1 skips most qualified setups outright.
   const window = opts.window;
   const step = opts.step ?? 1;
-  const fillWindow = opts.fillWindow ?? 30;
-  const holdWindow = opts.holdWindow ?? 60;
   const trades: BacktestTrade[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
@@ -257,31 +249,37 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
-  let timedOut = 0;
-  let unfilledRunners = 0;
-  // One position at a time: no new signal is taken until the open trade has closed.
-  let busyUntil = -1;
-  // The same setup re-prints on every candle until price reaches it. Count each distinct
-  // direction/entry/stop combination once so the counters describe setups, not candles.
+  const unfilledRunners = 0;
   const seenSetups = new Set<string>();
-  // M1, M5 and M15 execution timeframes: TP1 is the final target.
   const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
-  /**
-   * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
-   * SHORT mirrored; plus a flat 4 bps round-trip fee on notional. Returned in R.
-   */
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
-  // Cache each real provider feed's growing closed prefix. A single mutable prefix is safe
-  // because processSMCStream is synchronous and the pipeline treats candle inputs as read-only.
+  type Setup = {
+    direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
+    risk: number; spread: number; friction: number; key: string; createdAt: number;
+  };
+  type Position = Setup & { fillIdx: number; tp1Touched: boolean };
+  const pending: Setup[] = [];
+  const positions: Position[] = [];
+
+  const closePosition = (p: Position, exitReason: "SL" | "TP1" | "TP2", exit: number, exitIdx: number) => {
+    const signed = p.direction === "LONG" ? exit - p.entry : p.entry - exit;
+    const r = signed / p.risk - p.friction;
+    equity += r;
+    trades.push({
+      ts: candles[p.fillIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
+      tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
+      hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
+    });
+    equityCurve.push({ ts: candles[exitIdx].ts, equity });
+  };
+
   const closedFeedCursors = new WeakMap<Candle[], (cutoff: number) => Candle[] | undefined>();
   const closeAtCutoff = (feed: Candle[] | undefined, cutoff: number) => {
     if (!feed?.length) return undefined;
     let cursor = closedFeedCursors.get(feed);
-    if (!cursor) {
-      cursor = createClosedFeedCursor(feed);
-      closedFeedCursors.set(feed, cursor);
-    }
+    if (!cursor) { cursor = createClosedFeedCursor(feed); closedFeedCursors.set(feed, cursor); }
     if (profiling) profile.closedUpToCalls++;
     const started = clock();
     const closed = cursor(cutoff);
@@ -291,76 +289,111 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     }
     return closed;
   };
-  // With the default full-history window, append only the newly eligible LTF bars instead
-  // of allocating a fresh expanding `candles.slice(0, i)` on every engine call.
+
   const expandingLtfPrefix: Candle[] = [];
   const pipelineCache = createPipelineOptimizationCache();
   const loopStarted = clock();
-  for (let i = window ?? 1; i < candles.length - 1; i += step) {
+
+  // Each candle advances every pending order and every open position independently.
+  // There is no one-position lock, no pending-order expiry, and no holding-time expiry.
+  for (let i = window ?? 1; i < candles.length; i += step) {
+    const candle = candles[i];
     if (profiling) profile.loopIterations++;
-    if (i <= busyUntil) { if (profiling) profile.busySkips++; continue; }
+
+    // Resolve already-open positions first. A stop wins if OHLC cannot establish intrabar order.
+    for (let pIdx = positions.length - 1; pIdx >= 0; pIdx--) {
+      const p = positions[pIdx];
+      if (profiling) profile.tradeCandlesScanned++;
+      const slPrint = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
+      const tp1Print = p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1;
+      const tpPrint = p.direction === "LONG" ? candle.high >= p.tp : candle.low <= p.tp;
+      if (slPrint) {
+        closePosition(p, "SL", p.sl, i);
+        positions.splice(pIdx, 1);
+      } else if (tp1Print) {
+        p.tp1Touched = true;
+        if (fastTF) {
+          closePosition(p, "TP1", p.tp1, i);
+          positions.splice(pIdx, 1);
+        } else if (tpPrint) {
+          closePosition(p, "TP2", p.tp, i);
+          positions.splice(pIdx, 1);
+        }
+      } else if (tpPrint) {
+        closePosition(p, "TP2", p.tp, i);
+        positions.splice(pIdx, 1);
+      }
+    }
+
+    // Pending orders remain live until filled or invalidated by stop/target being reached first.
+    for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
+      const p = pending[pIdx];
+      if (profiling) profile.fillCandlesScanned++;
+      const entryPrint = candle.low <= p.entry && candle.high >= p.entry;
+      const slPrint = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
+      const tp1Print = p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1;
+      const tpPrint = p.direction === "LONG" ? candle.high >= p.tp : candle.low <= p.tp;
+      if (entryPrint) {
+        pending.splice(pIdx, 1);
+        const position: Position = { ...p, fillIdx: i, tp1Touched: false };
+        // On the fill candle only the stop is actionable; target order is unknowable from OHLC.
+        if (slPrint) closePosition(position, "SL", p.sl, i);
+        else positions.push(position);
+      } else if (slPrint || tpPrint || (fastTF && tp1Print)) {
+        pending.splice(pIdx, 1);
+        noFill++;
+      }
+    }
+
+    const sliceEnd = i;
     let slice: Candle[];
     if (window == null) {
-      for (let k = expandingLtfPrefix.length; k < i; k++) expandingLtfPrefix.push(candles[k]);
+      for (let k = expandingLtfPrefix.length; k < sliceEnd; k++) expandingLtfPrefix.push(candles[k]);
       slice = expandingLtfPrefix;
     } else {
-      slice = candles.slice(i - window, i);
+      slice = candles.slice(i - window, sliceEnd);
     }
+    if (!slice.length) continue;
     if (profiling) {
       profile.totalLtfCandlesEvaluated += slice.length;
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
     }
     const cutoff = slice[slice.length - 1].ts;
-    // M15 hierarchy: feed the REAL opposing M5 · 1H · 4H streams so the cross-hierarchy
-    // override is exercised historically exactly as it is live. Never synthesised.
     const crossLtf = matrix.ltf === "M15" ? closeAtCutoff(opts.crossLtfCandles, cutoff) : undefined;
     const crossHierarchy =
       crossLtf && crossLtf.length >= 60
-        ? {
-            matrix: MATRIX_B,
-            ltfCandles: crossLtf,
-            mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
-            htfCandles: closeAtCutoff(opts.crossHtfCandles, cutoff),
-          }
+        ? { matrix: MATRIX_B, ltfCandles: crossLtf, mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
+            htfCandles: closeAtCutoff(opts.crossHtfCandles, cutoff) }
         : undefined;
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
-      symbol,
-      matrix,
-      mode,
-      ltfCandles: slice,
+      symbol, matrix, mode, ltfCandles: slice,
       mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
       htfCandles: closeAtCutoff(opts.htfCandles, cutoff),
       crossHierarchy,
-      btc: opts.btc
-        ? (() => {
-            const macro = closeAtCutoff(opts.btc.macro, cutoff);
-            const inter = closeAtCutoff(opts.btc.inter, cutoff);
-            const micro = closeAtCutoff(opts.btc.micro, cutoff);
-            return macro && micro && macro.length >= 30 && micro.length >= 30
-              ? { macro, inter: inter ?? [], micro }
-              : undefined;
-          })()
-        : undefined,
-      // Reachability is proven by the fill loop below, not by a screen-distance filter.
-      requirePoiReach: false,
-      assetType: opts.assetType,
+      btc: opts.btc ? (() => {
+        const macro = closeAtCutoff(opts.btc!.macro, cutoff);
+        const inter = closeAtCutoff(opts.btc!.inter, cutoff);
+        const micro = closeAtCutoff(opts.btc!.micro, cutoff);
+        return macro && micro && macro.length >= 30 && micro.length >= 30
+          ? { macro, inter: inter ?? [], micro } : undefined;
+      })() : undefined,
+      requirePoiReach: false, assetType: opts.assetType,
       profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
       optimizationCache: pipelineCache,
     });
-    if (profiling) { profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine)); profile.engineCalls++; }
-    // Qualification is the independent Core SMC 35/35 result; supplemental points cannot qualify a failed core.
-    // Entry is ALWAYS the order-block mean threshold (Layer B) — never a market price.
+    if (profiling) {
+      profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine));
+      profile.engineCalls++;
+    }
     if (!res.confluence.triggered) continue;
+
     const entry = res.entryConservative;
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    // Keyed on the originating order block, not the price: the ATR-buffered stop drifts a few
-    // ticks every candle, so a price key would let the same zone be counted dozens of times.
-    const scobPre = res.ltfTrigger === "SCOB" && res.scob?.phase === "PRE_ENTRY";
     const setupKey = res.ltfTrigger === "SCOB"
       ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
       : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
@@ -370,43 +403,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const risk = Math.abs(entry - sl);
     if (risk <= 0 || !isFinite(risk) || !isFinite(entry) || !isFinite(tp)) { filtered++; continue; }
     const dir = res.direction;
-    // Directional sanity: the stop must sit on the correct side of the entry.
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
-    // ---- Limit fill: the OB mean must actually be traded through ----------
-    // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
-    const fillLimit = scobPre ? 1 : fillWindow;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    const fric = frictionR(entry, risk, spread);
-    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl, tp1, tp, fastTF,
-      profiling ? () => { profile.fillCandlesScanned++; } : undefined);
-    if (fillIdx < 0) { noFill++; continue; }
-
-    const resolved = resolveFilledExecution(candles, fillIdx, holdWindow, dir, sl, tp1, tp, fastTF);
-    const { exitReason, exit, exitTs, exitIdx, tp1Touched } = resolved;
-    if (exitReason === "TIMEOUT") timedOut++;
-    // R is always derived from the real exit against the OB entry, never hardcoded.
-    const signed = dir === "LONG" ? exit - entry : entry - exit;
-    const r = signed / risk - fric;
-    equity += r;
-    trades.push({
-      ts: candles[fillIdx].ts,
-      direction: dir,
-      entry,
-      sl,
-      tp1,
-      tp,
-      exit,
-      outcome: r > 0 ? "WIN" : "LOSS",
-      exitReason,
-      tp1Touched,
-      hitTP1: exitReason === "TP1",
-      timedOut: exitReason === "TIMEOUT",
-      unfilledRunner: false,
-      r,
+    pending.push({
+      direction: dir, entry, sl, tp1, tp, risk, spread,
+      friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
     });
-    equityCurve.push({ ts: exitTs, equity });
-    busyUntil = exitIdx;
   }
 
   if (profiling) {
@@ -420,7 +423,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const losses = trades.filter((t) => t.outcome === "LOSS");
   const grossWin = wins.reduce((a, t) => a + Math.max(0, t.r), 0);
   const grossLoss = Math.abs(losses.reduce((a, t) => a + Math.min(0, t.r), 0));
-  // Positions cannot overlap, so equity is realized in chronological exit order.
   if (profiling) {
     profile.summaryMs = clock() - summaryStarted;
     profile.totalMs = clock() - totalStarted;
@@ -441,7 +443,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
     tp2Hits: trades.filter((t) => t.exitReason === "TP2").length,
-    timedOutTrades: timedOut,
+    timedOutTrades: 0,
     unfilledRunners,
   };
 }
