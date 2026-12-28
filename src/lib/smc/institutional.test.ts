@@ -5,7 +5,7 @@ import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matri
 import {
   evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
-import { runBacktest } from "./backtest";
+import { backtestPoiIdentity, runBacktest } from "./backtest";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -117,6 +117,21 @@ describe("Timeframe-adaptive risk routing", () => {
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
+  });
+});
+
+describe("Backtest POI identity / duplicate protection", () => {
+  it("treats CHoCH and SCOB confirmations from the same POI as one originating setup", () => {
+    const chochPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
+    const scobPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
+    expect(scobPoi).toBe(chochPoi);
+  });
+
+  it("keeps different POIs and opposite directions distinct", () => {
+    const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
+    expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
+    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
+    expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
   });
 });
 
