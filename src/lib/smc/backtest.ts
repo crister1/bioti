@@ -183,9 +183,11 @@ export interface ResolvedExecution {
 export function findLimitFill(
   candles: Candle[], startIdx: number, fillWindow: number,
   direction: "LONG" | "SHORT", entry: number, sl: number, tp1: number, tp2: number, fastTF: boolean,
+  onScan?: () => void,
 ): number {
   const end = Math.min(startIdx + fillWindow, candles.length);
   for (let j = startIdx; j < end; j++) {
+    onScan?.();
     const candle = candles[j];
     if (candle.low <= entry && candle.high >= entry) return j;
     if (direction === "LONG" ? candle.low <= sl : candle.high >= sl) return -1;
@@ -376,8 +378,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const fillLimit = scobPre ? 1 : fillWindow;
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const fric = frictionR(entry, risk, spread);
-    if (profiling) profile.fillCandlesScanned += Math.min(fillLimit, candles.length - i);
-    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl, tp1, tp, fastTF);
+    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl, tp1, tp, fastTF,
+      profiling ? () => { profile.fillCandlesScanned++; } : undefined);
     if (fillIdx < 0) { noFill++; continue; }
 
     const resolved = resolveFilledExecution(candles, fillIdx, holdWindow, dir, sl, tp1, tp, fastTF);
