@@ -127,7 +127,9 @@ export interface AnalysisResult {
   biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
+  /** Current market price location in the canonical HTF dealing range (0=low, 1=high). */
   fibLevel: number;
+  /** Premium/discount classification of currentPrice, not the proposed entry. */
   fibZone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
   checklist: ChecklistRule[];
   confluence: {
