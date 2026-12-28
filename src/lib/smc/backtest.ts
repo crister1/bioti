@@ -50,7 +50,7 @@ export interface BacktestTrade {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
-  extremePoiFibPercent: number | null;
+  extremePoiFibPercent?: number | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
   poiLow: number;
@@ -74,7 +74,7 @@ export interface BacktestNoFillReport {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
-  extremePoiFibPercent: number | null;
+  extremePoiFibPercent?: number | null;
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
