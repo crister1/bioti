@@ -277,7 +277,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     equity += r;
     trades.push({
       ts: candles[p.fillIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
-      tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "WIN" : r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
       reward: p.bestFavorablePrice,
