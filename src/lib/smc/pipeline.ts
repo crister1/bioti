@@ -19,6 +19,26 @@ import {
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 
+/**
+ * POI-specific HTF/MTF directional gate.
+ * Decisional: HTF and MTF must both support the trade direction.
+ * Extreme: a directional HTF bias is sufficient; MTF may disagree or be unavailable.
+ * If HTF is ranging, retain the existing MTF-governed fallback for either track.
+ * The explicit counter-trend unlock remains authoritative.
+ */
+export function passesPoiBiasAlignment(
+  track: POITrack,
+  htfBias: "LONG" | "SHORT" | "RANGING",
+  mtfBias: "LONG" | "SHORT" | "RANGING" | undefined,
+  direction: Direction,
+  counterTrendAllowed = false,
+): boolean {
+  if (counterTrendAllowed) return true;
+  if (htfBias === "RANGING") return mtfBias === direction;
+  if (htfBias !== direction) return false;
+  return track === "EXTREME" || mtfBias === direction;
+}
+
 function detectKillzone(ts: number): AnalysisResult["killzone"] {
   const d = new Date(ts);
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
@@ -177,8 +197,7 @@ function relativeVolume14d(candles: Candle[]): number {
     const v = Number.isFinite(c.volume) ? c.volume : 0;
     if (c.ts > lastTs - dayMs) recent += v;
     else { prior += v; firstPriorTs = c.ts; }
-  }
-  if (!Number.isFinite(firstPriorTs) || prior <= 0) {
+  }  if (!Number.isFinite(firstPriorTs) || prior <= 0) {
     // Not enough history for a daily comparison: last 20 bars vs. series average.
     const n = candles.length;
     let all = 0; let last = 0;
@@ -280,11 +299,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
   const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
   const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
-  // Universal (A/B/C/D): Decisional setups are continuation only — the MTF structure must align
-  // with the HTF bias. Ranging HTF → MTF structure governs, so it must match the direction.
-  const mtfAligned = bias.mtfBias === direction;
-  const decisionalBlocked = !bias.counterTrendAllowed && (
-    bias.htfBias === "RANGING" ? !mtfAligned : bias.htfBias !== direction || bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
+  // Decisional POIs require MTF alignment with the directional HTF bias.
+  // Extreme POIs use the HTF bias alone; MTF alignment is deliberately optional.
+  const decisionalBlocked = !passesPoiBiasAlignment(
+    "DECISIONAL", bias.htfBias, bias.mtfBias, direction, bias.counterTrendAllowed,
   );
   // Price pushing completely through the Decisional zone re-routes tracking to the Extreme POI.
   const decisionalBroken =
@@ -357,7 +375,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
   }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
-
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
   const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
@@ -490,8 +507,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: directionForced || bias.counterTrendAllowed ||
-        (bias.htfBias !== "RANGING" ? bias.mtfBias !== (direction === "LONG" ? "SHORT" : "LONG") : bias.mtfBias === direction),
+      passed: directionForced || passesPoiBiasAlignment(
+        poiTrack, bias.htfBias, bias.mtfBias, direction, bias.counterTrendAllowed,
+      ),
       detail: directionForced
         ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
         : bias.counterTrendAllowed
@@ -500,8 +518,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? bias.mtfBias === direction
           ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
           : `${bias.htfReason} — no directional mandate`
-        : bias.mtfBias === (direction === "LONG" ? "SHORT" : "LONG")
-        ? `${bias.htfReason} — ${matrix.mtf} structure opposes, awaiting alignment`
+        : poiTrack === "EXTREME" && bias.htfBias === direction && bias.mtfBias !== direction
+        ? `${bias.htfReason} → ${direction} only · Extreme POI: ${matrix.mtf} alignment optional`
+        : bias.mtfBias !== direction
+        ? `${bias.htfReason} — ${matrix.mtf} structure does not align`
         : `${bias.htfReason} → ${direction} only`,
     },
     {
@@ -537,8 +557,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
     },
     {
-      key: "premium_discount",
-      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
+      key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
       detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
@@ -717,8 +736,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
  *  3. A BEARISH CHoCH — i.e. a CHoCH in the M15 hierarchy's direction — printed on the M5 LTF.
  *
  * Then the M5 hierarchy's own bullish bias is IGNORED for setup generation only: the engine
- * looks for a valid bearish supply OB / FVG on the M5 hierarchy around the CHoCH and emits
- * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
+ * looks for a valid bearish supply OB / FVG on the M5 hierarchy around the CHoCH and emits * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
  * bullish and is reported as such.
  */
 function processCore(input: ProcessInput): AnalysisResult {
