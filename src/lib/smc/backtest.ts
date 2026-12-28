@@ -4,6 +4,7 @@ import { MATRIX_B } from "./matrix";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
+export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
 
 export interface BacktestTrade {
   ts: number;
@@ -32,7 +33,10 @@ export interface BacktestTrade {
   rewardR: number;
   /** True when the original stop was moved to entry after reaching +1R. */
   breakevenMoved: boolean;
+  /** Which OB setup model produced the entry. */
+  setupModel: BacktestSetupModel;
   /** Which POI track produced the setup. */
+  setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   poiHigh: number;
   poiLow: number;
@@ -295,7 +299,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Setup = {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
-    poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN"; poiHigh: number; poiLow: number;
+    setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN"; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
@@ -305,7 +309,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"]) => {
     reports.push({
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
-      sl: p.sl, tp1: p.tp1, tp: p.tp, poiType: p.poiType, poiHigh: p.poiHigh,
+      sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType, poiHigh: p.poiHigh,
       poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs, noFillReason: reason,
@@ -330,7 +334,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       reward: p.bestFavorablePrice,
       rewardR,
       breakevenMoved: p.breakevenMoved,
-      poiType: p.poiType, poiHigh: p.poiHigh, poiLow: p.poiLow,
+      setupModel: p.setupModel, poiType: p.poiType, poiHigh: p.poiHigh, poiLow: p.poiLow,
       ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
@@ -493,6 +497,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
+      setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
