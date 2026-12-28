@@ -162,7 +162,9 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
     }
-    // 4. Retention: latest intact strong level first. If none survives, retain the most recent\n    // intact BOS-origin swing as a secondary structural level. Do not resurrect the most\n    // extreme historical swing: recency is the fallback tie-break, not price extremity.
+    // 4. Retention: latest intact strong level first. If none survives, retain the most recent
+    // intact BOS-origin swing as a secondary structural level. Do not resurrect the most
+    // extreme historical swing: recency is the fallback tie-break, not price extremity.
     for (let i = protectedC.length - 1; i >= 0; i--) {
       if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
     }
