@@ -67,7 +67,7 @@ export function resolveMatrixPD(
   for (const tf of [base, override]) {
     const c = tfCandles[tf];
     if (!c || c.length < 30) continue;
-    const r = resolvePD ? resolvePD(c, c.slice(-500)) : runPDArrayEngine(c.slice(-500));
+    const r = resolvePD ? resolvePD(c, c) : runPDArrayEngine(c);
     results[tf] = r;
     if (r) swings[tf] = { high: r.state.highestHigh, low: r.state.lowestLow };
   }
