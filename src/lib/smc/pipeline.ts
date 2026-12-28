@@ -144,23 +144,6 @@ export interface ProcessInput {
   htfCandles?: Candle[];
   volumeMultiplier?: number;
   /**
-   * Opposing-hierarchy feed (M5 · 1H · 4H) used only when the selected matrix is the
-   * M15 hierarchy. When the two hierarchies disagree and the M5 LTF confirms the CHoCH
-   * the M15 LTF is missing, the whole setup is sourced from this hierarchy instead.
-   */
-  crossHierarchy?: {
-    matrix: TimeframeMatrix;
-    ltfCandles: Candle[];
-    mtfCandles?: Candle[];
-    htfCandles?: Candle[];
-  };
-  /**
-   * Overrides the tradable direction while KEEPING the hierarchy's own bias read intact.
-   * Used by the M15 cross-hierarchy override: the M5 hierarchy stays (for example) bullish,
-   * but only bearish setups are generated from its candles.
-   */
-  forcedDirection?: Direction;
-  /**
    * Require price to remain within 3x ATR of the OB mean. Both live analysis and backtests
    * use this executable-reach gate so historical setups cannot be created far from entry.
    * The backtester separately evaluates the first eligible candle and subsequent limit fills.
@@ -273,9 +256,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
   const bias = measure("bias", () => memoized(input, "bias", [views.htf, views.mtf], `${mode}|${matrix.mtf}|${matrix.htf}`, () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })));
-  // A forced direction never rewrites the bias read — it only decides which side we build.
-  const direction = input.forcedDirection ?? bias.direction;
-  const directionForced = input.forcedDirection != null && input.forcedDirection !== bias.direction;
+  const direction = bias.direction;
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
   const tfMap: Record<string, Candle[]> = {
@@ -430,7 +411,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? { ...postPoiLatest, index: postPoiLatest.index + poiActivationIndex!, ts: ltfCandles[postPoiLatest.index + poiActivationIndex!]?.ts }
     : postPoiLatest;
   const opposingChochLive =
-    !directionForced &&
     latestChoch.valid &&
     latestChoch.direction !== direction &&
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
@@ -547,12 +527,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: directionForced || passesPoiBiasAlignment(
+      passed: passesPoiBiasAlignment(
         poiTrack, bias.htfBias, bias.mtfBias, direction, bias.counterTrendAllowed,
       ),
-      detail: directionForced
-        ? `${bias.htfBias} ${matrix.htf} bias ignored — ${direction} override sourced from this hierarchy`
-        : bias.counterTrendAllowed
+      detail: bias.counterTrendAllowed
         ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
         : bias.htfBias === "RANGING"
         ? bias.mtfBias === direction
@@ -765,102 +743,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
 }
 
-/**
- * Public entry point.
- *
- * M15 hierarchy (M15 · 1H · 1D) exception.
- *
- * Conditions (mirrored for the bullish case):
- *  1. The M15 hierarchy is BEARISH while the M5 hierarchy (M5 · 1H · 4H) is BULLISH.
- *  2. Price is at / has just touched the M15 hierarchy POI.
- *  3. A BEARISH CHoCH — i.e. a CHoCH in the M15 hierarchy's direction — printed on the M5 LTF.
- *
- * Then the M5 hierarchy's own bullish bias is IGNORED for setup generation only: the engine
- * looks for a valid bearish supply OB / FVG on the M5 hierarchy around the CHoCH and emits * bearish entries, SL and TPs which override the M15 outputs. The M5 bias read itself stays
- * bullish and is reported as such.
- */
-function processCore(input: ProcessInput): AnalysisResult {
-  const base = runPipeline({ ...input, crossHierarchy: undefined });
-  const cross = input.crossHierarchy;
-  if (!cross || input.matrix.ltf !== "M15" || cross.ltfCandles.length < 60) return base;
-
-  const crossBase = {
-    symbol: input.symbol,
-    matrix: cross.matrix,
-    mode: input.mode,
-    ltfCandles: cross.ltfCandles,
-    // Only reuse a supplied MTF buffer when it is the cross matrix's own MTF.
-    mtfCandles: cross.matrix.mtf === input.matrix.mtf ? cross.mtfCandles : undefined,
-    htfCandles: cross.htfCandles,
-    volumeMultiplier: input.volumeMultiplier,
-    assetType: input.assetType,
-    requirePoiReach: input.requirePoiReach,
-    optimizationCache: input.optimizationCache,
-  };
-  // The M5 hierarchy read with its OWN bias — this is what tells us the hierarchies disagree.
-  const crossNative = runPipeline(crossBase);
-
-  const opposite = crossNative.direction !== base.direction;
-  const baseTolerance = base.atr14 * 0.5;
-  const basePoiOriginIndex = Number.isFinite(base.poi.ob.ts)
-    ? cross.ltfCandles.findIndex((c) => c.ts >= base.poi.ob.ts)
-    : Math.max(0, cross.ltfCandles.length - 60);
-  const basePoiTapIndex = base.poi.status === "VALID_PROTECTED" && basePoiOriginIndex >= 0
-    ? findPOITapIndex(cross.ltfCandles, base.poi, baseTolerance, basePoiOriginIndex)
-    : null;
-  const atBasePOI = basePoiTapIndex != null;
-  // The cross-hierarchy CHoCH must also form AFTER the selected M15 POI is touched.
-  const crossPostPoi = basePoiTapIndex == null ? [] : cross.ltfCandles.slice(basePoiTapIndex);
-  const crossPostPoiChoch = detectCHoCH(crossPostPoi, base.direction, input.mode);
-  const overrideChoch = crossPostPoiChoch.valid && crossPostPoiChoch.index != null
-    ? { ...crossPostPoiChoch, index: crossPostPoiChoch.index + basePoiTapIndex!, ts: cross.ltfCandles[crossPostPoiChoch.index + basePoiTapIndex!]?.ts }
-    : crossPostPoiChoch;
-
-  if (!(opposite && atBasePOI && overrideChoch.valid)) return base;
-
-  // Rebuild the M5 hierarchy forced to the M15 direction: bearish OB / supply (or bullish
-  // OB / demand) around the CHoCH, with the M5 bias itself left untouched.
-  const crossRes = runPipeline({ ...crossBase, forcedDirection: base.direction });
-  if (crossRes.poi.status !== "VALID_PROTECTED") return base;
-
-  const note = `M15 hierarchy is ${base.direction} while the ${cross.matrix.ltf} hierarchy is ${crossNative.direction}; a ${base.direction} CHoCH confirmed on ${cross.matrix.ltf} at the M15 POI — ${base.direction} setup sourced from the ${cross.matrix.ltf} hierarchy (its ${crossNative.direction} bias ignored for execution).`;
-  // The checklist must be the OVERRIDING hierarchy's own read — every rule is scored
-  // from the M5 candles in the forced direction, not from the superseded M15 setup.
-  const checklist = crossRes.checklist.map((r) => {
-    const label = `${r.label} · ${cross.matrix.ltf}`;
-    return r.key === "choch"
-      ? { ...r, label, passed: true, detail: `${cross.matrix.ltf} LTF ${base.direction} CHoCH confirmed at the M15 POI` }
-      : { ...r, label };
-  });
-
-  // Re-score the core SMC module off the overriding checklist so the confluence total,
-  // trade status and failure list all describe the M5-sourced setup.
-  const coreValid = checklist.every((r) => r.passed || r.key === "unswept_pools");
-  const modules = crossRes.confluence.modules.map((m) =>
-    m.key === "CORE_SMC"
-      ? { ...m, passed: coreValid, points: coreValid ? m.max : 0, detail: coreValid ? `Core SMC validated on ${cross.matrix.ltf}` : m.detail }
-      : m,
-  );
-  const total = modules.reduce((a, m) => a + m.points, 0);
-  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: coreValid };
-  const failureReasons = crossRes.failureReasons.filter((f) => !f.startsWith("CHoCH did not break"));
-
-  return {
-    ...crossRes,
-    direction: base.direction,
-    choch: overrideChoch,
-    // Keep the user's selected matrix on the card; the override banner explains the source.
-    matrix: input.matrix,
-    checklist,
-    confluence,
-    failureReasons,
-    winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: failureReasons.length > 0 && !confluence.triggered,
-    tradeStatus: confluence.triggered ? "Execution Triggered" : "Waiting For Entry",
-    hierarchyOverride: {
-      active: true,
-      sourceMatrix: `${cross.matrix.ltf} · ${cross.matrix.mtf} · ${cross.matrix.htf}`,
-      note,
-    },
-  };
+/** Public entry point: evaluate only the selected matrix's native hierarchy. */
+export function processSMCStream(input: ProcessInput): AnalysisResult {
+  const res = runPipeline(input);
+  return input.btc ? applyBtcModifier(res, input) : res;
 }
