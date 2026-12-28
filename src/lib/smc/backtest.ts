@@ -312,6 +312,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     for (let pIdx = positions.length - 1; pIdx >= 0; pIdx--) {
       const p = positions[pIdx];
       if (profiling) profile.tradeCandlesScanned++;
+      // Track the full favorable excursion on every post-fill candle, including the exit candle.
+      if (p.direction === "LONG") p.bestFavorablePrice = Math.max(p.bestFavorablePrice, candle.high);
+      else p.bestFavorablePrice = Math.min(p.bestFavorablePrice, candle.low);
       const result = evaluatePositionCandle(candle, p.direction, p.activeSl, p.tp1, p.tp, fastTF);
       if (result) {
         p.tp1Touched = p.tp1Touched || result.tp1Touched;
@@ -320,8 +323,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         closePosition(p, resolvedReason, resolvedExit, i);
         positions.splice(pIdx, 1);
       } else {
-        if (p.direction === "LONG") p.bestFavorablePrice = Math.max(p.bestFavorablePrice, candle.high);
-        else p.bestFavorablePrice = Math.min(p.bestFavorablePrice, candle.low);
         if (p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1) p.tp1Touched = true;
         // Arm after this candle closes; the moved stop becomes actionable from the next candle.
         if (!p.breakevenMoved && !p.tp1Touched &&
