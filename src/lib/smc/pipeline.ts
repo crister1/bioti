@@ -799,12 +799,16 @@ function processCore(input: ProcessInput): AnalysisResult {
 
   const opposite = crossNative.direction !== base.direction;
   const baseTolerance = base.atr14 * 0.5;
-  const atBasePOI =
-    base.poi.status === "VALID_PROTECTED" &&
-    tappedPOI(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60));
-  // The CHoCH that unlocks the override must be in the M15 hierarchy's direction:
-  // bearish CHoCH for a bearish override, bullish CHoCH for a bullish override.
-  const overrideChoch = detectCHoCH(cross.ltfCandles, base.direction, input.mode);
+  const basePoiTapIndex = base.poi.status === "VALID_PROTECTED"
+    ? findPOITapIndex(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60))
+    : null;
+  const atBasePOI = basePoiTapIndex != null;
+  // The cross-hierarchy CHoCH must also form AFTER the selected M15 POI is touched.
+  const crossPostPoi = basePoiTapIndex == null ? [] : cross.ltfCandles.slice(basePoiTapIndex);
+  const crossPostPoiChoch = detectCHoCH(crossPostPoi, base.direction, input.mode);
+  const overrideChoch = crossPostPoiChoch.valid && crossPostPoiChoch.index != null
+    ? { ...crossPostPoiChoch, index: crossPostPoiChoch.index + basePoiTapIndex!, ts: cross.ltfCandles[crossPostPoiChoch.index + basePoiTapIndex!]?.ts }
+    : crossPostPoiChoch;
 
   if (!(opposite && atBasePOI && overrideChoch.valid)) return base;
 
