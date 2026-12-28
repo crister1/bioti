@@ -282,7 +282,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap, (source, window) => memoized(input, "pdArrayEngine", [source], "last500", () => runPDArrayEngine(window))));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
-    const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "last500", () => runPDArrayEngine(c.slice(-500))));
+    const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "full-history", () => runPDArrayEngine(c)));
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
   // Matrix-native checklist TF: MTF by default, HTF at the 80/20 extreme of the HTF range.
@@ -456,34 +456,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount: 0 = swing low, 1 = swing high ------------------
-  const fibSource = views.mtf.length >= 30 ? views.mtf : ltfCandles;
-  const fibWindow = fibSource.slice(-50);
-  // Dealing range: native 1H external range by default; 80/20 extreme override to 4H (B) / 1D (C).
-  const pd = matrixPd?.pd ?? measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [fibSource], "last500", () => runPDArrayEngine(fibSource.slice(-500))));
+  // ---- Premium / discount: HTF dealing range, using the complete available HTF history ----
+  const fibSource = views.htf;
+  const pd = measure("pdArrayEngine", () =>
+    memoized(input, "pdArrayEngine", [fibSource], "full-history", () => runPDArrayEngine(fibSource)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
-  const macroHigh = matrixPd ? matrixPd.resolution.externalHigh : pdOk ? pd!.state.highestHigh : Math.max(...fibWindow.map((c) => c.high));
-  const macroLow = matrixPd ? matrixPd.resolution.externalLow : pdOk ? pd!.state.lowestLow : Math.min(...fibWindow.map((c) => c.low));
-  // Decisional → local MTF impulse leg (POI origin → leg extreme since the POI).
-  // Extreme → macro dealing range anchored to the protected level when one is intact.
+  const macroHigh = pdOk ? pd!.state.highestHigh : Math.max(...fibSource.map((c) => c.high));
+  const macroLow = pdOk ? pd!.state.lowestLow : Math.min(...fibSource.map((c) => c.low));
+  // All execution tracks use the same matrix HTF dealing range; no MTF/LTF fallback or
+  // local-leg override is allowed to silently change the general premium/discount calculation.
   let swingHigh = macroHigh;
   let swingLow = macroLow;
-  let pdSource = "macro";
-  if (poiTrack === "DECISIONAL") {
-    const since = views.mtf.filter((c) => c.ts >= poi.ob.ts);
-    if (since.length >= 2) {
-      const legHi = direction === "LONG" ? Math.max(...since.map((c) => c.high)) : poi.ob.high;
-      const legLo = direction === "LONG" ? poi.ob.low : Math.min(...since.map((c) => c.low));
-      if (legHi > legLo) { swingHigh = legHi; swingLow = legLo; pdSource = "local MTF leg"; }
-    }
-  } else {
-    const p = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
-    if (p != null && Number.isFinite(p)) {
-      if (direction === "LONG" && p < macroHigh) swingLow = Math.min(macroLow, p);
-      if (direction === "SHORT" && p > macroLow) swingHigh = Math.max(macroHigh, p);
-      pdSource = "protected range";
-    }
+  let pdSource = "HTF dealing range";
+  const htfProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
+  if (htfProtected != null && Number.isFinite(htfProtected)) {
+    if (direction === "LONG" && htfProtected < macroHigh) swingLow = Math.min(macroLow, htfProtected);
+    if (direction === "SHORT" && htfProtected > macroLow) swingHigh = Math.max(macroHigh, htfProtected);
+    pdSource = "HTF protected range";
   }
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
