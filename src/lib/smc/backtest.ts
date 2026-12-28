@@ -4,6 +4,21 @@ import { MATRIX_B } from "./matrix";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
+
+/**
+ * Stable identity for one originating POI. Confirmation method (CHoCH/SCOB) is
+ * deliberately excluded: both confirmations of the same POI belong to one setup.
+ * Full numeric boundaries are retained so nearby, distinct zones never collide.
+ */
+export function backtestPoiIdentity(
+  direction: "LONG" | "SHORT",
+  poiTs: number,
+  poiHigh: number,
+  poiLow: number,
+): string {
+  return [direction, poiTs, poiHigh, poiLow].join("|");
+}
+
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
 
 /** Classify the Extreme POI PD gate applied to the MTF Decisional POI.
@@ -526,9 +541,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    const setupKey = res.ltfTrigger === "SCOB"
-      ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
-      : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    const setupKey = backtestPoiIdentity(
+      res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low,
+    );
     if (seenSetups.has(setupKey)) continue;
     seenSetups.add(setupKey);
     qualified++;
