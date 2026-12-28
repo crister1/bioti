@@ -531,7 +531,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   // Orders still waiting for entry when available history ends are reported separately
   // from invalidated orders; they are not silently discarded or counted as trades.
-  for (const p of pending) recordNoFill(p, "END_OF_DATA");
+  for (const p of pending) {
+    noFill++;
+    recordNoFill(p, "END_OF_DATA");
+  }
 
   if (profiling) {
     profile.pipelineCacheHits = pipelineCache.hits;
