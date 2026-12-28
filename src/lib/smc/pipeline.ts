@@ -412,8 +412,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   const poiTolerance = atr14 * 0.5;
-  const poiActivationIndex = htfPoiValid
-    ? findPOITapIndex(ltfCandles, poi, poiTolerance)
+  const poiOriginIndex = Number.isFinite(poi.ob.ts)
+    ? ltfCandles.findIndex((c) => c.ts >= poi.ob.ts)
+    : 0;
+  const poiActivationIndex = htfPoiValid && poiOriginIndex >= 0
+    ? findPOITapIndex(ltfCandles, poi, poiTolerance, poiOriginIndex)
     : null;
   const postPoiCandles = poiActivationIndex == null ? [] : ltfCandles.slice(poiActivationIndex);
   const postPoiChoch = measure("choch", () => detectCHoCH(postPoiCandles, direction, mode));
@@ -799,8 +802,11 @@ function processCore(input: ProcessInput): AnalysisResult {
 
   const opposite = crossNative.direction !== base.direction;
   const baseTolerance = base.atr14 * 0.5;
-  const basePoiTapIndex = base.poi.status === "VALID_PROTECTED"
-    ? findPOITapIndex(cross.ltfCandles, base.poi, baseTolerance, Math.max(0, cross.ltfCandles.length - 60))
+  const basePoiOriginIndex = Number.isFinite(base.poi.ob.ts)
+    ? cross.ltfCandles.findIndex((c) => c.ts >= base.poi.ob.ts)
+    : Math.max(0, cross.ltfCandles.length - 60);
+  const basePoiTapIndex = base.poi.status === "VALID_PROTECTED" && basePoiOriginIndex >= 0
+    ? findPOITapIndex(cross.ltfCandles, base.poi, baseTolerance, basePoiOriginIndex)
     : null;
   const atBasePOI = basePoiTapIndex != null;
   // The cross-hierarchy CHoCH must also form AFTER the selected M15 POI is touched.
