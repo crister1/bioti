@@ -52,7 +52,7 @@ export interface BacktestNoFillReport {
   sl: number;
   tp1: number;
   tp: number;
-  poiType: "DECISIONAL" | "EXTREME";
+  poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   poiHigh: number;
   poiLow: number;
   ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
@@ -295,7 +295,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Setup = {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
-    poiType: "DECISIONAL" | "EXTREME"; poiHigh: number; poiLow: number;
+    poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN"; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
