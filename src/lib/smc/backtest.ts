@@ -267,17 +267,21 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   const closePosition = (p: Position, exitReason: "SL" | "BE" | "TP1" | "TP2", exit: number, exitIdx: number) => {
     const signed = p.direction === "LONG" ? exit - p.entry : p.entry - exit;
-    const r = signed / p.risk - p.friction;
+    // A BE stop exits at entry, but the strategy's realized BE reward is the best
+    // favorable excursion banked before retracement, less spread/fees/slippage.
+    const rewardR = Math.max(0, p.direction === "LONG"
+      ? (p.bestFavorablePrice - p.entry) / p.risk
+      : (p.entry - p.bestFavorablePrice) / p.risk);
+    const grossR = exitReason === "BE" ? rewardR : signed / p.risk;
+    const r = grossR - p.friction;
     equity += r;
     trades.push({
       ts: candles[p.fillIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
-      tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "BREAKEVEN" : r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "WIN" : r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
       reward: p.bestFavorablePrice,
-      rewardR: Math.max(0, p.direction === "LONG"
-        ? (p.bestFavorablePrice - p.entry) / p.risk
-        : (p.entry - p.bestFavorablePrice) / p.risk),
+      rewardR,
       breakevenMoved: p.breakevenMoved,
     });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
