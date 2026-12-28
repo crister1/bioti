@@ -451,6 +451,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
+  // Compare the same Decisional entry against the matrix-native HTF dealing range.
+  // Backtests supply only HTF candles closed at this setup cutoff, preventing look-ahead.
+  const htfPdRange = views.htf.length >= 30
+    ? measure("htfPdComparison", () => memoized(input, "htfPdComparison", [views.htf], "last500", () => runPDArrayEngine(views.htf.slice(-500))))
+    : undefined;
+  const htfPdQualified = poiTrack !== "DECISIONAL"
+    ? null
+    : htfPdRange && htfPdRange.state.highestHigh > htfPdRange.state.lowestLow
+      ? validFibEntry(entryB, htfPdRange.state.highestHigh, htfPdRange.state.lowestLow, direction)
+      : null;
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
@@ -665,6 +675,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     choch,
     poi,
     poiTrack,
+    htfPdQualified,
     setupModel,
     setupState,
     ltfTrigger,
