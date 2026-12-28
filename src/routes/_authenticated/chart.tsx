@@ -9,7 +9,6 @@ import { historyLimit } from "@/lib/market/history";
 import {
   ALL_MATRICES,
   MATRIX_C,
-  MATRIX_B,
   formatMatrix,
   processSMCStream,
   type BacktestResult,
@@ -48,8 +47,6 @@ function ChartPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
-  const [crossLtf, setCrossLtf] = useState<Candle[]>([]);
-  const [crossHtf, setCrossHtf] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const chartRef = useRef<HTMLDivElement | null>(null);
@@ -76,18 +73,6 @@ function ChartPage() {
       setMtfCandles(mtfRes.candles);
       setHtfCandles(htfRes.candles);
       setSource(res.source);
-      if (matrix.ltf === "M15") {
-        const [m5, h4] = await Promise.all([
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.ltf, limit: historyLimit(MATRIX_B.ltf) } }),
-          fetchOhlcv({ data: { ...base, timeframe: MATRIX_B.htf, limit: historyLimit(MATRIX_B.htf) } }),
-        ]);
-        if (requestId !== refreshSequence.current) return;
-        setCrossLtf(m5.candles);
-        setCrossHtf(h4.candles);
-      } else {
-        setCrossLtf([]);
-        setCrossHtf([]);
-      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -127,21 +112,12 @@ function ChartPage() {
     const ltfClosed = closedUpTo(candles, now) ?? candles;
     const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
     const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
-    const crossLtfClosed = closedUpTo(crossLtf, now) ?? crossLtf;
     return processSMCStream({
       btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
-      crossHierarchy: crossLtfClosed.length >= 60
-        ? {
-            matrix: MATRIX_B,
-            ltfCandles: crossLtfClosed,
-            mtfCandles: mtfClosed,
-            htfCandles: closedUpTo(crossHtf, now) ?? crossHtf,
-          }
-        : undefined,
     });
-  }, [candles, mtfCandles, htfCandles, crossLtf, crossHtf, symbol, matrix, mode, btcCtx]);
+  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
 
   // Render lightweight-chart
   useEffect(() => {
@@ -216,8 +192,6 @@ function ChartPage() {
       candles,
       mtfCandles,
       htfCandles,
-      crossLtfCandles: crossLtf,
-      crossHtfCandles: crossHtf,
       assetType: asset.type,
       btc: btcCtx,
     };
