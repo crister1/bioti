@@ -129,7 +129,11 @@ export function mergeIntoLedger(
       : `NO_FILL:${report.ts}:${report.direction}:${report.entry}:${report.noFillReason}`;
     reportById.set(id, report);
   }
-  const reports = [...reportById.values()].sort((a, b) => a.ts - b.ts).slice(-MAX_TRADES);
+  const reports = [...reportById.values()].sort((a, b) => {
+    const aTs = a.status === "FILLED" ? a.trade.ts : a.ts;
+    const bTs = b.status === "FILLED" ? b.trade.ts : b.ts;
+    return aTs - bTs;
+  }).slice(-MAX_TRADES);
   const ledger: CachedLedger = {
     key,
     trades,
