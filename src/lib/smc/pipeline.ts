@@ -324,11 +324,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let extremePdHigh = extremePd?.state.highestHigh ?? 0;
   let extremePdLow = extremePd?.state.lowestLow ?? 0;
   const extremeProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
-const extremePd = measure("extremePoiPd", () =>
-    memoized(input, "extremePoiPd", [extremeSrc], "full-extreme-history", () => runPDArrayEngine(extremeSrc)));
-  let extremePdHigh = extremePd?.state.highestHigh ?? 0;
-  let extremePdLow = extremePd?.state.lowestLow ?? 0;
-  const extremeProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
   // The validated protected level IS the directional origin of this dealing range.
   // Do not widen it with Math.min/Math.max: that can silently substitute an older,
   // unrelated structural extreme and flip a POI across equilibrium.
