@@ -14,7 +14,7 @@ export interface BacktestTrade {
   tp1: number;
   tp: number;
   exit: number;
-  outcome: "WIN" | "LOSS";
+  outcome: "WIN" | "LOSS" | "BREAKEVEN";
   /** Which level actually resolved the trade. */
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
@@ -208,6 +208,15 @@ export function evaluatePositionCandle(
   return null;
 }
 
+/** Arm breakeven once +1R is reached, but never on a candle that already touched TP1. */
+export function shouldMoveStopToBreakeven(
+  candle: Candle, direction: "LONG" | "SHORT", entry: number, risk: number, tp1: number,
+): boolean {
+  const reachedOneR = direction === "LONG" ? candle.high >= entry + risk : candle.low <= entry - risk;
+  const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+  return reachedOneR && !tp1Print;
+}
+
 export function runBacktest(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   const profiling = opts.profile === true;
@@ -250,7 +259,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     equity += r;
     trades.push({
       ts: candles[p.fillIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
-      tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "BREAKEVEN" : r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
     });
