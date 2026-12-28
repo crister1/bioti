@@ -138,10 +138,9 @@ export interface ProcessInput {
    */
   forcedDirection?: Direction;
   /**
-   * Live cards hide a qualified setup once price has walked more than 3x ATR away from the
-   * OB mean — it is no longer actionable on screen. A historical sweep must NOT apply that
-   * filter: it verifies reachability directly by requiring the OB mean to be traded through
-   * inside the fill window. Set false from the backtester only.
+   * Require price to remain within 3x ATR of the OB mean. Both live analysis and backtests
+   * use this executable-reach gate so historical setups cannot be created far from entry.
+   * The backtester separately evaluates the first eligible candle and subsequent limit fills.
    */
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
