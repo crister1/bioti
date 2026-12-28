@@ -35,8 +35,6 @@ export interface BacktestTrade {
   breakevenMoved: boolean;
   /** Which OB setup model produced the entry. */
   setupModel: BacktestSetupModel;
-  /** Which POI track produced the setup. */
-  setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   poiHigh: number;
   poiLow: number;
@@ -56,6 +54,8 @@ export interface BacktestNoFillReport {
   sl: number;
   tp1: number;
   tp: number;
+  /** Which OB setup model produced this no-fill setup. */
+  setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   poiHigh: number;
   poiLow: number;
@@ -243,6 +243,18 @@ export function evaluatePendingOrderCandle(
   return "PENDING";
 }
 
+/**
+ * Return the nearest traded edge of a candle that did not overlap the OB entry.
+ * This handles both ordinary approaches and gap/overshoot candles without falsely
+ * recording a fill. A candle spanning entry is deliberately excluded.
+ */
+export function closestNonTouchingPrice(candle: Candle, entry: number): number | null {
+  if (candle.low <= entry && candle.high >= entry) return null;
+  if (candle.high < entry) return candle.high;
+  if (candle.low > entry) return candle.low;
+  return null;
+}
+
 /** Resolve one candle for an open position; SL wins ambiguous OHLC candles. */
 export function evaluatePositionCandle(
   candle: Candle, direction: "LONG" | "SHORT", sl: number, tp1: number, tp2: number, fastTF: boolean,
@@ -400,13 +412,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
       const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
-      // Record the closest non-fill approach to the OB mean after confirmation. The fill
-      // candle itself is excluded because it touched the entry. For LONGs price approaches
-      // from above (lowest low); for SHORTs it approaches from below (highest high).
+      // Record the nearest edge of every candle that did not touch the OB mean,
+      // including the candle that invalidates the pending order.
       if (decision !== "FILLED") {
-        const candidate = p.direction === "LONG" ? candle.low : candle.high;
-        const distance = Math.abs(candidate - p.entry);
-        if ((p.direction === "LONG" && candidate > p.entry) || (p.direction === "SHORT" && candidate < p.entry)) {
+        const candidate = closestNonTouchingPrice(candle, p.entry);
+        if (candidate != null) {
+          const distance = Math.abs(candidate - p.entry);
           if (p.closestMissDistance == null || distance < p.closestMissDistance) {
             p.closestMissPrice = candidate;
             p.closestMissDistance = distance;
@@ -505,6 +516,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
+    const firstMissPrice = firstDecision === "FILLED" ? null : closestNonTouchingPrice(candle, setup.entry);
+    if (firstMissPrice != null) {
+      setup.closestMissPrice = firstMissPrice;
+      setup.closestMissDistance = Math.abs(firstMissPrice - setup.entry);
+      setup.closestMissTs = candle.ts;
+    }
     if (firstDecision === "FILLED") {
       const position: Position = {
         ...setup, fillIdx: i, tp1Touched: false, activeSl: setup.sl,
@@ -522,14 +539,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       tp2BeforeEntry++;
       recordNoFill(setup, firstDecision);
     } else {
-      // The signal candle is the first post-confirmation candle and is also eligible for
-      // closest-miss reporting when it does not touch the OB mean.
-      const candidate = setup.direction === "LONG" ? candle.low : candle.high;
-      if ((setup.direction === "LONG" && candidate > setup.entry) || (setup.direction === "SHORT" && candidate < setup.entry)) {
-        setup.closestMissPrice = candidate;
-        setup.closestMissDistance = Math.abs(candidate - setup.entry);
-        setup.closestMissTs = candle.ts;
-      }
       pending.push(setup);
     }
   }
