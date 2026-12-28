@@ -1,6 +1,7 @@
 // BIÓTI — Headless Premium/Discount Array Matrix engine.
 // Pure, isolated, side-effect-free. Does not touch existing engine modules.
 import type { Candle } from "./types";
+import { fibRatio } from "./fib";
 
 export type PDArrayType = "Breaker" | "Mitigation" | "OrderBlock" | "FVG" | "VolumeGap" | "Cluster";
 
@@ -214,7 +215,7 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
     : structuralLow;
   const span = H - L;
   const eq = r((H + L) / 2);
-  const fib = span > eps ? Math.min(1.5, Math.max(-0.5, (last.close - L) / span)) : 0.5;
+  const fib = span > eps ? Math.min(1.5, Math.max(-0.5, fibRatio(last.close, H, L))) : 0.5;
   const fibR = roundTo(fib, 6);
   const cond: DealingRangeState["marketCondition"] =
     Math.abs(fibR - 0.5) <= eqTol ? "EQUILIBRIUM" : fibR > 0.5 ? "PREMIUM" : "DISCOUNT";
