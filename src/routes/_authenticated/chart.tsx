@@ -233,7 +233,7 @@ function ChartPage() {
       mergeIntoLedger(currentKey, result, coverage);
       const l = loadLedger(currentKey);
       setCumulative(
-        l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+        l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups, reports: l.reports }) : null,
       );
       setCumulativeAt(l?.updatedAt ?? 0);
     } catch (e) {
@@ -258,6 +258,7 @@ function ChartPage() {
   const sweptCandles = candles.length;
   const evaluatedCandles = Math.max(0, sweptCandles - 5);
   const evaluatedLabel = `${sweptCandles} provider-native bars loaded · ${evaluatedCandles} cutoffs evaluated · up to 30 days`;
+  const tradeReports = backtest?.reports ?? cumulative?.reports ?? [];
 
   return (
     <AppShell title="Chart" subtitle={source ? `Live via ${source.toUpperCase()}` : "Live OHLCV + backtest"}>
