@@ -39,6 +39,12 @@ export interface PDEngineOptions {
   atrPeriod?: number; // default 14
   equilibriumTolerance?: number; // fib-space band treated as EQ (default 1e-4)
   oteLevel?: number; // deep zone threshold (default 0.79 / 0.21)
+  /** Explicit directional dealing range. When supplied, this range is authoritative. */
+  dealingRange?: {
+    protectedLevel: number;
+    externalRange: number;
+    direction: "LONG" | "SHORT";
+  };
 }
 
 export interface PDEngineResult {
@@ -188,8 +194,24 @@ export function runPDArrayEngine(input: Candle[], opts: PDEngineOptions = {}): P
     if (candles[j].high > candles[hiIdx].high) hiIdx = j;
     if (candles[j].low < candles[loIdx].low) loIdx = j;
   }
-  const H = anchorHigh?.price ?? candles[hiIdx].high;
-  const L = anchorLow?.price ?? candles[loIdx].low;
+  const structuralHigh = anchorHigh?.price ?? candles[hiIdx].high;
+  const structuralLow = anchorLow?.price ?? candles[loIdx].low;
+  const explicitRange = opts.dealingRange;
+  if (explicitRange && (
+    !Number.isFinite(explicitRange.protectedLevel) ||
+    !Number.isFinite(explicitRange.externalRange) ||
+    (explicitRange.direction === "LONG"
+      ? explicitRange.externalRange <= explicitRange.protectedLevel
+      : explicitRange.externalRange >= explicitRange.protectedLevel)
+  )) return null;
+  // Directional institutional range: protected level is the origin and the external
+  // range boundary (the exact TP2 price) is the opposing endpoint.
+  const H = explicitRange
+    ? (explicitRange.direction === "LONG" ? explicitRange.externalRange : explicitRange.protectedLevel)
+    : structuralHigh;
+  const L = explicitRange
+    ? (explicitRange.direction === "LONG" ? explicitRange.protectedLevel : explicitRange.externalRange)
+    : structuralLow;
   const span = H - L;
   const eq = r((H + L) / 2);
   const fib = span > eps ? Math.min(1.5, Math.max(-0.5, (last.close - L) / span)) : 0.5;
