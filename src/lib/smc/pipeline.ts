@@ -456,28 +456,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
   const unsweptCount = unsweptBeyond.length;
 
-  // ---- Premium / discount: HTF dealing range, using the complete available HTF history ----
-  const fibSource = views.htf;
-  const pd = measure("pdArrayEngine", () =>
-    memoized(input, "pdArrayEngine", [fibSource], "full-history", () => runPDArrayEngine(fibSource)));
-  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
-    && pd.state.highestHigh > pd.state.lowestLow;
-  const macroHigh = pdOk ? pd!.state.highestHigh : Math.max(...fibSource.map((c) => c.high));
-  const macroLow = pdOk ? pd!.state.lowestLow : Math.min(...fibSource.map((c) => c.low));
-  // All execution tracks use the same matrix HTF dealing range; no MTF/LTF fallback or
-  // local-leg override is allowed to silently change the general premium/discount calculation.
-  let swingHigh = macroHigh;
-  let swingLow = macroLow;
-  let pdSource = "HTF dealing range";
+  // ---- Premium / discount: measure the active dealing leg from the HTF protected
+  // level to the same external-range boundary used as TP2. This keeps Fib, TP2 and
+  // the displayed range geometrically consistent instead of mixing a full-history
+  // PD-engine range with a separately selected swing target.
   const htfProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
-  if (htfProtected != null && Number.isFinite(htfProtected)) {
-    if (direction === "LONG" && htfProtected < macroHigh) swingLow = Math.min(macroLow, htfProtected);
-    if (direction === "SHORT" && htfProtected > macroLow) swingHigh = Math.max(macroHigh, htfProtected);
-    pdSource = "HTF protected range";
-  }
-  const fibVal = fibLevel(entryB, swingHigh, swingLow);
+  const fibRangeValid = htfProtected != null && Number.isFinite(htfProtected)
+    && Number.isFinite(tp2)
+    && (direction === "LONG" ? tp2 > htfProtected : tp2 < htfProtected);
+  const swingHigh = fibRangeValid
+    ? (direction === "LONG" ? tp2 : htfProtected!)
+    : 0;
+  const swingLow = fibRangeValid
+    ? (direction === "LONG" ? htfProtected! : tp2)
+    : 0;
+  const pdSource = fibRangeValid ? "HTF protected level → external TP2 range" : "HTF protected/external range unavailable";
+  const fibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
   const zone = fibZone(fibVal);
-  const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
+  const fibValid = fibRangeValid && validFibEntry(entryB, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
   // can show why a Decisional MTF setup was accepted or rejected.
