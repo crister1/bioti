@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluatePendingOrderCandle, evaluatePositionCandle, shouldMoveStopToBreakeven } from "./backtest";
+import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
@@ -17,6 +17,12 @@ describe("backtest execution lifecycle", () => {
     expect(evaluatePendingOrderCandle(tp1BeforeEntry, "LONG", 100, 90, 105, 110, true)).toBe("PENDING");
     expect(evaluatePendingOrderCandle(tp1BeforeEntry, "LONG", 100, 90, 105, 110, false)).toBe("PENDING");
     expect(evaluatePendingOrderCandle(candle(3, 94, 99), "SHORT", 100, 110, 95, 90, true)).toBe("PENDING");
+  });
+
+  it("records the nearest edge of a candle that misses the OB entry, including gap-through candles", () => {
+    expect(closestNonTouchingPrice(candle(1, 102, 105), 100)).toBe(102);
+    expect(closestNonTouchingPrice(candle(2, 95, 98), 100)).toBe(98);
+    expect(closestNonTouchingPrice(candle(3, 98, 102), 100)).toBeNull();
   });
 
   it("classifies SL before entry as an unfilled order, not a trade loss", () => {
