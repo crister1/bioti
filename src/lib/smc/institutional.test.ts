@@ -53,8 +53,6 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedLow?.price).toBe(98.5);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
   });
-});
-
   it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
     const c: Candle[] = [
       mk(0, 105, 108, 103, 106),
@@ -77,6 +75,8 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedHigh?.price).toBe(110);
     expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
   });
+});
+
 
 describe("3-Bar SCOB sequence", () => {
   const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
