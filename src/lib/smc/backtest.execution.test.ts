@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluatePendingOrderCandle, evaluatePositionCandle } from "./backtest";
+import { evaluatePendingOrderCandle, evaluatePositionCandle, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
