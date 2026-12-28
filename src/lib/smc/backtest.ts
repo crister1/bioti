@@ -12,6 +12,16 @@ export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID"
 export function resolveHtfPdReportResult(
   _poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
   qualified: boolean | null,
+  outcome: "WIN" | "LOSS",
+): "WIN" | "LOSS" | "NOT QUALIFIED" | "N/A";
+export function resolveHtfPdReportResult(
+  _poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
+  qualified: boolean | null,
+  outcome?: undefined,
+): "NO FILL" | "NOT QUALIFIED" | "N/A";
+export function resolveHtfPdReportResult(
+  _poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
+  qualified: boolean | null,
   outcome?: "WIN" | "LOSS",
 ): "WIN" | "LOSS" | "NO FILL" | "NOT QUALIFIED" | "N/A" {
   if (qualified == null) return "N/A";
@@ -404,7 +414,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   // Each candle advances every pending order and every open position independently.
   // There is no one-position lock, no pending-order expiry, and no holding-time expiry.
-  for (let i = window ?? 1; i < candles.length; i += step) {
+  for (let i = window ?? 2; i < candles.length; i += step) {
     const candle = candles[i];
     if (profiling) profile.loopIterations++;
 
@@ -529,7 +539,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
     const chochPresent = res.choch.valid;
-    const scobPresent = res.scob.phase === "PRE_ENTRY" || res.scob.phase === "TRIGGERED";
+    const scobPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
     const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : scobPresent ? "SCOB" : "NONE";
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
@@ -596,7 +606,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   return {
     ...(profiling ? { diagnostics: profile } : {}),
     trades,
-    reports: reports.sort((a, b) => a.ts - b.ts),
+    reports: reports.sort((a, b) => {
+      const aTs = a.status === "FILLED" ? a.trade.ts : a.ts;
+      const bTs = b.status === "FILLED" ? b.trade.ts : b.ts;
+      return aTs - bTs;
+    }),
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
