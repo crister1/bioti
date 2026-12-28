@@ -168,9 +168,13 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
     }
     const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
     if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
+    const anchor = intact.reduce((a, b) => (b.index > a.index ? b : a));
     out.engineered = out.engineered.filter((e) => e !== anchor);
-    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
+    return {
+      ...anchor,
+      tag: side === "LOW" ? "SECONDARY_PROTECTED_LOW" : "SECONDARY_PROTECTED_HIGH",
+      idmTarget: false,
+    } as StructuralLevel;
   };
 
   out.protectedLow = evalSide("LOW");
