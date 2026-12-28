@@ -396,6 +396,8 @@ function ChartPage() {
                           <span className="text-muted-foreground">{new Date(item.ts).toLocaleString()}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                          <span className="text-muted-foreground">OB setup used</span>
+                          <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
                           <span className="text-right font-medium">{item.poiType}</span>
                           <span className="text-muted-foreground">POI zone (high / low)</span>
