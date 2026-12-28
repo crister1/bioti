@@ -9,6 +9,7 @@
  */
 import type { Candle } from "./types";
 import { runPDArrayEngine } from "./pdArrayEngine";
+import { fibLevel } from "./fib";
 
 export type Direction = "LONG" | "SHORT";
 export type DirectionalVector = 1 | -1 | 0;
@@ -57,8 +58,7 @@ const RVOL_DECOUPLE = 2.0;
 export function btcFibLevel(s: BTCMacroState): number {
   const range = s.dealingRangeHigh - s.dealingRangeLow;
   if (!Number.isFinite(range) || Math.abs(range) <= EPS * Math.max(1, Math.abs(s.dealingRangeHigh))) return 0.5;
-  const f = (s.currentPrice - s.dealingRangeLow) / range;
-  return Math.min(1, Math.max(0, f));
+  return fibLevel(s.currentPrice, s.dealingRangeHigh, s.dealingRangeLow);
 }
 
 export function classifyZone(fib: number): BTCZone {
