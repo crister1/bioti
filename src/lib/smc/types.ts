@@ -147,6 +147,8 @@ export interface AnalysisResult {
   hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
+  /** HTF premium/discount eligibility for a Decisional POI, evaluated on closed HTF candles at this setup cutoff. */
+  htfPdQualified?: boolean | null;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
   setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
