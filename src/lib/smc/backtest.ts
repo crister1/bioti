@@ -6,13 +6,15 @@ import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
 
-/** Classify the counterfactual HTF-PD gate without changing the actual MTF-PD execution. */
+/** Classify the Extreme POI PD gate applied to the MTF Decisional POI.
+ * The result is independent of which POI track ultimately supplied the executed setup.
+ */
 export function resolveHtfPdReportResult(
-  poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
+  _poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
   qualified: boolean | null,
   outcome?: "WIN" | "LOSS",
 ): "WIN" | "LOSS" | "NO FILL" | "NOT QUALIFIED" | "N/A" {
-  if (poiType !== "DECISIONAL" || qualified == null) return "N/A";
+  if (qualified == null) return "N/A";
   if (!qualified) return "NOT QUALIFIED";
   return outcome ?? "NO FILL";
 }
