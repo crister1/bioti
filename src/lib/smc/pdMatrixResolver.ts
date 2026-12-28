@@ -1,6 +1,4 @@
-// Headless dealing-range resolver for the Model 1 + Matrix D hierarchy.
-// Default anchor = the matrix MTF external range; 80%/20% extreme of the matrix HTF range
-// switches the anchor to the HTF (A → 15m, B → 1H, C → 4H, D → 1D).
+// Headless dealing-range resolver. All matrix PD calculations use the matrix HTF.
 import type { Candle } from "./types";
 import { runPDArrayEngine, type PDEngineResult } from "./pdArrayEngine";
 
@@ -15,12 +13,12 @@ export interface MatrixResolution {
   isOverridden: boolean;
 }
 
-/** Native MTF (default anchor) and HTF (80/20 override anchor) per matrix. */
+/** Matrix HTF is the sole source for PD arrays and dealing-range resolution. */
 export const MATRIX_PD_TFS: Record<MatrixType, { base: string; override: string }> = {
-  A: { base: "M5", override: "M15" },
-  B: { base: "M15", override: "1H" },
-  C: { base: "1H", override: "4H" },
-  D: { base: "4H", override: "1D" },
+  A: { base: "M30", override: "M30" },
+  B: { base: "1H", override: "1H" },
+  C: { base: "4H", override: "4H" },
+  D: { base: "1D", override: "1D" },
 };
 
 const valid = (s?: SwingPoints): s is SwingPoints =>
@@ -38,15 +36,8 @@ export function resolveActiveMatrixPDArray(
 ): MatrixResolution | null {
   const { base, override } = MATRIX_PD_TFS[matrix];
   let activeTimeframe = base;
-  let isOverridden = false;
-  const o = swings[override];
-  if (valid(o) && Number.isFinite(currentPrice) && inExtreme(currentPrice, o)) {
-    activeTimeframe = override;
-    isOverridden = true;
-  }
-  let a = swings[activeTimeframe];
-  // Thin MTF history: fall back to the HTF range rather than dropping the dealing range.
-  if (!valid(a) && valid(o)) { a = o; activeTimeframe = override; isOverridden = true; }
+  const isOverridden = false;
+  const a = swings[base];
   if (!valid(a)) return null;
   return {
     matrix, activeTimeframe, externalHigh: a.high, externalLow: a.low,
@@ -54,7 +45,7 @@ export function resolveActiveMatrixPDArray(
   };
 }
 
-/** Runs the PD engine on the matrix-native MTF/HTF candles and resolves the active anchor. */
+/** Runs the PD engine exclusively on the matrix HTF candles and resolves the active anchor. */
 export function resolveMatrixPD(
   matrix: MatrixType,
   currentPrice: number,
@@ -64,7 +55,7 @@ export function resolveMatrixPD(
   const results: Record<string, PDEngineResult | null> = {};
   const swings: Record<string, SwingPoints | undefined> = {};
   const { base, override } = MATRIX_PD_TFS[matrix];
-  for (const tf of [base, override]) {
+  for (const tf of [base]) {
     const c = tfCandles[tf];
     if (!c || c.length < 30) continue;
     const r = resolvePD ? resolvePD(c, c) : runPDArrayEngine(c);
@@ -88,8 +79,5 @@ export function getChecklistTargetTimeframe(
   price: number,
   htfPremiumDiscountData: { htfRange?: Range },
 ): ChecklistTimeframe {
-  const { base, override } = MATRIX_PD_TFS[matrixType];
-  const r = htfPremiumDiscountData.htfRange;
-  if (!valid(r) || !Number.isFinite(price)) return base;
-  return inExtreme(price, r) ? override : base;
+  return MATRIX_PD_TFS[matrixType].base;
 }
