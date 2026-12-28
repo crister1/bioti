@@ -145,8 +145,6 @@ export interface AnalysisResult {
   tradeStatus: TradeStatus;
   choch: CHoCHResult;
   poi: POI;
-  /** Set when the M15 hierarchy setup was replaced by the opposing M5 hierarchy setup. */
-  hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Extreme POI premium/discount eligibility of the MTF Decisional POI, evaluated on closed native Extreme-hierarchy candles at this setup cutoff. */
