@@ -6,6 +6,17 @@ import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
 
+/** Classify the counterfactual HTF-PD gate without changing the actual MTF-PD execution. */
+export function resolveHtfPdReportResult(
+  poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
+  qualified: boolean | null,
+  outcome?: "WIN" | "LOSS",
+): "WIN" | "LOSS" | "NO FILL" | "NOT QUALIFIED" | "N/A" {
+  if (poiType !== "DECISIONAL" || qualified == null) return "N/A";
+  if (!qualified) return "NOT QUALIFIED";
+  return outcome ?? "NO FILL";
+}
+
 export interface BacktestTrade {
   ts: number;
   direction: "LONG" | "SHORT";
@@ -328,7 +339,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
       sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
-      htfPdResult: p.poiType !== "DECISIONAL" ? "N/A" : p.htfPdQualified === true ? "NO FILL" : p.htfPdQualified === false ? "NOT QUALIFIED" : "N/A",
+      htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs, noFillReason: reason,
@@ -355,7 +366,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       breakevenMoved: p.breakevenMoved,
       setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
-      htfPdResult: p.poiType !== "DECISIONAL" ? "N/A" : p.htfPdQualified === true ? (r > 0 ? "WIN" : "LOSS") : p.htfPdQualified === false ? "NOT QUALIFIED" : "N/A",
+      htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
