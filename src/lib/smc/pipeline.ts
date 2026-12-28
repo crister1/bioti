@@ -279,7 +279,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap, (source, window) => memoized(input, "pdArrayEngine", [source], "last500", () => runPDArrayEngine(window))));
+  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap, (source, window) => memoized(input, "pdArrayEngine", [source], "full-history", () => runPDArrayEngine(window))));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
     const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "full-history", () => runPDArrayEngine(c)));
