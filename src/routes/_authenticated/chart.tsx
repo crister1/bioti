@@ -387,13 +387,14 @@ function ChartPage() {
                   ) : tradeReports.map((report, index) => {
                     const filled = report.status === "FILLED";
                     const item = filled ? report.trade : report;
+                    const reportTs = filled ? report.trade.ts : report.ts;
                     return (
-                      <article key={`${item.ts}-${item.direction}-${index}`} className="rounded-md border border-border p-2 text-[11px]">
+                      <article key={`${reportTs}-${item.direction}-${index}`} className="rounded-md border border-border p-2 text-[11px]">
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <span className="font-semibold">
-                            #{index + 1} · {item.direction} · {filled ? item.outcome : "NO FILL"}
+                            #{index + 1} · {item.direction} · {filled ? report.trade.outcome : "NO FILL"}
                           </span>
-                          <span className="text-muted-foreground">{new Date(item.ts).toLocaleString()}</span>
+                          <span className="text-muted-foreground">{new Date(reportTs).toLocaleString()}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                           <span className="text-muted-foreground">OB setup used</span>
@@ -419,12 +420,12 @@ function ChartPage() {
                           {filled ? (
                             <>
                               <span className="text-muted-foreground">Exit / reason / net R</span>
-                              <span className="text-right font-mono">{item.exit.toPrecision(8)} · {item.exitReason} · {item.r.toFixed(2)}R</span>
+                              <span className="text-right font-mono">{report.status === "FILLED" ? `${report.trade.exit.toPrecision(8)} · ${report.trade.exitReason} · ${report.trade.r.toFixed(2)}R` : ""}</span>
                             </>
                           ) : (
                             <>
                               <span className="text-muted-foreground">No-fill reason</span>
-                              <span className="text-right font-medium">{item.noFillReason}</span>
+                              <span className="text-right font-medium">{report.status === "NO_FILL" ? report.noFillReason : ""}</span>
                             </>
                           )}
                         </div>
