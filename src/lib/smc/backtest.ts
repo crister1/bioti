@@ -179,6 +179,20 @@ export interface ResolvedExecution {
   tp1Touched: boolean;
 }
 
+/** Return the first candle that trades through a resting limit before its stop invalidates. */
+export function findLimitFill(
+  candles: Candle[], startIdx: number, fillWindow: number,
+  direction: "LONG" | "SHORT", entry: number, sl: number,
+): number {
+  const end = Math.min(startIdx + fillWindow, candles.length);
+  for (let j = startIdx; j < end; j++) {
+    const candle = candles[j];
+    if (candle.low <= entry && candle.high >= entry) return j;
+    if (direction === "LONG" ? candle.low <= sl : candle.high >= sl) return -1;
+  }
+  return -1;
+}
+
 /** Resolve a filled position within its holding window without assuming intrabar order. */
 export function resolveFilledExecution(
   candles: Candle[], fillIdx: number, holdWindow: number,
@@ -355,18 +369,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
     // ---- Limit fill: the OB mean must actually be traded through ----------
-    let fillIdx = -1;
-    const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    const fric = frictionR(entry, risk, spread);
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
-    for (let j = i; j < Math.min(i + fillLimit, candles.length); j++) {
-      const c = candles[j];
-      if (profiling) profile.fillCandlesScanned++;
-      if (c.low <= entry && c.high >= entry) { fillIdx = j; break; }
-      // A stop before entry means the order never filled; a target run is also not a trade.
-      if (dir === "LONG" ? c.low <= sl : c.high >= sl) break;
-    }
+    if (profiling) profile.fillCandlesScanned += Math.min(fillLimit, candles.length - i);
+    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl);
     if (fillIdx < 0) { noFill++; continue; }
 
     const resolved = resolveFilledExecution(candles, fillIdx, holdWindow, dir, sl, tp1, tp, fastTF);
