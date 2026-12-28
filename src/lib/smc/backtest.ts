@@ -1,4 +1,4 @@
-import type { Candle, Mode, TimeframeMatrix } from "./types";
+import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
@@ -71,6 +71,10 @@ export interface BacktestTrade {
   rewardR: number;
   /** True when the original stop was moved to entry after reaching +1R. */
   breakevenMoved: boolean;
+  /** Full checklist confluence score captured when this setup was generated. */
+  confluenceScore: number;
+  /** Per-module points captured at signal time; never recalculated at trade exit. */
+  confluenceModules: ConfluenceModule[];
   /** Which OB setup model produced the entry. */
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
@@ -95,6 +99,10 @@ export interface BacktestNoFillReport {
   sl: number;
   tp1: number;
   tp: number;
+  /** Full checklist confluence score captured when this setup was generated. */
+  confluenceScore: number;
+  /** Per-module points captured at signal time. */
+  confluenceModules: ConfluenceModule[];
   /** Which OB setup model produced this no-fill setup. */
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
@@ -358,6 +366,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
     htfPdQualified: boolean | null; extremePoiFibPercent: number | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+    confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
@@ -366,7 +375,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"]) => {
     reports.push({
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
-      sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType,
+      sl: p.sl, tp1: p.tp1, tp: p.tp, confluenceScore: p.confluenceScore,
+      confluenceModules: p.confluenceModules, setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
       extremePoiFibPercent: p.extremePoiFibPercent,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
@@ -394,6 +404,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       reward: p.bestFavorablePrice,
       rewardR,
       breakevenMoved: p.breakevenMoved,
+      confluenceScore: p.confluenceScore, confluenceModules: p.confluenceModules,
       setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
       extremePoiFibPercent: p.extremePoiFibPercent,
@@ -568,6 +579,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       extremePoiFibPercent: res.extremePoiFibPercent ?? null,
       poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
+      confluenceScore: res.confluence.total,
+      confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
     // The signal is calculated from candles ending at i-1, so this order becomes active
