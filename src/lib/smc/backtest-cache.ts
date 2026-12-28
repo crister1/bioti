@@ -19,6 +19,8 @@ export interface CachedLedger {
   reports?: BacktestReport[];
   filteredSetups: number;
   noFillSetups: number;
+  slBeforeEntry?: number;
+  tp2BeforeEntry?: number;
   updatedAt: number;
   /** Oldest and newest candle timestamp ever swept for this key. */
   coveredFrom: number;
@@ -55,6 +57,8 @@ export function statsFromTrades(
   extras: {
     filteredSetups: number;
     noFillSetups: number;
+    slBeforeEntry?: number;
+    tp2BeforeEntry?: number;
     reports?: BacktestReport[];
     signalsScored?: number;
     qualifiedSignals?: number;
@@ -82,6 +86,8 @@ export function statsFromTrades(
     qualifiedSignals: extras.qualifiedSignals ?? sorted.length,
     filteredSetups: extras.filteredSetups,
     noFillSetups: extras.noFillSetups,
+    slBeforeEntry: extras.slBeforeEntry ?? 0,
+    tp2BeforeEntry: extras.tp2BeforeEntry ?? 0,
     slHits: sorted.filter((t) => t.exitReason === "SL").length,
     tp1Hits: sorted.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: sorted.filter((t) => t.tp1Touched).length,
@@ -131,6 +137,8 @@ export function mergeIntoLedger(
     // Skipped-setup counters only accumulate for genuinely new ground.
     filteredSetups: (prev?.filteredSetups ?? 0) + (added > 0 ? run.filteredSetups : 0),
     noFillSetups: (prev?.noFillSetups ?? 0) + (added > 0 ? run.noFillSetups : 0),
+    slBeforeEntry: (prev?.slBeforeEntry ?? 0) + (added > 0 ? run.slBeforeEntry : 0),
+    tp2BeforeEntry: (prev?.tp2BeforeEntry ?? 0) + (added > 0 ? run.tp2BeforeEntry : 0),
     updatedAt: Date.now(),
     coveredFrom: Math.min(prev?.coveredFrom || coverage.from, coverage.from),
     coveredTo: Math.max(prev?.coveredTo ?? 0, coverage.to),
@@ -146,6 +154,8 @@ export function mergeIntoLedger(
     cumulative: statsFromTrades(trades, {
       filteredSetups: ledger.filteredSetups,
       noFillSetups: ledger.noFillSetups,
+      slBeforeEntry: ledger.slBeforeEntry,
+      tp2BeforeEntry: ledger.tp2BeforeEntry,
       reports: ledger.reports,
     }),
     ledger,
