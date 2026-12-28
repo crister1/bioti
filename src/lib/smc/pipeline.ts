@@ -279,7 +279,34 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  const matrixPd = measure("matrixPD", () => resolveMatrixPD(matrix.name, last.close, tfMap, (source, window) => memoized(input, "pdArrayEngine", [source], "full-history", () => runPDArrayEngine(window))));
+  // Canonical matrix-native dealing range: validated protected level to the
+  // opposing confirmed external swing. All PD consumers below use this same range.
+  const canonicalLevels = measure("protectedLevels", () =>
+    memoized(input, "protectedLevels", [views.htf], "canonical-htf", () => validateProtectedLevels(views.htf)));
+  const canonicalProtected = direction === "LONG"
+    ? canonicalLevels.protectedLow
+    : canonicalLevels.protectedHigh;
+  const canonicalSwings = findSwings(views.htf);
+  const canonicalOpposing = direction === "LONG"
+    ? canonicalSwings.highs
+        .filter((i) => i > (canonicalProtected?.index ?? Infinity))
+        .map((i) => views.htf[i].high)
+        .filter((v) => Number.isFinite(v) && v > (canonicalProtected?.price ?? Infinity))
+        .reduce((a, b) => Math.max(a, b), -Infinity)
+    : canonicalSwings.lows
+        .filter((i) => i > (canonicalProtected?.index ?? Infinity))
+        .map((i) => views.htf[i].low)
+        .filter((v) => Number.isFinite(v) && v < (canonicalProtected?.price ?? -Infinity))
+        .reduce((a, b) => Math.min(a, b), Infinity);
+  const canonicalRange = canonicalProtected && Number.isFinite(canonicalOpposing)
+    ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
+    : undefined;
+  const matrixPd = measure("matrixPD", () => resolveMatrixPD(
+    matrix.name, last.close, tfMap,
+    (source, window) => memoized(input, "pdArrayEngine", [source],
+      `canonical|${canonicalRange?.protectedLevel ?? "missing"}|${canonicalRange?.externalRange ?? "missing"}|${direction}`,
+      () => canonicalRange ? runPDArrayEngine(window, { dealingRange: canonicalRange }) : null),
+  ));
   const extRange = (c?: Candle[]) => {
     if (!c || c.length < 30) return undefined;
     const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "full-history", () => runPDArrayEngine(c)));
@@ -314,26 +341,21 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
   const decLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [views.mtf], "", () => validateProtectedLevels(views.mtf)));
-  const extLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [extremeSrc], "", () => validateProtectedLevels(extremeSrc)));
+  // Execution POI diagnostics remain available; all PD decisions use canonical HTF levels.
+  const extLevels = canonicalLevels;
 
   // Extreme POI PD is the directional gate for the MTF Decisional POI.
   // Build the range from the Extreme POI's native hierarchy, anchored to its protected
   // external level where available; then test the MTF Decisional POI midpoint inside it.
+  const extremeProtected = canonicalRange?.protectedLevel;
   const extremePd = measure("extremePoiPd", () =>
-    memoized(input, "extremePoiPd", [extremeSrc], "full-extreme-history", () => runPDArrayEngine(extremeSrc)));
-  let extremePdHigh = extremePd?.state.highestHigh ?? 0;
-  let extremePdLow = extremePd?.state.lowestLow ?? 0;
-  const extremeProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
-  // The validated protected level IS the directional origin of this dealing range.
-  // Do not widen it with Math.min/Math.max: that can silently substitute an older,
-  // unrelated structural extreme and flip a POI across equilibrium.
-  if (extremeProtected != null && Number.isFinite(extremeProtected) && extremePdHigh > extremePdLow) {
-    if (direction === "LONG") extremePdLow = extremeProtected;
-    else extremePdHigh = extremeProtected;
-  }
-  const extremePdRangeValid = extremePdHigh > extremePdLow &&
-    Number.isFinite(extremePdHigh) && Number.isFinite(extremePdLow) &&
-    extremeProtected != null && Number.isFinite(extremeProtected);
+    memoized(input, "extremePoiPd", [views.htf],
+      `canonical|${canonicalRange?.protectedLevel ?? "missing"}|${canonicalRange?.externalRange ?? "missing"}|${direction}`,
+      () => canonicalRange ? runPDArrayEngine(views.htf, { dealingRange: canonicalRange }) : null));
+  const extremePdHigh = extremePd?.state.highestHigh ?? 0;
+  const extremePdLow = extremePd?.state.lowestLow ?? 0;
+  const extremePdRangeValid = !!canonicalRange && extremePdHigh > extremePdLow &&
+    Number.isFinite(extremePdHigh) && Number.isFinite(extremePdLow);
   const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid
     ? fibLevel(decisionalPoi.ob.mid, extremePdHigh, extremePdLow) * 100
     : null;
@@ -454,7 +476,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- Targets: Decisional → MTF swing · Extreme → HTF swing; TP1 = 60% -----
   const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
-  const tp2 = majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
+  const tp2 = canonicalRange?.externalRange ??
+    majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
     ?? (direction === "LONG" ? bsl : ssl);
   const tp1 = entryB + (tp2 - entryB) * 0.6;
 
@@ -464,11 +487,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- Premium / discount: HTF dealing range, using the complete available HTF history ----
   const fibSource = views.htf;
-  const htfProtectedLevel = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
-  const pdRangeOptions = htfProtectedLevel != null && Number.isFinite(htfProtectedLevel) &&
-    Number.isFinite(tp2) && (direction === "LONG" ? tp2 > htfProtectedLevel : tp2 < htfProtectedLevel)
-    ? { dealingRange: { protectedLevel: htfProtectedLevel, externalRange: tp2, direction } }
-    : undefined;
+  const htfProtectedLevel = canonicalRange?.protectedLevel;
+  const pdRangeOptions = canonicalRange ? { dealingRange: canonicalRange } : undefined;
   const pd = measure("pdArrayEngine", () =>
     memoized(input, "pdArrayEngine", [fibSource], `full-history|protected-to-tp2|${pdRangeOptions?.dealingRange?.protectedLevel ?? "missing"}|${pdRangeOptions?.dealingRange?.externalRange ?? "missing"}|${direction}`, () => runPDArrayEngine(fibSource, pdRangeOptions)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
