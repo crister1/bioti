@@ -78,6 +78,10 @@ export interface BacktestResult {
   filteredSetups: number;
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
+  /** Pending orders invalidated by SL before entry; never counted as trades or losses. */
+  slBeforeEntry: number;
+  /** Pending orders invalidated by TP2 before entry; never counted as trades or wins. */
+  tp2BeforeEntry: number;
   slHits: number;
   /** Trades closed AT TP1 (M1 / M15 timeframes). */
   tp1Hits: number;
@@ -181,18 +185,24 @@ export interface ResolvedExecution {
   tp1Touched: boolean;
 }
 
-export type PendingOrderDecision = "PENDING" | "FILLED" | "INVALID";
+export type PendingOrderDecision = "PENDING" | "FILLED" | "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY";
 
-/** A pending OB limit remains live until touched or invalidated; there is no candle-count expiry. */
+/**
+ * A pending OB limit remains live until entry is traded or invalidated by the original SL
+ * or TP2. TP1 is informational only before fill and never cancels a pending order.
+ */
 export function evaluatePendingOrderCandle(
   candle: Candle, direction: "LONG" | "SHORT", entry: number, sl: number,
-  tp1: number, tp2: number, fastTF: boolean,
+  _tp1: number, tp2: number, _fastTF: boolean,
 ): PendingOrderDecision {
+  // Entry has priority when the same OHLC candle spans entry and an invalidation level:
+  // once the limit is touched, the order is considered filled and post-fill SL logic applies.
   if (candle.low <= entry && candle.high >= entry) return "FILLED";
   const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
-  const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+  if (slPrint) return "SL_BEFORE_ENTRY";
   const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
-  return slPrint || tp2Print || (fastTF && tp1Print) ? "INVALID" : "PENDING";
+  if (tp2Print) return "TP2_BEFORE_ENTRY";
+  return "PENDING";
 }
 
 /** Resolve one candle for an open position; SL wins ambiguous OHLC candles. */
@@ -240,6 +250,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
+  let slBeforeEntry = 0;
+  let tp2BeforeEntry = 0;
   const unfilledRunners = 0;
   const seenSetups = new Set<string>();
   const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
@@ -262,6 +274,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "BREAKEVEN" : r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
+      reward: p.bestFavorablePrice,
+      rewardR: Math.max(0, p.direction === "LONG"
+        ? (p.bestFavorablePrice - p.entry) / p.risk
+        : (p.entry - p.bestFavorablePrice) / p.risk),
+      breakevenMoved: p.breakevenMoved,
     });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
   };
@@ -295,17 +312,27 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     for (let pIdx = positions.length - 1; pIdx >= 0; pIdx--) {
       const p = positions[pIdx];
       if (profiling) profile.tradeCandlesScanned++;
-      const result = evaluatePositionCandle(candle, p.direction, p.sl, p.tp1, p.tp, fastTF);
+      const result = evaluatePositionCandle(candle, p.direction, p.activeSl, p.tp1, p.tp, fastTF);
       if (result) {
         p.tp1Touched = p.tp1Touched || result.tp1Touched;
-        closePosition(p, exitReason, result.exit, i);
+        const resolvedReason = result.exitReason === "SL" && p.breakevenMoved ? "BE" : result.exitReason;
+        const resolvedExit = resolvedReason === "BE" ? p.entry : result.exit;
+        closePosition(p, resolvedReason, resolvedExit, i);
         positions.splice(pIdx, 1);
-      } else if (p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1) {
-        p.tp1Touched = true;
+      } else {
+        if (p.direction === "LONG") p.bestFavorablePrice = Math.max(p.bestFavorablePrice, candle.high);
+        else p.bestFavorablePrice = Math.min(p.bestFavorablePrice, candle.low);
+        if (p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1) p.tp1Touched = true;
+        // Arm after this candle closes; the moved stop becomes actionable from the next candle.
+        if (!p.breakevenMoved && !p.tp1Touched &&
+            shouldMoveStopToBreakeven(candle, p.direction, p.entry, p.risk, p.tp1)) {
+          p.activeSl = p.entry;
+          p.breakevenMoved = true;
+        }
       }
     }
 
-    // Pending orders remain live until filled or invalidated by stop/target being reached first.
+    // Existing pending orders remain live until filled, SL-before-entry, or TP2-before-entry.
     for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
@@ -317,9 +344,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
         if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
         else positions.push(position);
-      } else if (decision === "INVALID") {
+      } else if (decision === "SL_BEFORE_ENTRY" || decision === "TP2_BEFORE_ENTRY") {
         pending.splice(pIdx, 1);
         noFill++;
+        if (decision === "SL_BEFORE_ENTRY") slBeforeEntry++;
+        else tp2BeforeEntry++;
       }
     }
 
@@ -358,7 +387,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         return macro && micro && macro.length >= 30 && micro.length >= 30
           ? { macro, inter: inter ?? [], micro } : undefined;
       })() : undefined,
-      requirePoiReach: false, assetType: opts.assetType,
+      requirePoiReach: true, assetType: opts.assetType,
       profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
       optimizationCache: pipelineCache,
     });
@@ -384,10 +413,30 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    pending.push({
+    const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
-    });
+    };
+    // The signal is calculated from candles ending at i-1, so this order becomes active
+    // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
+    const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
+    if (firstDecision === "FILLED") {
+      const position: Position = {
+        ...setup, fillIdx: i, tp1Touched: false, activeSl: setup.sl,
+        breakevenMoved: false, bestFavorablePrice: setup.entry,
+      };
+      const stoppedOnFill = setup.direction === "LONG" ? candle.low <= setup.sl : candle.high >= setup.sl;
+      if (stoppedOnFill) closePosition(position, "SL", setup.sl, i);
+      else positions.push(position);
+    } else if (firstDecision === "SL_BEFORE_ENTRY") {
+      noFill++;
+      slBeforeEntry++;
+    } else if (firstDecision === "TP2_BEFORE_ENTRY") {
+      noFill++;
+      tp2BeforeEntry++;
+    } else {
+      pending.push(setup);
+    }
   }
 
   if (profiling) {
@@ -417,6 +466,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     noFillSetups: noFill,
+    slBeforeEntry,
+    tp2BeforeEntry,
     slHits: trades.filter((t) => t.exitReason === "SL").length,
     tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
