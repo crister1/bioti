@@ -324,11 +324,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let extremePdHigh = extremePd?.state.highestHigh ?? 0;
   let extremePdLow = extremePd?.state.lowestLow ?? 0;
   const extremeProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
+  // The validated protected level IS the directional origin of this dealing range.
+  // Do not widen it with Math.min/Math.max: that can silently substitute an older,
+  // unrelated structural extreme and flip a POI across equilibrium.
   if (extremeProtected != null && Number.isFinite(extremeProtected) && extremePdHigh > extremePdLow) {
-    if (direction === "LONG") extremePdLow = Math.min(extremePdLow, extremeProtected);
-    else extremePdHigh = Math.max(extremePdHigh, extremeProtected);
+    if (direction === "LONG") extremePdLow = extremeProtected;
+    else extremePdHigh = extremeProtected;
   }
-  const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdHigh > extremePdLow
+  const extremePdRangeValid = extremePdHigh > extremePdLow &&
+    Number.isFinite(extremePdHigh) && Number.isFinite(extremePdLow) &&
+    extremeProtected != null && Number.isFinite(extremeProtected);
+  const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid
     ? fibLevel(decisionalPoi.ob.mid, extremePdHigh, extremePdLow) * 100
     : null;
   const extremePoiPdQualified = extremePoiFibPercent != null &&
@@ -488,7 +494,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // can show why a Decisional MTF setup was accepted or rejected.
   const htfPdQualified = decisionalPoi.status !== "VALID_PROTECTED"
     ? null
-    : extremePdHigh > extremePdLow
+    : extremePdRangeValid
       ? validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction)
       : null;
 
