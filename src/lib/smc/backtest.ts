@@ -33,7 +33,7 @@ export interface BacktestTrade {
   /** True when the original stop was moved to entry after reaching +1R. */
   breakevenMoved: boolean;
   /** Which POI track produced the setup. */
-  poiType: "DECISIONAL" | "EXTREME";
+  poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   poiHigh: number;
   poiLow: number;
   /** LTF confirmation(s) present on the signal candle. */
@@ -493,7 +493,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
-      poiType: res.poiTrack, poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
+      poiType: res.poiTrack ?? "UNKNOWN", poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
