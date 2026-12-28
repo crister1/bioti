@@ -225,7 +225,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 }
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const res = processCore(input);
+  const res = runPipeline(input);
   return input.btc ? applyBtcModifier(res, input) : res;
 }
 
