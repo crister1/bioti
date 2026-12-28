@@ -460,6 +460,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // level to the same external-range boundary used as TP2. This keeps Fib, TP2 and
   // the displayed range geometrically consistent instead of mixing a full-history
   // PD-engine range with a separately selected swing target.
+  const fibSource = views.htf;
+  const pd = measure("pdArrayEngine", () =>
+    memoized(input, "pdArrayEngine", [fibSource], "full-history", () => runPDArrayEngine(fibSource)));
+  const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
+    && pd.state.highestHigh > pd.state.lowestLow;
   const htfProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
   const fibRangeValid = htfProtected != null && Number.isFinite(htfProtected)
     && Number.isFinite(tp2)
