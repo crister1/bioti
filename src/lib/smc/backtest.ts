@@ -44,6 +44,28 @@ export interface BacktestTrade {
   closestMissTs: number | null;
 }
 
+export interface BacktestNoFillReport {
+  status: "NO_FILL";
+  ts: number;
+  direction: "LONG" | "SHORT";
+  entry: number;
+  sl: number;
+  tp1: number;
+  tp: number;
+  poiType: "DECISIONAL" | "EXTREME";
+  poiHigh: number;
+  poiLow: number;
+  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+  closestMissPrice: number | null;
+  closestMissDistance: number | null;
+  closestMissTs: number | null;
+  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "END_OF_DATA";
+}
+
+export type BacktestReport =
+  | { status: "FILLED"; trade: BacktestTrade }
+  | BacktestNoFillReport;
+
 export interface BacktestPerformanceDiagnostics {
   /** Wall-clock measurements from one run; timings are observational, never strategy inputs. */
   matrix: string;
@@ -75,6 +97,8 @@ export interface BacktestResult {
   /** Present only when BacktestOptions.profile is true. */
   diagnostics?: BacktestPerformanceDiagnostics;
   trades: BacktestTrade[];
+  /** Complete per-setup reports, including filled trades and orders that never filled. */
+  reports: BacktestReport[];
   winRate: number;
   profitFactor: number;
   totalTrades: number;
@@ -254,6 +278,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
+  const reports: BacktestReport[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
@@ -277,6 +302,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
   const positions: Position[] = [];
+  const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"]) => {
+    reports.push({
+      status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
+      sl: p.sl, tp1: p.tp1, tp: p.tp, poiType: p.poiType, poiHigh: p.poiHigh,
+      poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
+      closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
+      closestMissTs: p.closestMissTs, noFillReason: reason,
+    });
+  };
 
   const closePosition = (p: Position, exitReason: "SL" | "BE" | "TP1" | "TP2", exit: number, exitIdx: number) => {
     const signed = p.direction === "LONG" ? exit - p.entry : p.entry - exit;
@@ -288,7 +322,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const grossR = exitReason === "BE" ? rewardR : signed / p.risk;
     const r = grossR - p.friction;
     equity += r;
-    trades.push({
+    const trade: BacktestTrade = {
       ts: candles[p.fillIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
       tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
@@ -301,7 +335,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
-    });
+    };
+    trades.push(trade);
+    reports.push({ status: "FILLED", trade });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
   };
 
@@ -386,6 +422,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         noFill++;
         if (decision === "SL_BEFORE_ENTRY") slBeforeEntry++;
         else tp2BeforeEntry++;
+        recordNoFill(p, decision);
       }
     }
 
@@ -474,9 +511,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     } else if (firstDecision === "SL_BEFORE_ENTRY") {
       noFill++;
       slBeforeEntry++;
+      recordNoFill(setup, firstDecision);
     } else if (firstDecision === "TP2_BEFORE_ENTRY") {
       noFill++;
       tp2BeforeEntry++;
+      recordNoFill(setup, firstDecision);
     } else {
       // The signal candle is the first post-confirmation candle and is also eligible for
       // closest-miss reporting when it does not touch the OB mean.
@@ -489,6 +528,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       pending.push(setup);
     }
   }
+
+  // Orders still waiting for entry when available history ends are reported separately
+  // from invalidated orders; they are not silently discarded or counted as trades.
+  for (const p of pending) recordNoFill(p, "END_OF_DATA");
 
   if (profiling) {
     profile.pipelineCacheHits = pipelineCache.hits;
@@ -508,6 +551,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   return {
     ...(profiling ? { diagnostics: profile } : {}),
     trades,
+    reports: reports.sort((a, b) => a.ts - b.ts),
     winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: trades.length,
