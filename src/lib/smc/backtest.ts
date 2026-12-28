@@ -3,7 +3,7 @@ import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { MATRIX_B } from "./matrix";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 
-export type ExitReason = "SL" | "TP1" | "TP2" | "TIMEOUT";
+export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
 export interface BacktestTrade {
   ts: number;
@@ -26,6 +26,12 @@ export interface BacktestTrade {
   /** Legacy compatibility field; new backtests never record unfilled runners as trades. */
   unfilledRunner: boolean;
   r: number;
+  /** Best favorable traded price observed after entry; meaningful as realized Reward on BE exits. */
+  reward: number;
+  /** Maximum favorable excursion expressed in initial-risk multiples. */
+  rewardR: number;
+  /** True when the original stop was moved to entry after reaching +1R. */
+  breakevenMoved: boolean;
 }
 
 export interface BacktestPerformanceDiagnostics {
@@ -234,11 +240,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
   };
-  type Position = Setup & { fillIdx: number; tp1Touched: boolean };
+  type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
   const positions: Position[] = [];
 
-  const closePosition = (p: Position, exitReason: "SL" | "TP1" | "TP2", exit: number, exitIdx: number) => {
+  const closePosition = (p: Position, exitReason: "SL" | "BE" | "TP1" | "TP2", exit: number, exitIdx: number) => {
     const signed = p.direction === "LONG" ? exit - p.entry : p.entry - exit;
     const r = signed / p.risk - p.friction;
     equity += r;
@@ -283,7 +289,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const result = evaluatePositionCandle(candle, p.direction, p.sl, p.tp1, p.tp, fastTF);
       if (result) {
         p.tp1Touched = p.tp1Touched || result.tp1Touched;
-        closePosition(p, result.exitReason, result.exit, i);
+        closePosition(p, exitReason, result.exit, i);
         positions.splice(pIdx, 1);
       } else if (p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1) {
         p.tp1Touched = true;
@@ -297,7 +303,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
       if (decision === "FILLED") {
         pending.splice(pIdx, 1);
-        const position: Position = { ...p, fillIdx: i, tp1Touched: false };
+        const position: Position = { ...p, fillIdx: i, tp1Touched: false, activeSl: p.sl, breakevenMoved: false, bestFavorablePrice: p.entry };
         // On the fill candle only the stop is actionable; target order is unknowable from OHLC.
         const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
         if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
