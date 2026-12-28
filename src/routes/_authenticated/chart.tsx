@@ -368,47 +368,52 @@ function ChartPage() {
               </p>
               <details className="mt-3 rounded-lg border border-border">
                 <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold">
-                  Trade reports ({backtest.trades.length})
+                  Trade reports ({backtest.reports.length}) · {backtest.trades.length} filled · {backtest.noFillSetups} no fill
                 </summary>
                 <div className="space-y-2 border-t border-border p-2">
-                  {backtest.trades.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">No filled trades to report.</p>
-                  ) : backtest.trades.map((trade, index) => (
-                    <article key={`${trade.ts}-${index}`} className="rounded-md border border-border p-2 text-[11px]">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="font-semibold">
-                          #{index + 1} · {trade.direction} · {trade.outcome}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {new Date(trade.ts).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                        <span className="text-muted-foreground">POI type</span>
-                        <span className="text-right font-medium">{trade.poiType}</span>
-                        <span className="text-muted-foreground">POI zone (high / low)</span>
-                        <span className="text-right font-mono">{trade.poiHigh.toPrecision(8)} / {trade.poiLow.toPrecision(8)}</span>
-                        <span className="text-muted-foreground">LTF confirmation</span>
-                        <span className="text-right font-medium">{trade.ltfConfirmation}</span>
-                        <span className="text-muted-foreground">OB entry</span>
-                        <span className="text-right font-mono">{trade.entry.toPrecision(8)}</span>
-                        <span className="text-muted-foreground">Closest price without OB touch</span>
-                        <span className="text-right font-mono">
-                          {trade.closestMissPrice == null ? "Not recorded" : trade.closestMissPrice.toPrecision(8)}
-                        </span>
-                        <span className="text-muted-foreground">Distance from OB entry</span>
-                        <span className="text-right font-mono">
-                          {trade.closestMissDistance == null ? "—" : trade.closestMissDistance.toPrecision(8)}
-                        </span>
-                        <span className="text-muted-foreground">Closest approach time</span>
-                        <span className="text-right">
-                          {trade.closestMissTs == null ? "—" : new Date(trade.closestMissTs).toLocaleString()}
-                        </span>
-                        <span className="text-muted-foreground">Exit / reason / net R</span>
-                        <span className="text-right font-mono">{trade.exit.toPrecision(8)} · {trade.exitReason} · {trade.r.toFixed(2)}R</span>
-                      </div>
-                    </article>
-                  ))}
+                  {backtest.reports.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground">No qualified setups to report.</p>
+                  ) : backtest.reports.map((report, index) => {
+                    const filled = report.status === "FILLED";
+                    const item = filled ? report.trade : report;
+                    return (
+                      <article key={`${item.ts}-${item.direction}-${index}`} className="rounded-md border border-border p-2 text-[11px]">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="font-semibold">
+                            #{index + 1} · {item.direction} · {filled ? item.outcome : "NO FILL"}
+                          </span>
+                          <span className="text-muted-foreground">{new Date(item.ts).toLocaleString()}</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                          <span className="text-muted-foreground">POI type</span>
+                          <span className="text-right font-medium">{item.poiType}</span>
+                          <span className="text-muted-foreground">POI zone (high / low)</span>
+                          <span className="text-right font-mono">{item.poiHigh.toPrecision(8)} / {item.poiLow.toPrecision(8)}</span>
+                          <span className="text-muted-foreground">LTF confirmation</span>
+                          <span className="text-right font-medium">{item.ltfConfirmation}</span>
+                          <span className="text-muted-foreground">OB entry</span>
+                          <span className="text-right font-mono">{item.entry.toPrecision(8)}</span>
+                          <span className="text-muted-foreground">Closest price without OB touch</span>
+                          <span className="text-right font-mono">{item.closestMissPrice == null ? "Not recorded" : item.closestMissPrice.toPrecision(8)}</span>
+                          <span className="text-muted-foreground">Distance from OB entry</span>
+                          <span className="text-right font-mono">{item.closestMissDistance == null ? "—" : item.closestMissDistance.toPrecision(8)}</span>
+                          <span className="text-muted-foreground">Closest approach time</span>
+                          <span className="text-right">{item.closestMissTs == null ? "—" : new Date(item.closestMissTs).toLocaleString()}</span>
+                          {filled ? (
+                            <>
+                              <span className="text-muted-foreground">Exit / reason / net R</span>
+                              <span className="text-right font-mono">{item.exit.toPrecision(8)} · {item.exitReason} · {item.r.toFixed(2)}R</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-muted-foreground">No-fill reason</span>
+                              <span className="text-right font-medium">{item.noFillReason}</span>
+                            </>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
               </details>
             </>
