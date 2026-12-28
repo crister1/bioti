@@ -131,57 +131,73 @@ export function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
 
-  if (direction === "SHORT") {
-    // Most recent bullish BOS.
-    const bos = findLatestBreak(candles, highs, "LONG");
-    if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bullish BOS — no valid Higher Low locked yet" };
-
-    // Lock the lowest WICK of the pullback phase — the break must clear the whole wick,
-    // so nothing is left blocking the body close.
-    let validHL = Infinity;
-    let validHLIdx = -1;
-    for (let j = bos.swing + 1; j <= bos.at; j++) {
-      if (candles[j].low < validHL) { validHL = candles[j].low; validHLIdx = j; }
-    }
-    if (!Number.isFinite(validHL)) return { valid: false, validationType: "NONE", message: "No valid Higher Low locked yet" };
-
-    // SHALLOW STRUCTURE FILTER — a Higher Low that barely retraced the impulse leg
-    // is engineered liquidity; a body close through it is not a reversal.
-    const hlDepth = structurePointDepth(candles, validHLIdx, "HL");
-    if (!hlDepth.isValidForChoch) {
-      return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: `Invalid CHoCH — ${hlDepth.reason}` };
-    }
-
-    for (let i = bos.at + 1; i < candles.length; i++) {
-      if (bodyBreaks(candles[i], validHL, "SHORT")) {
-        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validHL, message: "Strict CHoCH — body close below the valid Higher Low", index: i, ts: candles[i].ts, direction };
+  // Structural points are located with confirmed swing pivots, but their reference
+  // prices are the pivot candles' CLOSES (not wick extremes).
+  if (direction === "LONG") {
+    let llIndex = -1;
+    for (let i = lows.length - 1; i > 0; i--) {
+      if (candles[lows[i]].close < candles[lows[i - 1]].close) {
+        llIndex = lows[i];
+        break;
       }
     }
-    return { valid: false, validationType: "NONE", preRaidLevel: validHL, message: "Valid HL locked — awaiting body close below it" };
+    if (llIndex < 0) {
+      return { valid: false, validationType: "NONE", message: "No body-close confirmed Lower Low" };
+    }
+
+    const lhCandidates = highs.filter((index) => index > llIndex);
+    let lhIndex = -1;
+    for (let i = lhCandidates.length - 1; i >= 0; i--) {
+      const priorHigh = [...highs].reverse().find((index) => index < lhCandidates[i]);
+      if (priorHigh != null && candles[lhCandidates[i]].close < candles[priorHigh].close) {
+        lhIndex = lhCandidates[i];
+        break;
+      }
+    }
+    if (lhIndex < 0) {
+      return { valid: false, validationType: "NONE", preRaidLevel: candles[llIndex].close, message: "Lower Low confirmed — awaiting a body-close Lower High" };
+    }
+
+    const level = candles[lhIndex].close;
+    for (let i = lhIndex + 1; i < candles.length; i++) {
+      if (bodyBreaks(candles[i], level, "LONG")) {
+        return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: level, message: "Bullish CHoCH — body close above the Lower High body-close level", index: i, ts: candles[i].ts, direction };
+      }
+    }
+    return { valid: false, validationType: "NONE", preRaidLevel: level, message: "Lower Low and Lower High confirmed — awaiting bullish body close above the Lower High" };
   }
 
-  // Most recent bearish BOS.
-  const bos = findLatestBreak(candles, lows, "SHORT");
-  if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bearish BOS — no valid Lower High locked yet" };
-
-  let validLH = -Infinity;
-  let validLHIdx = -1;
-  for (let j = bos.swing + 1; j <= bos.at; j++) {
-    if (candles[j].high > validLH) { validLH = candles[j].high; validLHIdx = j; }
-  }
-  if (!Number.isFinite(validLH)) return { valid: false, validationType: "NONE", message: "No valid Lower High locked yet" };
-
-  const lhDepth = structurePointDepth(candles, validLHIdx, "LH");
-  if (!lhDepth.isValidForChoch) {
-    return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: `Invalid CHoCH — ${lhDepth.reason}` };
-  }
-
-  for (let i = bos.at + 1; i < candles.length; i++) {
-    if (bodyBreaks(candles[i], validLH, "LONG")) {
-      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: validLH, message: "Strict CHoCH — body close above the valid Lower High", index: i, ts: candles[i].ts, direction };
+  let hhIndex = -1;
+  for (let i = highs.length - 1; i > 0; i--) {
+    if (candles[highs[i]].close > candles[highs[i - 1]].close) {
+      hhIndex = highs[i];
+      break;
     }
   }
-  return { valid: false, validationType: "NONE", preRaidLevel: validLH, message: "Valid LH locked — awaiting body close above it" };
+  if (hhIndex < 0) {
+    return { valid: false, validationType: "NONE", message: "No body-close confirmed Higher High" };
+  }
+
+  const hlCandidates = lows.filter((index) => index > hhIndex);
+  let hlIndex = -1;
+  for (let i = hlCandidates.length - 1; i >= 0; i--) {
+    const priorLow = [...lows].reverse().find((index) => index < hlCandidates[i]);
+    if (priorLow != null && candles[hlCandidates[i]].close > candles[priorLow].close) {
+      hlIndex = hlCandidates[i];
+      break;
+    }
+  }
+  if (hlIndex < 0) {
+    return { valid: false, validationType: "NONE", preRaidLevel: candles[hhIndex].close, message: "Higher High confirmed — awaiting a body-close Higher Low" };
+  }
+
+  const level = candles[hlIndex].close;
+  for (let i = hlIndex + 1; i < candles.length; i++) {
+    if (bodyBreaks(candles[i], level, "SHORT")) {
+      return { valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: level, message: "Bearish CHoCH — body close below the Higher Low body-close level", index: i, ts: candles[i].ts, direction };
+    }
+  }
+  return { valid: false, validationType: "NONE", preRaidLevel: level, message: "Higher High and Higher Low confirmed — awaiting bearish body close below the Higher Low" };
 }
 
 export function detectCHoCH(candles: Candle[], direction: Direction, mode: Mode): CHoCHResult {
