@@ -74,18 +74,21 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
  * handful of LTF candles), which silently killed every CHoCH confirmation. We therefore
  * test whether ANY candle in the confirmation window traded through the zone.
  */
-function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
-  if (poi.ob.high <= 0 && poi.ob.low <= 0) return false;
+function findPOITapIndex(candles: Candle[], poi: POI, tolerance: number, fromIndex = 0): number | null {
+  if (poi.ob.high <= 0 && poi.ob.low <= 0) return null;
   const lo = poi.ob.low - tolerance;
   const hi = poi.ob.high + tolerance;
-  const start = Math.max(0, Math.min(fromIndex, candles.length - 1));
+  const start = Math.max(0, Math.min(fromIndex, candles.length));
   for (let i = start; i < candles.length; i++) {
     const c = candles[i];
-    if (c.high >= lo && c.low <= hi) return true;
+    if (c.high >= lo && c.low <= hi) return i;
   }
-  return false;
+  return null;
 }
 
+function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
+  return findPOITapIndex(candles, poi, tolerance, fromIndex) != null;
+}
 export interface PipelineProfileDiagnostics {
   stageMs: Record<string, number>;
   stageCalls: Record<string, number>;
@@ -404,25 +407,34 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
-  const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
-  // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
-  // bias itself has not flipped, cancels the CHoCH tick.
-  const latestChoch = measure("latestChoch", () => detectLatestCHoCH(ltfCandles, mode));
+
+  // POI interaction is the activation event for LTF structure. Do not let a historical
+  // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
+  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
+  const poiTolerance = atr14 * 0.5;
+  const poiActivationIndex = htfPoiValid
+    ? findPOITapIndex(ltfCandles, poi, poiTolerance)
+    : null;
+  const postPoiCandles = poiActivationIndex == null ? [] : ltfCandles.slice(poiActivationIndex);
+  const postPoiChoch = measure("choch", () => detectCHoCH(postPoiCandles, direction, mode));
+  const choch = postPoiChoch.valid && postPoiChoch.index != null
+    ? { ...postPoiChoch, index: postPoiChoch.index + poiActivationIndex!, ts: ltfCandles[postPoiChoch.index + poiActivationIndex!]?.ts }
+    : postPoiChoch;
+  // Opposing structure is evaluated from the same POI activation boundary. Pre-POI
+  // historical structure cannot cancel or authorize the current POI reaction.
+  const postPoiLatest = measure("latestChoch", () => detectLatestCHoCH(postPoiCandles, mode));
+  const latestChoch = postPoiLatest.valid && postPoiLatest.index != null
+    ? { ...postPoiLatest, index: postPoiLatest.index + poiActivationIndex!, ts: ltfCandles[postPoiLatest.index + poiActivationIndex!]?.ts }
+    : postPoiLatest;
   const opposingChochLive =
     !directionForced &&
     latestChoch.valid &&
     latestChoch.direction !== direction &&
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
 
-  // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
-  // HTF/MTF Point of Interest — an LTF shift in open space is noise.
-  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
-  const poiTolerance = atr14 * 0.5;
-  // The tap must be RECENT and at/after the CHoCH candle. Using the earlier of the two windows
-  // let a tap from 150 candles ago keep validating a setup price had long abandoned: the card
-  // said "triggered" while the limit entry sat several ATR away and was never traded again.
-  const tapFrom = Math.max(choch.index ?? 0, Math.max(0, ltfCandles.length - 20));
-  const tapped = tappedPOI(ltfCandles, poi, poiTolerance, tapFrom);
+  // The POI must be touched first, then a new confirmed LTF structure/CHoCH must form.
+  const tapFrom = poiActivationIndex ?? ltfCandles.length;
+  const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   const entryReach = Math.abs(poi.ob.mid - last.close);
