@@ -74,3 +74,38 @@ export function getChecklistTargetTimeframe(
 ): ChecklistTimeframe {
   return MATRIX_PD_TFS[matrixType].base;
 }
+
+export interface CanonicalDealingRange {
+  protectedLevel: number;
+  externalRange: number;
+  direction: "LONG" | "SHORT";
+  high: number;
+  low: number;
+  equilibrium: number;
+}
+
+/**
+ * Resolve the one authoritative matrix-HTF dealing range from validated,
+ * intact protected structure. LONG uses Protected Low → Protected High;
+ * SHORT uses Protected Low → Protected High with Protected High as origin.
+ * No candle-extreme or timeframe fallback is permitted when either level is absent.
+ */
+export function resolveCanonicalDealingRange(
+  direction: "LONG" | "SHORT",
+  protectedLow?: number | null,
+  protectedHigh?: number | null,
+): CanonicalDealingRange | null {
+  if (protectedLow == null || protectedHigh == null ||
+      !Number.isFinite(protectedLow) || !Number.isFinite(protectedHigh) ||
+      protectedHigh <= protectedLow) return null;
+  const protectedLevel = direction === "LONG" ? protectedLow : protectedHigh;
+  const externalRange = direction === "LONG" ? protectedHigh : protectedLow;
+  return {
+    protectedLevel,
+    externalRange,
+    direction,
+    high: protectedHigh,
+    low: protectedLow,
+    equilibrium: (protectedHigh + protectedLow) / 2,
+  };
+}
