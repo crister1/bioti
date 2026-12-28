@@ -414,7 +414,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
 
   // Each candle advances every pending order and every open position independently.
   // There is no one-position lock, no pending-order expiry, and no holding-time expiry.
-  for (let i = window ?? 2; i < candles.length; i += step) {
+  for (let i = window ?? 1; i < candles.length - 1; i += step) {
     const candle = candles[i];
     if (profiling) profile.loopIterations++;
 
