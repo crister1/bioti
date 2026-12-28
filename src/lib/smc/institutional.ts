@@ -286,49 +286,80 @@ export function evaluateSetup1(
 
 export interface Setup2Result {
   state: SetupState;
+  /** Selected protected or engineered-liquidity level that was raided. */
   protectedLevel?: number;
   raidExtreme?: number;
   detail: string;
 }
 
 /**
- * Setup 2 — Liquidity Raid / Failed OB.
- *  1. Price closes completely through the Extreme OB.
- *  2. Price extends to test the PROTECTED_LOW / PROTECTED_HIGH.
- *  3. HTF candle lock: only the matrix HTF CLOSE matters. Wick-only breach with the HTF close
- *     strictly inside → VALID_LIQUIDITY_RAID → AWAITING_LTF_CHOCH. HTF body close outside →
- *     INVALIDATED (dealing range reset).
+ * Setup 2 — Engineered Liquidity Reversal.
+ * Accepts either the validated HTF protected level or an intact internal engineered-liquidity
+ * swing on the same side. A raid must occur after the level formed. The corresponding HTF
+ * candle must close back inside the level; a body close through it invalidates that candidate.
+ * LTF CHoCH is required downstream before the setup can be authorized.
+ *
+ * The legacy `zone` argument is retained for API compatibility; Setup 2 is no longer gated
+ * by an unrelated/latest OB being closed through.
  */
 export function evaluateSetup2(
   ltf: Candle[],
   htf: Candle[],
-  zone: SMCZone | null,
+  _zone: SMCZone | null,
   levels: ProtectedLevels,
   direction: Direction,
 ): Setup2Result {
-  if (!zone) return { state: "TRACKING", detail: "no extreme OB" };
-  const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
-  if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
-  // One chronological pass finds the first OB body breach and then tracks every
-  // subsequent protected-level wick raid. This preserves the original inclusive breach bar.
-  let breachTs: number | undefined;
-  let raidExtreme: number | undefined;
-  for (const c of ltf) {
-    if (breachTs == null) {
-      if (c.ts <= zone.ts || !(direction === "LONG" ? c.close < zone.low : c.close > zone.high)) continue;
-      breachTs = c.ts;
+  const side = direction === "LONG" ? "LOW" : "HIGH";
+  const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
+  const candidates = [
+    ...(protectedCandidate ? [protectedCandidate] : []),
+    ...levels.engineered.filter((level) => level.side === side),
+  ].sort((a, b) => a.index - b.index);
+
+  if (!candidates.length) return { state: "TRACKING", detail: "no protected or engineered liquidity level" };
+
+  // Evaluate each level independently in chronological order. The first valid rejected raid
+  // is retained; a later body-close-through invalidates only that level, not other candidates.
+  let invalidated = false;
+  for (const level of candidates) {
+    let raidExtreme: number | undefined;
+    let raidTs: number | undefined;
+    for (const c of ltf) {
+      if (c.ts <= level.ts) continue;
+      const raided = direction === "LONG" ? c.low < level.price : c.high > level.price;
+      if (!raided) continue;
+      raidTs = c.ts;
+      raidExtreme = direction === "LONG" ? c.low : c.high;
+      // Continue collecting the deepest excursion while the same raid remains unresolved.
+      for (const later of ltf) {
+        if (later.ts <= c.ts) continue;
+        const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
+        if (stillBeyond) raidExtreme = direction === "LONG"
+          ? Math.min(raidExtreme, later.low) : Math.max(raidExtreme, later.high);
+      }
+      break;
     }
-    if (direction === "LONG" ? c.low <= prot : c.high >= prot) {
-      raidExtreme = raidExtreme == null ? (direction === "LONG" ? c.low : c.high)
-        : direction === "LONG" ? Math.min(raidExtreme, c.low) : Math.max(raidExtreme, c.high);
+    if (raidTs == null || raidExtreme == null) continue;
+
+    const confirmingHtf = htf.filter((c) => c.ts >= raidTs!);
+    const invalid = confirmingHtf.some((c) => direction === "LONG"
+      ? c.close < level.price : c.close > level.price);
+    if (invalid) { invalidated = true; continue; }
+
+    // Require an HTF candle at/after the raid to have closed back on the protected side.
+    const rejected = confirmingHtf.some((c) => direction === "LONG"
+      ? c.close > level.price : c.close < level.price);
+    if (!rejected) {
+      return { state: "VALID_LIQUIDITY_RAID", protectedLevel: level.price, raidExtreme,
+        detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
+    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
+      detail: `VALID ENGINEERED-LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
-  if (breachTs == null) return { state: "TRACKING", detail: "extreme OB holding" };
-  if (raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: "OB breached · extending toward protected level" };
-  // HTF candle lock — LTF/MTF body closes during the HTF bar never invalidate.
-  const htfBreak = htf.some((c) => c.ts >= breachTs - 1 && (direction === "LONG" ? c.close < prot : c.close > prot));
-  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, detail: "HTF body closed beyond protected level · dealing range reset" };
-  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, detail: "VALID_LIQUIDITY_RAID · HTF close held inside protected level" };
+
+  return invalidated
+    ? { state: "INVALIDATED", detail: "HTF body closed beyond raided liquidity level" }
+    : { state: "TRACKING", detail: "waiting for protected or engineered liquidity sweep" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
