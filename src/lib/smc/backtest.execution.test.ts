@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, shouldMoveStopToBreakeven } from "./backtest";
+import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
@@ -7,6 +7,15 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 });
 
 describe("backtest execution lifecycle", () => {
+  it("reports the counterfactual HTF PD outcome for Decisional setups only", () => {
+    expect(resolveHtfPdReportResult("DECISIONAL", true, "WIN")).toBe("WIN");
+    expect(resolveHtfPdReportResult("DECISIONAL", true, "LOSS")).toBe("LOSS");
+    expect(resolveHtfPdReportResult("DECISIONAL", true)).toBe("NO FILL");
+    expect(resolveHtfPdReportResult("DECISIONAL", false)).toBe("NOT QUALIFIED");
+    expect(resolveHtfPdReportResult("DECISIONAL", null)).toBe("N/A");
+    expect(resolveHtfPdReportResult("EXTREME", true, "WIN")).toBe("N/A");
+  });
+
   it("keeps an untouched pending limit active regardless of candle count", () => {
     expect(evaluatePendingOrderCandle(candle(1, 101, 104), "LONG", 100, 90, 105, 110, true)).toBe("PENDING");
     expect(evaluatePendingOrderCandle(candle(999, 102, 104), "LONG", 100, 90, 105, 110, true)).toBe("PENDING");
