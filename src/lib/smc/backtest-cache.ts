@@ -10,7 +10,7 @@ import type { BacktestResult, BacktestTrade } from "./backtest";
  * API can return in one call, and stats are recomputed from the accumulated ledger.
  */
 
-const PREFIX = "bioti.bt.v1";
+const PREFIX = "bioti.bt.v2";
 const MAX_TRADES = 5000;
 
 export interface CachedLedger {
