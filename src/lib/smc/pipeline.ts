@@ -479,9 +479,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const pdSource = pdRangeOptions?.dealingRange
     ? "HTF protected level → external TP2"
     : "HTF protected/external range unavailable";
-  const fibVal = fibLevel(entryB, swingHigh, swingLow);
+  const fibRangeValid = !!pdRangeOptions?.dealingRange && pdOk;
+  const fibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
   const zone = fibZone(fibVal);
-  const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
+  const fibValid = fibRangeValid && validFibEntry(entryB, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
   // can show why a Decisional MTF setup was accepted or rejected.
