@@ -6,6 +6,17 @@ import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
 
+/** Classify the counterfactual HTF-PD gate without changing the actual MTF-PD execution. */
+export function resolveHtfPdReportResult(
+  poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN",
+  qualified: boolean | null,
+  outcome?: "WIN" | "LOSS",
+): "WIN" | "LOSS" | "NO FILL" | "NOT QUALIFIED" | "N/A" {
+  if (poiType !== "DECISIONAL" || qualified == null) return "N/A";
+  if (!qualified) return "NOT QUALIFIED";
+  return outcome ?? "NO FILL";
+}
+
 export interface BacktestTrade {
   ts: number;
   direction: "LONG" | "SHORT";
@@ -36,6 +47,8 @@ export interface BacktestTrade {
   /** Which OB setup model produced the entry. */
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
+  htfPdQualified: boolean | null;
+  htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
   poiLow: number;
   /** LTF confirmation(s) present on the signal candle. */
@@ -57,6 +70,8 @@ export interface BacktestNoFillReport {
   /** Which OB setup model produced this no-fill setup. */
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
+  htfPdQualified: boolean | null;
+  htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
   ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
@@ -311,7 +326,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Setup = {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
-    setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN"; poiHigh: number; poiLow: number;
+    setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
+    htfPdQualified: boolean | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
@@ -321,8 +337,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"]) => {
     reports.push({
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
-      sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType, poiHigh: p.poiHigh,
-      poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
+      sl: p.sl, tp1: p.tp1, tp: p.tp, setupModel: p.setupModel, poiType: p.poiType,
+      htfPdQualified: p.htfPdQualified,
+      htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
+      poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs, noFillReason: reason,
     });
@@ -346,8 +364,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       reward: p.bestFavorablePrice,
       rewardR,
       breakevenMoved: p.breakevenMoved,
-      setupModel: p.setupModel, poiType: p.poiType, poiHigh: p.poiHigh, poiLow: p.poiLow,
-      ltfConfirmation: p.ltfConfirmation,
+      setupModel: p.setupModel, poiType: p.poiType,
+      htfPdQualified: p.htfPdQualified,
+      htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
+      poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
@@ -509,7 +529,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
       setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
-      poiType: res.poiTrack ?? "UNKNOWN", poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
+      poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
+      poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
