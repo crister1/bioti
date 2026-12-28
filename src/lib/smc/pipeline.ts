@@ -310,10 +310,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (direction === "LONG") extremePdLow = Math.min(extremePdLow, extremeProtected);
     else extremePdHigh = Math.max(extremePdHigh, extremeProtected);
   }
-  const extremePoiPdQualified =
-    decisionalPoi.status === "VALID_PROTECTED" &&
-    extremePdHigh > extremePdLow &&
-    validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction);
+  const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdHigh > extremePdLow
+    ? fibLevel(decisionalPoi.ob.mid, extremePdHigh, extremePdLow) * 100
+    : null;
+  const extremePoiPdQualified = extremePoiFibPercent != null &&
+    (direction === "LONG" ? extremePoiFibPercent < 50 : extremePoiFibPercent > 50);
   const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" &&
     !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
 
@@ -693,6 +694,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     poi,
     poiTrack,
     htfPdQualified,
+    extremePoiFibPercent,
     setupModel,
     setupState,
     ltfTrigger,
