@@ -175,55 +175,31 @@ export interface ResolvedExecution {
   tp1Touched: boolean;
 }
 
-/** Return the first candle that trades through a resting limit before its stop invalidates. */
-export function findLimitFill(
-  candles: Candle[], startIdx: number, fillWindow: number,
-  direction: "LONG" | "SHORT", entry: number, sl: number, tp1: number, tp2: number, fastTF: boolean,
-  onScan?: () => void,
-): number {
-  const end = Math.min(startIdx + fillWindow, candles.length);
-  for (let j = startIdx; j < end; j++) {
-    onScan?.();
-    const candle = candles[j];
-    if (candle.low <= entry && candle.high >= entry) return j;
-    if (direction === "LONG" ? candle.low <= sl : candle.high >= sl) return -1;
-    const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
-    const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
-    if (tp2Print || (fastTF && tp1Print)) return -1;
-  }
-  return -1;
+export type PendingOrderDecision = "PENDING" | "FILLED" | "INVALID";
+
+/** A pending OB limit remains live until touched or invalidated; there is no candle-count expiry. */
+export function evaluatePendingOrderCandle(
+  candle: Candle, direction: "LONG" | "SHORT", entry: number, sl: number,
+  tp1: number, tp2: number, fastTF: boolean,
+): PendingOrderDecision {
+  if (candle.low <= entry && candle.high >= entry) return "FILLED";
+  const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
+  const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+  const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
+  return slPrint || tp2Print || (fastTF && tp1Print) ? "INVALID" : "PENDING";
 }
 
-/** Resolve a filled position within its holding window without assuming intrabar order. */
-export function resolveFilledExecution(
-  candles: Candle[], fillIdx: number, holdWindow: number,
-  direction: "LONG" | "SHORT", sl: number, tp1: number, tp2: number, fastTF: boolean,
-): ResolvedExecution {
-  const lastIdx = Math.min(fillIdx + Math.max(1, holdWindow) - 1, candles.length - 1);
-  const fillCandle = candles[fillIdx];
-  const fillStopped = direction === "LONG" ? fillCandle.low <= sl : fillCandle.high >= sl;
-  // On the entry candle, only SL is actionable: OHLC cannot prove a target printed after fill.
-  if (fillStopped) return { exitReason: "SL", exit: sl, exitTs: fillCandle.ts, exitIdx: fillIdx, tp1Touched: false };
-
-  let tp1Touched = false;
-  for (let j = fillIdx + 1; j <= lastIdx; j++) {
-    const candle = candles[j];
-    const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
-    const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
-    const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
-    if (slPrint) {
-      if (tp1Print) tp1Touched = true;
-      return { exitReason: "SL", exit: sl, exitTs: candle.ts, exitIdx: j, tp1Touched };
-    }
-    if (tp1Print) {
-      tp1Touched = true;
-      if (fastTF) return { exitReason: "TP1", exit: tp1, exitTs: candle.ts, exitIdx: j, tp1Touched };
-    }
-    if (tp2Print) return { exitReason: "TP2", exit: tp2, exitTs: candle.ts, exitIdx: j, tp1Touched };
-  }
-
-  const timeoutCandle = candles[lastIdx];
-  return { exitReason: "TIMEOUT", exit: timeoutCandle.close, exitTs: timeoutCandle.ts, exitIdx: lastIdx, tp1Touched };
+/** Resolve one candle for an open position; SL wins ambiguous OHLC candles. */
+export function evaluatePositionCandle(
+  candle: Candle, direction: "LONG" | "SHORT", sl: number, tp1: number, tp2: number, fastTF: boolean,
+): { exitReason: "SL" | "TP1" | "TP2"; exit: number; tp1Touched: boolean } | null {
+  const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
+  const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+  const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
+  if (slPrint) return { exitReason: "SL", exit: sl, tp1Touched: tp1Print };
+  if (tp1Print && fastTF) return { exitReason: "TP1", exit: tp1, tp1Touched: true };
+  if (tp2Print) return { exitReason: "TP2", exit: tp2, tp1Touched: tp1Print };
+  return null;
 }
 
 export function runBacktest(opts: BacktestOptions): BacktestResult {
@@ -304,24 +280,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     for (let pIdx = positions.length - 1; pIdx >= 0; pIdx--) {
       const p = positions[pIdx];
       if (profiling) profile.tradeCandlesScanned++;
-      const slPrint = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
-      const tp1Print = p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1;
-      const tpPrint = p.direction === "LONG" ? candle.high >= p.tp : candle.low <= p.tp;
-      if (slPrint) {
-        closePosition(p, "SL", p.sl, i);
+      const result = evaluatePositionCandle(candle, p.direction, p.sl, p.tp1, p.tp, fastTF);
+      if (result) {
+        p.tp1Touched = p.tp1Touched || result.tp1Touched;
+        closePosition(p, result.exitReason, result.exit, i);
         positions.splice(pIdx, 1);
-      } else if (tp1Print) {
+      } else if (p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1) {
         p.tp1Touched = true;
-        if (fastTF) {
-          closePosition(p, "TP1", p.tp1, i);
-          positions.splice(pIdx, 1);
-        } else if (tpPrint) {
-          closePosition(p, "TP2", p.tp, i);
-          positions.splice(pIdx, 1);
-        }
-      } else if (tpPrint) {
-        closePosition(p, "TP2", p.tp, i);
-        positions.splice(pIdx, 1);
       }
     }
 
@@ -329,17 +294,15 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
-      const entryPrint = candle.low <= p.entry && candle.high >= p.entry;
-      const slPrint = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
-      const tp1Print = p.direction === "LONG" ? candle.high >= p.tp1 : candle.low <= p.tp1;
-      const tpPrint = p.direction === "LONG" ? candle.high >= p.tp : candle.low <= p.tp;
-      if (entryPrint) {
+      const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
+      if (decision === "FILLED") {
         pending.splice(pIdx, 1);
         const position: Position = { ...p, fillIdx: i, tp1Touched: false };
         // On the fill candle only the stop is actionable; target order is unknowable from OHLC.
-        if (slPrint) closePosition(position, "SL", p.sl, i);
+        const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
+        if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
         else positions.push(position);
-      } else if (slPrint || tpPrint || (fastTF && tp1Print)) {
+      } else if (decision === "INVALID") {
         pending.splice(pIdx, 1);
         noFill++;
       }
