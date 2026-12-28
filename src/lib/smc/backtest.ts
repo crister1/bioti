@@ -23,7 +23,7 @@ export interface BacktestTrade {
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
-  /** True when the OB was never re-tapped after the CHoCH but price ran straight to target. */
+  /** Legacy compatibility field; new backtests never record unfilled runners as trades. */
   unfilledRunner: boolean;
   r: number;
 }
@@ -80,7 +80,7 @@ export interface BacktestResult {
   tp2Hits: number;
   /** Trades force-closed at market after the holding window expired. */
   timedOutTrades: number;
-  /** Setups that never re-tapped the OB yet reached target without hitting SL (counted as wins). */
+  /** Legacy compatibility counter; always zero because unfilled runners are excluded. */
   unfilledRunners: number;
 }
 
@@ -262,7 +262,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // The same setup re-prints on every candle until price reaches it. Count each distinct
   // direction/entry/stop combination once so the counters describe setups, not candles.
   const seenSetups = new Set<string>();
-  // M1, M5 and M15 execution timeframes: TP1 closes the trade as a win.
+  // M1, M5 and M15 execution timeframes: TP1 is the final target.
   const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
   /**
    * Friction model: LONG fills at the ask (entry + spread/2) and exits at the bid (exit − spread/2),
@@ -374,6 +374,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // ---- Limit fill: the OB mean must actually be traded through ----------
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
+    const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
+    const fric = frictionR(entry, risk, spread);
     if (profiling) profile.fillCandlesScanned += Math.min(fillLimit, candles.length - i);
     const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl, tp1, tp, fastTF);
     if (fillIdx < 0) { noFill++; continue; }
