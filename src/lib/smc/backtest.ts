@@ -182,13 +182,16 @@ export interface ResolvedExecution {
 /** Return the first candle that trades through a resting limit before its stop invalidates. */
 export function findLimitFill(
   candles: Candle[], startIdx: number, fillWindow: number,
-  direction: "LONG" | "SHORT", entry: number, sl: number,
+  direction: "LONG" | "SHORT", entry: number, sl: number, tp1: number, tp2: number, fastTF: boolean,
 ): number {
   const end = Math.min(startIdx + fillWindow, candles.length);
   for (let j = startIdx; j < end; j++) {
     const candle = candles[j];
     if (candle.low <= entry && candle.high >= entry) return j;
     if (direction === "LONG" ? candle.low <= sl : candle.high >= sl) return -1;
+    const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
+    const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
+    if (tp2Print || (fastTF && tp1Print)) return -1;
   }
   return -1;
 }
@@ -372,7 +375,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // SCOB Pre-Entry: 1-bar expiration — only Candle 3 may fill the limit order.
     const fillLimit = scobPre ? 1 : fillWindow;
     if (profiling) profile.fillCandlesScanned += Math.min(fillLimit, candles.length - i);
-    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl);
+    const fillIdx = findLimitFill(candles, i, fillLimit, dir, entry, sl, tp1, tp, fastTF);
     if (fillIdx < 0) { noFill++; continue; }
 
     const resolved = resolveFilledExecution(candles, fillIdx, holdWindow, dir, sl, tp1, tp, fastTF);
