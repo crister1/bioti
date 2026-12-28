@@ -1,4 +1,4 @@
-import type { BacktestResult, BacktestTrade } from "./backtest";
+import type { BacktestReport, BacktestResult, BacktestTrade } from "./backtest";
 
 /**
  * Persistent backtest ledger.
@@ -16,6 +16,7 @@ const MAX_TRADES = 5000;
 export interface CachedLedger {
   key: string;
   trades: BacktestTrade[];
+  reports?: BacktestReport[];
   filteredSetups: number;
   noFillSetups: number;
   updatedAt: number;
@@ -54,6 +55,7 @@ export function statsFromTrades(
   extras: {
     filteredSetups: number;
     noFillSetups: number;
+    reports?: BacktestReport[];
     signalsScored?: number;
     qualifiedSignals?: number;
   },
@@ -70,7 +72,7 @@ export function statsFromTrades(
   });
   return {
     trades: sorted,
-    reports: sorted.map((trade) => ({ status: "FILLED" as const, trade })),
+    reports: extras.reports ?? sorted.map((trade) => ({ status: "FILLED" as const, trade })),
     winRate: sorted.length ? (wins.length / sorted.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
     totalTrades: sorted.length,
@@ -108,9 +110,24 @@ export function mergeIntoLedger(
     byId.set(id, t);
   }
   const trades = [...byId.values()].sort((a, b) => a.ts - b.ts).slice(-MAX_TRADES);
+  const reportById = new Map<string, BacktestReport>();
+  for (const report of prev?.reports ?? (prev?.trades ?? []).map((trade) => ({ status: "FILLED" as const, trade }))) {
+    const id = report.status === "FILLED"
+      ? `FILLED:${report.trade.ts}:${report.trade.direction}`
+      : `NO_FILL:${report.ts}:${report.direction}:${report.entry}:${report.noFillReason}`;
+    reportById.set(id, report);
+  }
+  for (const report of run.reports) {
+    const id = report.status === "FILLED"
+      ? `FILLED:${report.trade.ts}:${report.trade.direction}`
+      : `NO_FILL:${report.ts}:${report.direction}:${report.entry}:${report.noFillReason}`;
+    reportById.set(id, report);
+  }
+  const reports = [...reportById.values()].sort((a, b) => a.ts - b.ts).slice(-MAX_TRADES);
   const ledger: CachedLedger = {
     key,
     trades,
+    reports,
     // Skipped-setup counters only accumulate for genuinely new ground.
     filteredSetups: (prev?.filteredSetups ?? 0) + (added > 0 ? run.filteredSetups : 0),
     noFillSetups: (prev?.noFillSetups ?? 0) + (added > 0 ? run.noFillSetups : 0),
@@ -129,6 +146,7 @@ export function mergeIntoLedger(
     cumulative: statsFromTrades(trades, {
       filteredSetups: ledger.filteredSetups,
       noFillSetups: ledger.noFillSetups,
+      reports: ledger.reports,
     }),
     ledger,
   };
