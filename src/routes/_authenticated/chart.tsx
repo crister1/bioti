@@ -397,6 +397,16 @@ function ChartPage() {
                           <span className="text-muted-foreground">{new Date(reportTs).toLocaleString()}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                          <span className="text-muted-foreground">Confluence score</span>
+                          <span className="text-right font-semibold tabular-nums">{item.confluenceScore ?? "N/A"}/100</span>
+                          <span className="col-span-2 mt-1 text-muted-foreground">Confluence breakdown</span>
+                          <div className="col-span-2 flex flex-wrap gap-x-3 gap-y-1">
+                            {(item.confluenceModules ?? []).map((module) => (
+                              <span key={module.key} className={module.passed ? "text-emerald-400" : "text-muted-foreground"}>
+                                {module.key.replaceAll("_", " ")} {module.points}/{module.max}
+                              </span>
+                            ))}
+                          </div>
                           <span className="text-muted-foreground">OB setup used</span>
                           <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
