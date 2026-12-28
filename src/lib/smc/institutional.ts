@@ -30,7 +30,7 @@ export function idmSwept(pivot: number, wickExtreme: number, direction: Directio
 // Protected High / Protected Low validation
 // ---------------------------------------------------------------------------------------
 
-export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
+export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "SECONDARY_PROTECTED_LOW" | "SECONDARY_PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
 export interface StructuralLevel {
   price: number;
   index: number;
@@ -55,9 +55,9 @@ export interface ProtectedLevels {
  *  2. Entry origin: the swing's wick tip.
  *  3. Displacement: a later candle BODY CLOSE beyond the nearest prior opposite swing (BOS),
  *     before the origin is violated.
- *  4. Swept+BOS → PROTECTED_*. Ordered candidate retention: if the latest protected level is
- *     closed through, fall back to the previous intact one, then to the external dealing-range
- *     anchor (the most extreme BOS-origin swing still intact). Everything else is ENGINEERED_LIQUIDITY.
+ *  4. Swept+BOS → strong PROTECTED_*. If no strong candidate remains intact, the most recent
+ *     intact BOS-origin swing is retained as SECONDARY_PROTECTED_*; it is not promoted to the
+ *     same confidence class as a swept+BOS level. Non-BOS swings remain ENGINEERED_LIQUIDITY.
  */
 const REJECT_BARS = 3;
 export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
@@ -162,15 +162,21 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
     }
-    // 4. Retention: latest intact protected level, else external BOS-origin anchor.
+    // 4. Retention: latest intact strong level first. If none survives, retain the most recent
+    // intact BOS-origin swing as a secondary structural level. Do not resurrect the most
+    // extreme historical swing: recency is the fallback tie-break, not price extremity.
     for (let i = protectedC.length - 1; i >= 0; i--) {
       if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
     }
     const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
     if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
+    const anchor = intact.reduce((a, b) => (b.index > a.index ? b : a));
     out.engineered = out.engineered.filter((e) => e !== anchor);
-    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
+    return {
+      ...anchor,
+      tag: side === "LOW" ? "SECONDARY_PROTECTED_LOW" : "SECONDARY_PROTECTED_HIGH",
+      idmTarget: false,
+    } as StructuralLevel;
   };
 
   out.protectedLow = evalSide("LOW");

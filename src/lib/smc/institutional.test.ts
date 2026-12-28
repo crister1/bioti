@@ -53,7 +53,30 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedLow?.price).toBe(98.5);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
   });
+  it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
+    const c: Candle[] = [
+      mk(0, 105, 108, 103, 106),
+      mk(1, 106, 109, 102, 104),
+      mk(2, 103, 105, 100, 102), // prior low pivot
+      mk(3, 102, 108, 101, 106),
+      mk(4, 106, 115, 104, 112),
+      mk(5, 112, 120, 105, 115), // older high: BOS below 100 follows
+      mk(6, 110, 116, 103, 108),
+      mk(7, 100, 104, 95, 99),   // first bearish BOS + later low pivot
+      mk(8, 99, 105, 98, 101),
+      mk(9, 101, 106, 97, 100),
+      mk(10, 100, 110, 98, 105), // more recent high: no prior-high sweep
+      mk(11, 104, 108, 96, 99),
+      mk(12, 98, 100, 90, 94),   // second bearish BOS below 95
+      mk(13, 94, 99, 92, 96),
+      mk(14, 96, 98, 93, 95),
+    ];
+    const lv = validateProtectedLevels(c);
+    expect(lv.protectedHigh?.price).toBe(110);
+    expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
+  });
 });
+
 
 describe("3-Bar SCOB sequence", () => {
   const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
