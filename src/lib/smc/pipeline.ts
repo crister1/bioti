@@ -290,7 +290,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const decisionalBroken =
     decisionalPoi.status === "VALID_PROTECTED" &&
     pushedThrough(ltfCandles, decisionalPoi.ob.high, decisionalPoi.ob.low, direction, decisionalPoi.ob.ts);
-  const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" && !decisionalBroken && !decisionalBlocked;
   const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
   const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
 
@@ -298,6 +297,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // working (a ready setup) wins. Decisional has priority only when both are ready.
   const decLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [views.mtf], "", () => validateProtectedLevels(views.mtf)));
   const extLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [extremeSrc], "", () => validateProtectedLevels(extremeSrc)));
+
+  // Extreme POI PD is the directional gate for the MTF Decisional POI.
+  // Build the range from the Extreme POI's native hierarchy, anchored to its protected
+  // external level where available; then test the MTF Decisional POI midpoint inside it.
+  const extremePd = measure("extremePoiPd", () =>
+    memoized(input, "extremePoiPd", [extremeSrc], "full-extreme-history", () => runPDArrayEngine(extremeSrc)));
+  let extremePdHigh = extremePd?.state.highestHigh ?? 0;
+  let extremePdLow = extremePd?.state.lowestLow ?? 0;
+  const extremeProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
+  if (extremeProtected != null && Number.isFinite(extremeProtected) && extremePdHigh > extremePdLow) {
+    if (direction === "LONG") extremePdLow = Math.min(extremePdLow, extremeProtected);
+    else extremePdHigh = Math.max(extremePdHigh, extremeProtected);
+  }
+  const extremePoiPdQualified =
+    decisionalPoi.status === "VALID_PROTECTED" &&
+    extremePdHigh > extremePdLow &&
+    validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction);
+  const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" &&
+    !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
+
   const decS1 = decisionalEligible ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction)) : null;
   const extS1 = measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
@@ -451,15 +470,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
-  // Compare the same Decisional entry against the matrix-native HTF dealing range.
-  // Backtests supply only HTF candles closed at this setup cutoff, preventing look-ahead.
-  const htfPdRange = views.htf.length
-    ? measure("htfPdComparison", () => memoized(input, "htfPdComparison", [views.htf], "full-htf-history", () => runPDArrayEngine(views.htf)))
-    : undefined;
-  const htfPdQualified = poiTrack !== "DECISIONAL"
+  // Report the Extreme POI PD gate applied to the MTF Decisional POI.
+  // The qualification is independent of the selected execution track so the report
+  // can show why a Decisional MTF setup was accepted or rejected.
+  const htfPdQualified = decisionalPoi.status !== "VALID_PROTECTED"
     ? null
-    : htfPdRange && htfPdRange.state.highestHigh > htfPdRange.state.lowestLow
-      ? validFibEntry(entryB, htfPdRange.state.highestHigh, htfPdRange.state.lowestLow, direction)
+    : extremePdHigh > extremePdLow
+      ? validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction)
       : null;
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
