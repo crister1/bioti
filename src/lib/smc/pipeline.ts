@@ -347,7 +347,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Extreme POI PD is the directional gate for the MTF Decisional POI.
   // Build the range from the Extreme POI's native hierarchy, anchored to its protected
   // external level where available; then test the MTF Decisional POI midpoint inside it.
-  const extremeProtected = canonicalRange?.protectedLevel;
   const extremePd = measure("extremePoiPd", () =>
     memoized(input, "extremePoiPd", [views.htf],
       `canonical|${canonicalRange?.protectedLevel ?? "missing"}|${canonicalRange?.externalRange ?? "missing"}|${direction}`,
