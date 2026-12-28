@@ -13,7 +13,7 @@ describe("backtest execution lifecycle", () => {
     expect(resolveHtfPdReportResult("DECISIONAL", true)).toBe("NO FILL");
     expect(resolveHtfPdReportResult("DECISIONAL", false)).toBe("NOT QUALIFIED");
     expect(resolveHtfPdReportResult("DECISIONAL", null)).toBe("N/A");
-    expect(resolveHtfPdReportResult("EXTREME", true, "WIN")).toBe("N/A");
+    expect(resolveHtfPdReportResult("EXTREME", true, "WIN")).toBe("WIN");
   });
 
   it("keeps an untouched pending limit active regardless of candle count", () => {
