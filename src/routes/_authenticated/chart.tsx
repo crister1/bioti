@@ -200,7 +200,7 @@ function ChartPage() {
   useEffect(() => {
     const l = loadLedger(currentKey);
     setCumulative(
-      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups }) : null,
+      l ? statsFromTrades(l.trades, { filteredSetups: l.filteredSetups, noFillSetups: l.noFillSetups, reports: l.reports }) : null,
     );
     setCumulativeAt(l?.updatedAt ?? 0);
   }, [currentKey]);
@@ -366,14 +366,24 @@ function ChartPage() {
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
+
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {candles.length === 0 ? "Waiting for provider-native candles." : "Press Run to evaluate the complete available 30-day provider-native history."}
+            </p>
+          )}
+          {!btRunning && !backtest && candles.length > 0 ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} provider-native candles fetched.</p>
+          ) : null}
               <details className="mt-3 rounded-lg border border-border">
                 <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold">
-                  Trade reports ({backtest.reports.length}) · {backtest.trades.length} filled · {backtest.noFillSetups} no fill
+                  Trade reports ({tradeReports.length}) · {tradeReports.filter((r) => r.status === "FILLED").length} filled · {tradeReports.filter((r) => r.status === "NO_FILL").length} no fill
                 </summary>
                 <div className="space-y-2 border-t border-border p-2">
-                  {backtest.reports.length === 0 ? (
+                  {tradeReports.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground">No qualified setups to report.</p>
-                  ) : backtest.reports.map((report, index) => {
+                  ) : tradeReports.map((report, index) => {
                     const filled = report.status === "FILLED";
                     const item = filled ? report.trade : report;
                     return (
@@ -416,15 +426,6 @@ function ChartPage() {
                   })}
                 </div>
               </details>
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {candles.length === 0 ? "Waiting for provider-native candles." : "Press Run to evaluate the complete available 30-day provider-native history."}
-            </p>
-          )}
-          {!btRunning && !backtest && candles.length > 0 ? (
-            <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} provider-native candles fetched.</p>
-          ) : null}
           {cumulative && cumulative.totalTrades > 0 ? (
             <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
               <div className="flex items-center justify-between">
