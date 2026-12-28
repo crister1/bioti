@@ -505,8 +505,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? "HTF protected level → external TP2"
     : "HTF protected/external range unavailable";
   const fibRangeValid = !!pdRangeOptions?.dealingRange && pdOk;
-  const fibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
-  const zone = fibZone(fibVal);
+  // Keep market location and proposed-entry qualification separate:
+  // AnalysisResult.fibLevel/fibZone describe CURRENT PRICE, while the checklist
+  // validates the proposed Entry B against the same canonical HTF dealing range.
+  const currentFibVal = fibRangeValid ? fibLevel(last.close, swingHigh, swingLow) : 0.5;
+  const currentZone = fibZone(currentFibVal);
+  const entryFibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
+  const entryZone = fibZone(entryFibVal);
   const fibValid = fibRangeValid && validFibEntry(entryB, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
@@ -579,7 +584,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Fib ${(fibVal * 100).toFixed(0)}% · ${zone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Entry Fib ${(entryFibVal * 100).toFixed(0)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
@@ -720,8 +725,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     biasTimeframe: bias.biasTimeframe,
     counterTrendAllowed: bias.counterTrendAllowed,
     counterTrendReason: bias.counterTrendReason,
-    fibLevel: fibVal,
-    fibZone: zone,
+    fibLevel: currentFibVal,
+    fibZone: currentZone,
     checklist,
     confluence,
     rr,
