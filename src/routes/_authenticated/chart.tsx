@@ -400,6 +400,8 @@ function ChartPage() {
                           <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
                           <span className="text-right font-medium">{item.poiType}</span>
+                          <span className="text-muted-foreground">HTF PD result</span>
+                          <span className={`text-right font-semibold ${item.htfPdResult === "WIN" ? "text-emerald-400" : item.htfPdResult === "LOSS" || item.htfPdResult === "NOT QUALIFIED" ? "text-red-400" : "text-muted-foreground"}`}>{item.htfPdResult ?? "N/A"}</span>
                           <span className="text-muted-foreground">POI zone (high / low)</span>
                           <span className="text-right font-mono">{item.poiHigh.toPrecision(8)} / {item.poiLow.toPrecision(8)}</span>
                           <span className="text-muted-foreground">LTF confirmation</span>
