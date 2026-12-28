@@ -458,23 +458,27 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- Premium / discount: HTF dealing range, using the complete available HTF history ----
   const fibSource = views.htf;
+  const htfProtectedLevel = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
+  const pdRangeOptions = htfProtectedLevel != null && Number.isFinite(htfProtectedLevel) &&
+    Number.isFinite(tp2) && (direction === "LONG" ? tp2 > htfProtectedLevel : tp2 < htfProtectedLevel)
+    ? { dealingRange: { protectedLevel: htfProtectedLevel, externalRange: tp2, direction } }
+    : undefined;
   const pd = measure("pdArrayEngine", () =>
-    memoized(input, "pdArrayEngine", [fibSource], "full-history", () => runPDArrayEngine(fibSource)));
+    memoized(input, "pdArrayEngine", [fibSource], `full-history|protected-to-tp2|${pdRangeOptions?.dealingRange?.protectedLevel ?? "missing"}|${pdRangeOptions?.dealingRange?.externalRange ?? "missing"}|${direction}`, () => runPDArrayEngine(fibSource, pdRangeOptions)));
   const pdOk = !!pd && Number.isFinite(pd.state.highestHigh) && Number.isFinite(pd.state.lowestLow)
     && pd.state.highestHigh > pd.state.lowestLow;
   const macroHigh = pdOk ? pd!.state.highestHigh : Math.max(...fibSource.map((c) => c.high));
   const macroLow = pdOk ? pd!.state.lowestLow : Math.min(...fibSource.map((c) => c.low));
-  // All execution tracks use the same matrix HTF dealing range; no MTF/LTF fallback or
-  // local-leg override is allowed to silently change the general premium/discount calculation.
-  let swingHigh = macroHigh;
-  let swingLow = macroLow;
-  let pdSource = "HTF dealing range";
-  const htfProtected = direction === "LONG" ? extLevels.protectedLow?.price : extLevels.protectedHigh?.price;
-  if (htfProtected != null && Number.isFinite(htfProtected)) {
-    if (direction === "LONG" && htfProtected < macroHigh) swingLow = Math.min(macroLow, htfProtected);
-    if (direction === "SHORT" && htfProtected > macroLow) swingHigh = Math.max(macroHigh, htfProtected);
-    pdSource = "HTF protected range";
-  }
+  // Fib and PD engine now share the exact protected-level → external TP2 geometry.
+  let swingHigh = pdRangeOptions?.dealingRange
+    ? (direction === "LONG" ? tp2 : htfProtectedLevel!)
+    : macroHigh;
+  let swingLow = pdRangeOptions?.dealingRange
+    ? (direction === "LONG" ? htfProtectedLevel! : tp2)
+    : macroLow;
+  const pdSource = pdRangeOptions?.dealingRange
+    ? "HTF protected level → external TP2"
+    : "HTF protected/external range unavailable";
   const fibVal = fibLevel(entryB, swingHigh, swingLow);
   const zone = fibZone(fibVal);
   const fibValid = validFibEntry(entryB, swingHigh, swingLow, direction);
