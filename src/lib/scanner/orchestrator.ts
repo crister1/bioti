@@ -404,7 +404,10 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           formingCandle,
           assetType: asset.type,
         });
-        phaseTimings.liveAnalysisMs += Date.now() - analysisStartedAt;
+        // Freeze the live setup's causal timestamp before deep-history fetches/backtesting.
+        // Later replay outcomes must not become evidence for a setup already observed here.
+        const analysisAt = Date.now();
+        phaseTimings.liveAnalysisMs += analysisAt - analysisStartedAt;
         if (!analysis.confluence.triggered) { share(false); return; }
 
         // Only qualified candidates pay for deep history; backtesting retains full native history.
@@ -443,7 +446,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "LIVE" };
         const historicalPatternOutcomes = buildPatternOutcomes(bt.trades, { ...patternScope, source: "BACKTEST" });
         const combinedPatternOutcomes = [...patternMemoryOutcomes, ...historicalPatternOutcomes];
-        const patternAssessment = assessPattern(patternSignature, combinedPatternOutcomes, Date.now(), patternScope);
+        const patternAssessment = assessPattern(patternSignature, combinedPatternOutcomes, analysisAt, patternScope);
         if (patternAssessment.decision !== "APPROVED") { share(false); return; }
 
         // A Stage-1 reject that reaches this point is a measured false negative:
@@ -471,7 +474,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           tp1: analysis.tp1,
           tp2: analysis.tp2,
           rr: analysis.rr.rr,
-          at: Date.now(),
+          at: analysisAt,
           phase: analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY" ? "PRE_ENTRY" : "CONFIRMED",
         };
         share(true, setup);
