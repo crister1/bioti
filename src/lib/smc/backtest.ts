@@ -100,7 +100,7 @@ export interface BacktestTrade {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
-  extremePoiFibPercent?: number | null;
+  extremePoiFibPercent?: number | null;\n  /** Fib position of the actual OB-mean limit entry, captured at setup creation. */\n  entryFibPercent: number | null;\n  entryPdZone: EntryPdZone;\n  entryPdQualified: boolean | null;
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
@@ -129,7 +129,7 @@ export interface BacktestNoFillReport {
   setupModel: BacktestSetupModel;
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
-  extremePoiFibPercent?: number | null;
+  extremePoiFibPercent?: number | null;\n  /** Fib position of the actual OB-mean limit entry, captured at setup creation. */\n  entryFibPercent: number | null;\n  entryPdZone: EntryPdZone;\n  entryPdQualified: boolean | null;
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
@@ -382,7 +382,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
     setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
-    htfPdQualified: boolean | null; extremePoiFibPercent: number | null;
+    htfPdQualified: boolean | null; extremePoiFibPercent: number | null;\n    entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null;
     extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     confluenceScore: number; confluenceModules: ConfluenceModule[];
