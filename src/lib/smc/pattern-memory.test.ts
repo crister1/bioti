@@ -56,4 +56,32 @@ describe("Pattern Memory authorization", () => {
     expect(evidence.map((item) => item.outcome)).toEqual(["WIN", "LOSS"]);
     expect(evidence.map((item) => item.ts)).toEqual([20, 22]);
   });
+
+  it("authorizes a later setup only after three matching trades have resolved", () => {
+    const trade = (ts: number, resolvedTs: number): BacktestTrade => ({
+      ts, resolvedTs, direction: "LONG", entry: 100, sl: 95, tp1: 110, tp: 115,
+      exit: 115, outcome: "WIN", exitReason: "TP2", tp1Touched: true, hitTP1: false,
+      timedOut: false, unfilledRunner: false, r: 3, reward: 15, rewardR: 3,
+      breakevenMoved: false, confluenceScore: 35, confluenceModules: [],
+      setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", htfPdQualified: true,
+      entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
+      htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
+      htfPdResult: "WIN", poiHigh: 102, poiLow: 98, ltfConfirmation: "CHOCH",
+      closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
+    });
+
+    // Setups created at 10/20/30 resolve at 15/25/35.
+    // At time 34 only two outcomes exist; at 36 all three are causal history.
+    const evidence = buildPatternOutcomes([
+      trade(10, 15), trade(20, 25), trade(30, 35),
+    ], scope);
+
+    expect(assessPattern(signature, evidence, 34, scope)).toMatchObject({
+      decision: "UNPROVEN", wins: 2, losses: 0, resolved: 2,
+    });
+    expect(assessPattern(signature, evidence, 36, scope)).toMatchObject({
+      decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
+    });
+  });
+
 });
