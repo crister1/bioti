@@ -22,11 +22,10 @@ function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): bo
 }
 
 /**
- * Select the canonical protected POI, not the highest-scoring unrelated zone.
- * The OB must physically contain the canonical protected price. When several
- * zones overlap it, bind to the OB origin nearest that protected swing; later
- * wick mitigation does not change its identity. Rule 6-invalidated zones are
- * excluded before ranking, so a stale top candidate cannot hide a valid one.
+ * Select a valid directional POI. HTF Extreme POIs are anchored to and must
+ * contain the canonical protected price; MTF Decisional POIs are selected from
+ * their own timeframe without exact-price containment. Rule 6 invalidation
+ * remains authoritative for either track.
  */
 export function selectProtectedPOIZone(
   candles: Candle[],
