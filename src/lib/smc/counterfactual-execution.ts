@@ -32,6 +32,7 @@ export interface CounterfactualSetupResult {
   originalEntry: number;
   adaptiveEntry: number | null;
   closestMissTs: number | null;
+  noFillResolvedTs: number | null;
   models: Record<CounterfactualModel, CounterfactualTrade>;
 }
 
@@ -106,6 +107,7 @@ export function compareCounterfactualExecution(
   if (afterSignal < 0) {
     return { setupTs: report.ts, direction: report.direction, noFillReason: report.noFillReason,
       originalEntry: report.entry, adaptiveEntry: null, closestMissTs: report.closestMissTs,
+      noFillResolvedTs: report.noFillResolvedTs ?? null,
       models: { ORIGINAL_LIMIT: original,
         ADAPTIVE_LIMIT: unavailable("ADAPTIVE_LIMIT", "No candles after setup timestamp."),
         NEXT_CANDLE_MARKET: unavailable("NEXT_CANDLE_MARKET", "No next candle after setup timestamp.") } };
@@ -123,6 +125,8 @@ export function compareCounterfactualExecution(
   let adaptive: CounterfactualTrade;
   if (approachIndex < 0 || report.closestMissPrice == null || !expectedSide) {
     adaptive = unavailable("ADAPTIVE_LIMIT", "No timestamped expected-side closest approach is available.");
+  } else if (report.noFillResolvedTs != null && report.closestMissTs! >= report.noFillResolvedTs) {
+    adaptive = unavailable("ADAPTIVE_LIMIT", "Closest approach occurred on or after the invalidation candle; repricing would use hindsight.");
   } else {
     const adaptiveEntry = report.closestMissPrice;
     let fillIndex = -1;
@@ -143,6 +147,7 @@ export function compareCounterfactualExecution(
 
   return { setupTs: report.ts, direction: report.direction, noFillReason: report.noFillReason,
     originalEntry: report.entry, adaptiveEntry: report.closestMissPrice, closestMissTs: report.closestMissTs,
+    noFillResolvedTs: report.noFillResolvedTs ?? null,
     models: { ORIGINAL_LIMIT: original, ADAPTIVE_LIMIT: adaptive, NEXT_CANDLE_MARKET: market } };
 }
 
