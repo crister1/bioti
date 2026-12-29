@@ -17,7 +17,7 @@ import {
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -213,7 +213,7 @@ async function monitor(onlyPreEntry = false) {
         ? { macro: deepBtcMacro, inter: deepBtcInter ?? [], micro: deepBtcMicro }
         : undefined;
       const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
-      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType, patternMemoryGate: true, patternMemoryOutcomes: loadPatternOutcomes(patternScope) });
+      const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType });
       savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
