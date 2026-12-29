@@ -23,6 +23,10 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, history, 3, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, history, 4, scope).decision).toBe("APPROVED");
   });
+  it("counts an overlapping setup ID only once", () => {
+    const repeated = { ...outcomes(1, 0)[0], id: "same-setup" };
+    expect(assessPattern(signature, [repeated, repeated, repeated], 100, scope).decision).toBe("UNPROVEN");
+  });
   it("isolates symbol, matrix, mode, and source evidence", () => {
     expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { symbol: "ETHUSDT" }), 100, scope).decision).toBe("UNPROVEN");
