@@ -421,7 +421,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
     pipelineStageMs: {}, pipelineStageCalls: {}, pipelineCacheHits: 0, pipelineCacheMisses: 0,
   };
-  const candles = closedUpTo(opts.candles, Date.now(), matrix.ltf) ?? opts.candles;
+  const candles = closedUpTo(opts.candles, Date.now(), matrix.ltf) ?? [];
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
@@ -615,13 +615,18 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
     }
     const cutoff = closedLtfCandleCutoff(slice[slice.length - 1], matrix.ltf);
+    const closedMtf = closeAtCutoff(opts.mtfCandles, cutoff, matrix.mtf);
+    const closedHtf = closeAtCutoff(opts.htfCandles, cutoff, matrix.htf);
+    // When native provider feeds were supplied, wait for their first closed bars
+    // rather than silently synthesizing MTF/HTF candles from the LTF stream.
+    if ((opts.mtfCandles && !closedMtf?.length) || (opts.htfCandles && !closedHtf?.length)) continue;
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
       symbol, matrix, mode, ltfCandles: slice,
-      mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff, matrix.mtf),
-      htfCandles: closeAtCutoff(opts.htfCandles, cutoff, matrix.htf),
+      mtfCandles: closedMtf,
+      htfCandles: closedHtf,
       btc: opts.btc ? (() => {
         const macro = closeAtCutoff(opts.btc!.macro, cutoff, matrix.htf);
         const inter = closeAtCutoff(opts.btc!.inter, cutoff, matrix.mtf);
