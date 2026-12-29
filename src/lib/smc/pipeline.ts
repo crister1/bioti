@@ -87,6 +87,35 @@ function findPOITapIndex(candles: Candle[], poi: POI, fromIndex = 0): number | n
 function tappedPOI(candles: Candle[], poi: POI, fromIndex: number): boolean {
   return findPOITapIndex(candles, poi, fromIndex) != null;
 }
+/**
+ * Strict outer-decile test against the canonical HTF protected-level range.
+ * Invalid or incomplete ranges fail closed.
+ */
+export function isDeepPdExtreme(
+  direction: Direction,
+  price: number,
+  protectedLevel?: number,
+  externalRange?: number,
+): boolean {
+  if (!Number.isFinite(price) || !Number.isFinite(protectedLevel) || !Number.isFinite(externalRange)) return false;
+  const rangeHigh = Math.max(protectedLevel!, externalRange!);
+  const rangeLow = Math.min(protectedLevel!, externalRange!);
+  if (!(rangeHigh > rangeLow)) return false;
+  const location = fibLevel(price, rangeHigh, rangeLow);
+  return direction === "LONG" ? location < 0.10 : location > 0.90;
+}
+
+export function resolveDeepPdSetupRouting(
+  deepPdExtreme: boolean,
+  setup1State: SetupState,
+): { evaluateSetup1: boolean; evaluateSetup2: boolean; allowSetup1Authorization: boolean } {
+  return {
+    evaluateSetup1: !deepPdExtreme,
+    evaluateSetup2: deepPdExtreme || setup1State !== "AWAITING_LTF_CONFIRMATION",
+    allowSetup1Authorization: !deepPdExtreme,
+  };
+}
+
 export interface PipelineProfileDiagnostics {
   stageMs: Record<string, number>;
   stageCalls: Record<string, number>;
@@ -290,14 +319,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
     : undefined;
   // Route outer HTF dealing-range extremes to Setup 2 only, using current closed price.
-  const deepPdExtreme = (() => {
-    if (!canonicalRange) return false;
-    const rangeHigh = Math.max(canonicalRange.protectedLevel, canonicalRange.externalRange);
-    const rangeLow = Math.min(canonicalRange.protectedLevel, canonicalRange.externalRange);
-    if (!(rangeHigh > rangeLow)) return false;
-    const location = fibLevel(last.close, rangeHigh, rangeLow);
-    return direction === "LONG" ? location < 0.10 : location > 0.90;
-  })();
+  const deepPdExtreme = isDeepPdExtreme(
+    direction,
+    last.close,
+    canonicalRange?.protectedLevel,
+    canonicalRange?.externalRange,
+  );
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(
     matrix.name, last.close, tfMap,
     (source, window) => memoized(input, "pdArrayEngine", [source],
@@ -368,7 +395,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     ? measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction))
     : { state: "TRACKING" as const, detail: "Setup 1 disabled at the outer 10% HTF dealing-range extreme; evaluating Setup 2 only" };
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
-  const extS2 = deepPdExtreme || extS1.state !== "AWAITING_LTF_CONFIRMATION"
+  const deepPdRouting = resolveDeepPdSetupRouting(deepPdExtreme, extS1.state);
+  const extS2 = deepPdRouting.evaluateSetup2
     ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction))
     : null;
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
@@ -382,7 +410,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Setup 1 — Induced OB mitigation (respected POI).
   const setup1 = deepPdExtreme ? extS1 : poiTrack === "DECISIONAL" ? decS1! : extS1;
-  let setupModel: SetupModel = !deepPdExtreme && setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
+  let setupModel: SetupModel = deepPdRouting.allowSetup1Authorization && setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   // The completed setup event, not the older OB creation timestamp, starts LTF tracking.
