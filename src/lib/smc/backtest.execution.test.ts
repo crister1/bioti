@@ -8,22 +8,22 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 });
 
 describe("backtest execution lifecycle", () => {
-  it("enforces execution-OB Fib positioning against the distinct primary POI midpoint", () => {
+  it("keeps directional premium/discount qualification without relative POI Fib ordering", () => {
     const range = { high: 200, low: 100 };
-    // SHORT: execution OB mean must be below the primary POI midpoint.
-    const shortPrimaryPoiMid = 180;
-    const shortExecutionObMean = 176;
-    expect(validEntryFibRelativeToPoi(shortExecutionObMean, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(true);
-    expect(validEntryFibRelativeToPoi(184, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(false);
-    // LONG: execution OB mean must be above the primary POI midpoint.
-    const longPrimaryPoiMid = 120;
-    const longExecutionObMean = 124;
-    expect(validEntryFibRelativeToPoi(longExecutionObMean, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(true);
-    expect(validEntryFibRelativeToPoi(116, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(false);
-    // Reusing the primary POI as the execution OB is invalid; incomplete ranges fail closed.
-    expect(validEntryFibRelativeToPoi(shortPrimaryPoiMid, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(false);
-    expect(validEntryFibRelativeToPoi(longPrimaryPoiMid, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(false);
-    expect(validEntryFibRelativeToPoi(124, 120, 100, 100, "LONG")).toBe(false);
+    // Both entries are valid in their directional PD zones regardless of POI midpoint.
+    expect(validFibEntry(124, range.high, range.low, "LONG")).toBe(true);
+    expect(validFibEntry(116, range.high, range.low, "LONG")).toBe(true);
+    expect(validFibEntry(176, range.high, range.low, "SHORT")).toBe(true);
+    expect(validFibEntry(184, range.high, range.low, "SHORT")).toBe(true);
+    expect(validFibEntry(150, range.high, range.low, "LONG")).toBe(false);
+    expect(validFibEntry(150, range.high, range.low, "SHORT")).toBe(false);
+  });
+
+  it("measures closest non-fill distance in percent and R with approach-side classification", () => {
+    expect(resolveClosestMissMetrics("LONG", 100, 10, 102)).toEqual({ distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE" });
+    expect(resolveClosestMissMetrics("SHORT", 100, 10, 98)).toEqual({ distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE" });
+    expect(resolveClosestMissMetrics("LONG", 100, 10, 98).approach).toBe("OPPOSITE_SIDE");
+    expect(resolveClosestMissMetrics("SHORT", 100, 10, null).approach).toBe("UNAVAILABLE");
   });
 
   it("reports Entry Fib from the actual execution price, not the POI midpoint", () => {
