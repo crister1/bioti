@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { assessPattern, buildPatternOutcomes, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assessPattern, buildPatternOutcomes, loadPatternOutcomes, patternFingerprint, patternMemoryStorageKey, savePatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 import type { BacktestTrade } from "./backtest";
 const signature: PatternSignature = { direction: "LONG", setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", ltfConfirmation: "CHOCH", entryPdZone: "DISCOUNT", htfPdQualified: true };
 const scope: PatternScope = { symbol: "BTCUSDT", matrix: "A", mode: "strict", source: "BACKTEST" };
@@ -74,5 +74,53 @@ describe("Pattern Memory authorization", () => {
       trade({ ts: 11, resolvedTs: 21, poiTs: 8 }),
     ], scope);
     expect(distinctPoi[0].id).not.toBe(evidence[0].id);
+  });
+});
+
+
+describe("Pattern Memory persistence", () => {
+  const storage = new Map<string, string>();
+  const localStorageMock = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+    clear: () => storage.clear(),
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    get length() { return storage.size; },
+  };
+
+  afterEach(() => {
+    storage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("uses an isolated v2 namespace and never reads legacy v1 evidence", () => {
+    vi.stubGlobal("window", { localStorage: localStorageMock });
+    const v2Key = patternMemoryStorageKey(scope);
+    const v1Key = v2Key.replace("bioti.pattern-memory.v2", "bioti.pattern-memory");
+    storage.set(v1Key, JSON.stringify(outcomes(3, 0)));
+    expect(v2Key).toContain("bioti.pattern-memory.v2:");
+    expect(loadPatternOutcomes(scope)).toEqual([]);
+  });
+
+  it("merges persisted evidence by stable ID without double-counting replay overlap", () => {
+    vi.stubGlobal("window", { localStorage: localStorageMock });
+    const first = outcomes(1, 0)[0];
+    const duplicate = { ...first, ts: first.ts + 10, outcome: "LOSS" as const };
+    savePatternOutcomes(scope, [first]);
+    savePatternOutcomes(scope, [duplicate, duplicate]);
+    const loaded = loadPatternOutcomes(scope);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].id).toBe(first.id);
+    expect(loaded[0].outcome).toBe("LOSS");
+    expect(loaded[0].ts).toBe(duplicate.ts);
+  });
+
+  it("does not allow evidence from another scope to enter the current scope", () => {
+    vi.stubGlobal("window", { localStorage: localStorageMock });
+    const otherScope = { ...scope, matrix: "B" };
+    savePatternOutcomes(otherScope, outcomes(3, 0, { matrix: "B" }));
+    expect(loadPatternOutcomes(scope)).toEqual([]);
+    expect(loadPatternOutcomes(otherScope)).toHaveLength(3);
   });
 });
