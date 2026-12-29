@@ -743,8 +743,3 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
 }
 
-/** Public entry point: evaluate only the selected matrix's native hierarchy. */
-export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const res = runPipeline(input);
-  return input.btc ? applyBtcModifier(res, input) : res;
-}
