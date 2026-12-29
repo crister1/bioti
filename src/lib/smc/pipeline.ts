@@ -3,7 +3,7 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
-import { fibLevel, fibZone, validFibEntry } from "./fib";
+import { fibLevel, fibZone, validFibEntry, validEntryFibRelativeToPoi } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
 import { scoreConfluence } from "./confluence";
@@ -566,8 +566,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const currentFibVal = fibRangeValid ? fibLevel(last.close, swingHigh, swingLow) : 0.5;
   const currentZone = fibZone(currentFibVal);
   const entryFibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
+  const poiFibVal = fibRangeValid ? fibLevel(poi.ob.mid, swingHigh, swingLow) : 0.5;
   const entryZone = fibZone(entryFibVal);
-  const fibValid = fibRangeValid && validFibEntry(entryB, swingHigh, swingLow, direction);
+  const fibValid = fibRangeValid &&
+    validFibEntry(entryB, swingHigh, swingLow, direction) &&
+    validEntryFibRelativeToPoi(entryB, poi.ob.mid, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
   // can show why a Decisional MTF setup was accepted or rejected.
@@ -639,7 +642,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Entry Fib ${(entryFibVal * 100).toFixed(0)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${direction === "LONG" ? "LONG requires Entry > POI" : "SHORT requires Entry < POI"} · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
@@ -750,7 +753,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!fibValid) failureReasons.push(direction === "LONG" ? "Entry not in discount (needs < 0.50 fib)" : "Entry not in premium (needs > 0.50 fib)");
+  if (!fibValid) failureReasons.push(direction === "LONG"
+    ? "Invalid LONG Fib positioning: entry must be in discount and deeper than the POI midpoint (Entry Fib > POI Fib)"
+    : "Invalid SHORT Fib positioning: entry must be in premium and deeper than the POI midpoint (Entry Fib < POI Fib)");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
