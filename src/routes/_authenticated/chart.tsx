@@ -24,6 +24,7 @@ import {
 } from "@/lib/smc";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
+import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
@@ -164,6 +165,7 @@ function ChartPage() {
   // that is what froze the page. It runs on demand against a snapshot of the current data.
   const [btRunning, setBtRunning] = useState(false);
   const [btResult, setBtResult] = useState<BacktestResult | null>(null);
+  const [counterfactualStudy, setCounterfactualStudy] = useState<ReturnType<typeof runCounterfactualStudy> | null>(null);
   const btRunId = useRef(0);
   const btAbortRef = useRef<AbortController | null>(null);
   // Cumulative ledger: every run is merged into localStorage so the sample keeps growing past
@@ -203,6 +205,9 @@ function ChartPage() {
       const result = await runBacktestInWorker(snapshot, controller.signal);
       if (runId !== btRunId.current) return;
       setBtResult(result);
+      // Replay this run only against the exact LTF snapshot sent to the worker.
+      const noFillReports = result.reports.filter((report) => report.status === "NO_FILL");
+      setCounterfactualStudy(runCounterfactualStudy(noFillReports, candles, matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15"));
       const coverage = { from: candles[0].ts, to: candles[candles.length - 1].ts };
       mergeIntoLedger(currentKey, result, coverage);
       const l = loadLedger(currentKey);
@@ -225,6 +230,7 @@ function ChartPage() {
     btAbortRef.current = null;
     setBtRunning(false);
     setBtResult(null);
+    setCounterfactualStudy(null);
     return () => btAbortRef.current?.abort();
   }, [symbol, matrix, mode]);
 
@@ -348,6 +354,26 @@ function ChartPage() {
               {candles.length === 0 ? "Waiting for provider-native candles." : "Press Run to evaluate the complete available 30-day provider-native history."}
             </p>
           )}
+          {counterfactualStudy ? (
+            <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
+              <div className="text-[9px] uppercase tracking-widest text-muted-foreground mb-2">Counterfactual execution study · this run only</div>
+              <div className="mb-2 text-muted-foreground">
+                {counterfactualStudy.tp2BeforeEntryCount} TP2-before-entry setups · adaptive limit and next-candle market replay.
+                Default research costs: 3 bps spread + slippage and 0.05% fee per side. Not venue-calibrated.
+              </div>
+              {(["ADAPTIVE_LIMIT", "NEXT_CANDLE_MARKET"] as const).map((model) => {
+                const s = counterfactualStudy.tp2BeforeEntry[model];
+                return (
+                  <div key={model} className="mb-2 rounded border border-border p-2">
+                    <div className="font-semibold">{model === "ADAPTIVE_LIMIT" ? "Adaptive limit" : "Next-candle market"}</div>
+                    <div>{s.filled} resolved fills · {s.tp2} TP2 · {s.tp1} TP1 · {s.sl} SL · {s.noFill} no fill · {s.invalidRr} invalid R:R</div>
+                    <div>{s.winRate.toFixed(1)}% win rate · {s.averageNetR.toFixed(2)} average net R · PF {Number.isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : "∞"}</div>
+                  </div>
+                );
+              })}
+              <div className="text-muted-foreground">Original limit: {counterfactualStudy.tp2BeforeEntry.ORIGINAL_LIMIT.noFill} remained unfilled by definition. Historical counterfactuals only; not live execution claims.</div>
+            </div>
+          ) : null}
           {!btRunning && !backtest && candles.length > 0 ? (
             <p className="mt-1 text-[10px] text-muted-foreground">{evaluatedLabel} · {candles.length} provider-native candles fetched.</p>
           ) : null}
