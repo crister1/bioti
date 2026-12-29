@@ -4,7 +4,8 @@
  * Pure, headless helpers consumed by pipeline.ts. Every function only reads CLOSED candles,
  * except the SCOB evaluator, which may additionally receive the forming LTF bar (Candle 3).
  */
-import type { Candle, Direction, POI, TimeframeMatrix } from "./types";
+import type { Candle, Direction, POI, Timeframe, TimeframeMatrix } from "./types";
+import { timeframeDurationMs } from "./matrix";
 import { atr } from "./atr";
 import { findSwings } from "./liquidity";
 import { detectSMCZones, type SMCZone } from "./zones";
@@ -231,7 +232,7 @@ export interface Setup1Result {
  *  → AWAITING_LTF_CONFIRMATION.
  */
 export function evaluateSetup1(
-  idmFeeds: { tf: string; candles: Candle[] }[],
+  idmFeeds: { tf: Timeframe; candles: Candle[] }[],
   poi: POI,
   direction: Direction,
 ): Setup1Result {
@@ -284,7 +285,7 @@ export function evaluateSetup1(
       if (!idmSwept(idm, wick, direction, pip)) continue;
       const tapsBody = candleOverlapsPoi(k, poi);
       if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts + timeframeDurationMs(feed.tf), detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
       }
     }
     best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
@@ -317,6 +318,7 @@ export function evaluateSetup2(
   _zone: SMCZone | null,
   levels: ProtectedLevels,
   direction: Direction,
+  htfTimeframe: Timeframe,
 ): Setup2Result {
   const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   // Setup 2 is exclusively a protected-level raid. Never fall back to internal
@@ -348,7 +350,10 @@ export function evaluateSetup2(
     }
     if (raidTs == null || raidExtreme == null) continue;
 
-    const confirmingHtf = htf.filter((c) => c.ts >= raidTs!);
+    // Include the HTF candle that CONTAINS the LTF raid. Candle timestamps are opens,
+    // so comparing open timestamps alone incorrectly drops an in-progress containing bar.
+    // The exclusive close boundary also prevents using a bar that closed exactly at raid time.
+    const confirmingHtf = htf.filter((c) => c.ts + timeframeDurationMs(htfTimeframe) > raidTs!);
     const invalid = confirmingHtf.some((c) => direction === "LONG"
       ? c.close < level.price : c.close > level.price);
     if (invalid) { invalidated = true; continue; }
@@ -361,7 +366,10 @@ export function evaluateSetup2(
         detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
     return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
-      activationTs: confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price)?.ts,
+      activationTs: (() => {
+        const confirmation = confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price);
+        return confirmation ? confirmation.ts + timeframeDurationMs(htfTimeframe) : undefined;
+      })(),
       detail: `VALID PROTECTED-LEVEL LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 
