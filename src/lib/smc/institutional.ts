@@ -339,13 +339,6 @@ export function evaluateSetup2(
       if (!raided) continue;
       raidTs = c.ts;
       raidExtreme = direction === "LONG" ? c.low : c.high;
-      // Continue collecting the deepest excursion while the same raid remains unresolved.
-      for (const later of ltf) {
-        if (later.ts <= c.ts) continue;
-        const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
-        if (stillBeyond) raidExtreme = direction === "LONG"
-          ? Math.min(raidExtreme, later.low) : Math.max(raidExtreme, later.high);
-      }
       break;
     }
     if (raidTs == null || raidExtreme == null) continue;
@@ -359,17 +352,26 @@ export function evaluateSetup2(
     if (invalid) { invalidated = true; continue; }
 
     // Require an HTF candle at/after the raid to have closed back on the protected side.
-    const rejected = confirmingHtf.some((c) => direction === "LONG"
+    const confirmation = confirmingHtf.find((c) => direction === "LONG"
       ? c.close > level.price : c.close < level.price);
+    const activationTs = confirmation ? confirmation.ts + timeframeDurationMs(htfTimeframe) : undefined;
+    const rejected = confirmation != null;
+
+    // The raid remains unresolved only until the confirming HTF candle closes.
+    // Do not let a later, separate raid widen the original setup's stop anchor.
+    for (const later of ltf) {
+      if (later.ts < raidTs!) continue;
+      if (activationTs != null && later.ts >= activationTs) break;
+      const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
+      if (stillBeyond) raidExtreme = direction === "LONG"
+        ? Math.min(raidExtreme!, later.low) : Math.max(raidExtreme!, later.high);
+    }
+
     if (!rejected) {
       return { state: "VALID_LIQUIDITY_RAID", protectedLevel: level.price, raidExtreme,
         detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
-    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
-      activationTs: (() => {
-        const confirmation = confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price);
-        return confirmation ? confirmation.ts + timeframeDurationMs(htfTimeframe) : undefined;
-      })(),
+    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme, activationTs,
       detail: `VALID PROTECTED-LEVEL LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 
