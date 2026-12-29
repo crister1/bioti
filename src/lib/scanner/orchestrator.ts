@@ -9,7 +9,7 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { assessPattern, buildPatternOutcomes, loadLivePatternOutcomes, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
+import { assessPattern, buildPatternOutcomes, loadPatternOutcomes, savePatternOutcomes, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
 import { resolveEntryFibReport } from "@/lib/smc/backtest";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
