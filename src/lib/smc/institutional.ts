@@ -52,6 +52,15 @@ export interface ProtectedLevels {
   engineered: StructuralLevel[];
 }
 
+/** True only for the sweep event that created the canonical strong protected swing. */
+export function isCanonicalProtectedSweep(level: StructuralLevel | undefined, direction: Direction): boolean {
+  return !!level &&
+    level.tag === (direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH") &&
+    level.side === (direction === "LONG" ? "LOW" : "HIGH") &&
+    level.sweptLevel != null &&
+    level.sweepIndex != null;
+}
+
 /**
  * Track A (LOW) / Track B (HIGH):
  *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered

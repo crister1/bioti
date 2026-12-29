@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Candle, Direction, POI } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes, timeframeDurationMs } from "./matrix";
 import {
-  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
 

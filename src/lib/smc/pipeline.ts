@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
-  validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
+  isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 
@@ -431,8 +431,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Checklist sweep is the raid that created the canonical HTF protected level.
   // It is deliberately not interchangeable with Setup 1's later IDM sweep,
   // Setup 2's engineered-liquidity raid, or Frequency's post-POI LTF sweep.
-  const canonicalSweep = canonicalProtected?.tag === (direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH") &&
-    canonicalProtected.sweptLevel != null && canonicalProtected.sweepIndex != null;
+  const canonicalSweep = isCanonicalProtectedSweep(canonicalProtected, direction);
   const sweep = {
     swept: canonicalSweep,
     price: canonicalSweep ? canonicalProtected!.price : undefined,

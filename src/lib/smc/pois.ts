@@ -10,39 +10,49 @@ import type { StructuralLevel } from "./institutional";
  * later candle CLOSES past the 50% body midpoint (below for bullish, above for bearish).
  */
 /**
- * The primary POI must physically contain the canonical protected price.
- * Do not substitute a merely high-scoring directional zone elsewhere in the range.
- *
- * A first wick tap is a lifecycle event, not invalidation: retain the zone after
- * mitigation so IDM sweep/retap tracking can finish. Rule 6 below remains the
- * hard invalidation (a later close through the 50% mean threshold).
+ * Rule 6 is the hard invalidation. A wick tap/mitigation alone must not erase
+ * the primary POI while the IDM → sweep → retap sequence is still developing.
  */
-function zoneFor(
-  candles: Candle[],
-  direction: Direction,
-  protectedLevel?: StructuralLevel,
-  requireOriginIndexAnchor = false,
-): SMCZone | null {
-  if (!protectedLevel || protectedLevel.side !== (direction === "LONG" ? "LOW" : "HIGH")) return null;
-  const { zones } = detectSMCZones(candles);
-  const anchored = zones
-    .filter((z) => z.direction === direction)
-    .filter((z) => z.low <= protectedLevel.price && protectedLevel.price <= z.high)
-    // On the canonical HTF feed, the protected pivot candle must be part of
-    // the OB origin block itself. MTF decisional zones are price-anchored to
-    // that same HTF protected level because their candle indices are different.
-    .filter((z) => !requireOriginIndexAnchor ||
-      (z.startIndex <= protectedLevel.index && protectedLevel.index <= z.endIndex))
-    .sort((a, b) => b.score - a.score || b.displacementIndex - a.displacementIndex);
-  return anchored[0] ?? null;
-}
-
 function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
   for (let j = zone.endIndex + 1; j < candles.length; j++) {
     const c = candles[j];
     if (direction === "LONG" ? c.close < zone.mid : c.close > zone.mid) return false;
   }
   return true;
+}
+
+/**
+ * Select the canonical protected POI, not the highest-scoring unrelated zone.
+ * The OB must physically contain the canonical protected price. When several
+ * zones overlap it, bind to the OB origin nearest that protected swing; later
+ * wick mitigation does not change its identity. Rule 6-invalidated zones are
+ * excluded before ranking, so a stale top candidate cannot hide a valid one.
+ */
+export function selectProtectedPOIZone(
+  candles: Candle[],
+  zones: SMCZone[],
+  direction: Direction,
+  protectedLevel?: StructuralLevel,
+): SMCZone | null {
+  if (!protectedLevel || protectedLevel.side !== (direction === "LONG" ? "LOW" : "HIGH")) return null;
+  const anchored = zones
+    .filter((z) => z.direction === direction)
+    .filter((z) => z.low <= protectedLevel.price && protectedLevel.price <= z.high)
+    .filter((z) => passesRule6(candles, z, direction));
+  if (!anchored.length) return null;
+  return anchored.sort((a, b) =>
+    Math.abs(a.ts - protectedLevel.ts) - Math.abs(b.ts - protectedLevel.ts) ||
+    b.score - a.score ||
+    b.displacementIndex - a.displacementIndex,
+  )[0];
+}
+
+function zoneFor(
+  candles: Candle[],
+  direction: Direction,
+  protectedLevel?: StructuralLevel,
+): SMCZone | null {
+  return selectProtectedPOIZone(candles, detectSMCZones(candles).zones, direction, protectedLevel);
 }
 
 export function detectOrderBlock(
