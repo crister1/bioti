@@ -17,7 +17,7 @@ const report = (overrides: Partial<BacktestNoFillReport> = {}): BacktestNoFillRe
   noFillReason: "TP2_BEFORE_ENTRY", ...overrides,
 });
 
-const lowCosts = { spreadBps: 0, slippageBps: 0, feeRate: 0, minimumR: 3 };
+const lowCosts = { spreadBps: 0, slippageBps: 0, feeRate: 0, minimumR: 1 };
 
 describe("counterfactual execution research", () => {
   it("keeps adaptive execution from filling on the candle that revealed the closest approach", () => {
@@ -28,7 +28,7 @@ describe("counterfactual execution research", () => {
     expect(result.models.ADAPTIVE_LIMIT.entryTs).toBe(2);
   });
 
-  it("replays a repriced limit only on later candles and applies the 3R gate", () => {
+  it("replays a repriced limit only on later candles and applies the 1R minimum gate", () => {
     const result = compareCounterfactualExecution(report(), [
       bar(1, 104, 105, 103), bar(2, 104, 106, 103), bar(3, 104, 146, 102),
     ], false, lowCosts);
@@ -37,7 +37,15 @@ describe("counterfactual execution research", () => {
     expect(result.models.ADAPTIVE_LIMIT.netR).toBeGreaterThan(0);
   });
 
-  it("uses the next candle open for market entry, not its later low or high", () => {
+
+  it("accepts an executable entry that meets 1:1 R:R even when it is below 3:1", () => {
+    const result = compareCounterfactualExecution(report(), [
+      bar(1, 104, 105, 103), bar(2, 117.5, 118, 117), bar(3, 118, 146, 117),
+    ], false, { spreadBps: 0, slippageBps: 0, feeRate: 0, minimumR: 1 });
+    expect(result.models.NEXT_CANDLE_MARKET.outcome).toBe("TP2");
+    expect(result.models.NEXT_CANDLE_MARKET.entry).toBe(117.5);
+  });
+\n  it("uses the next candle open for market entry, not its later low or high", () => {
     const result = compareCounterfactualExecution(report(), [
       bar(1, 104, 105, 103), bar(2, 102, 106, 101), bar(3, 110, 146, 109),
     ], false, lowCosts);
