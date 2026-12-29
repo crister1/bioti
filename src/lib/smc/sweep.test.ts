@@ -27,6 +27,8 @@ describe("Liquidity sweep event chronology", () => {
       mk(15, 101, 94, 96), // later raid of older 95 anchor
       mk(16, 102, 96, 99),
       mk(17, 103, 97, 100),
+      mk(18, 104, 98, 100),
+      mk(19, 104, 99, 101),
     ];
 
     const result = detectLiquiditySweep(candles, "LONG");
