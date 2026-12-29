@@ -23,8 +23,8 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, history, 3, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, history, 4, scope).decision).toBe("APPROVED");
   });
-  it("isolates symbol, matrix, mode, and source evidence", () => {
-    expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("UNPROVEN");
+  it("combines BACKTEST and LIVE evidence while isolating symbol, matrix, and mode", () => {
+    expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("APPROVED");
     expect(assessPattern(signature, outcomes(3, 0, { symbol: "ETHUSDT" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { matrix: "B" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { mode: "frequency" }), 100, scope).decision).toBe("UNPROVEN");
