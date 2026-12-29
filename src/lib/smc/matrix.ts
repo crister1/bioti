@@ -50,6 +50,11 @@ export const TF_MINUTES: Record<Timeframe, number> = {
   M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
 };
 
+/** Candle timestamps are bar-open times; this returns the exclusive bar-close boundary. */
+export function timeframeDurationMs(timeframe: Timeframe): number {
+  return TF_MINUTES[timeframe] * 60_000;
+}
+
 /** How many LTF candles compose one `to` candle. */
 export function tfRatio(from: Timeframe, to: Timeframe): number {
   return Math.max(1, Math.round(TF_MINUTES[to] / TF_MINUTES[from]));
