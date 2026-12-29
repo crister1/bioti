@@ -10,6 +10,7 @@ import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
+import { loadPatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
@@ -133,7 +134,9 @@ function AnalysisPage() {
     const btc = btcMacro?.length && btcMicro?.length
       ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
       : undefined;
+    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
     return processSMCStream({
+      patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
       btc,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
     });
