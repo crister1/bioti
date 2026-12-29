@@ -40,6 +40,10 @@ export interface StructuralLevel {
   tag: StructuralTag;
   /** Every non-protected swing is an IDM target usable by Setup 1. */
   idmTarget: boolean;
+  /** Prior same-side liquidity pool swept by the wick that formed this protected pivot. */
+  sweptLevel?: number;
+  /** Candle index of the protected-pivot raid; the protected level is only canonical when this exists. */
+  sweepIndex?: number;
 }
 
 export interface ProtectedLevels {
@@ -131,6 +135,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       const tip = ext(candles[pi]);
       // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
       let swept = false;
+      let sweptLevel: number | undefined;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
@@ -140,7 +145,11 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
+          if (side === "LOW" ? cl > pool : cl < pool) {
+            swept = true;
+            sweptLevel = pool;
+            break;
+          }
         }
         if (swept) break;
       }
@@ -159,6 +168,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         price: tip, index: pi, ts: candles[pi].ts, side,
         tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
         idmTarget: !prot,
+        ...(prot && sweptLevel != null ? { sweptLevel, sweepIndex: pi } : {}),
       };
       if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
