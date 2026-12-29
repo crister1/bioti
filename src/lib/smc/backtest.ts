@@ -2,7 +2,7 @@ import type { Candle, ConfluenceModule, Mode, Timeframe, TimeframeMatrix } from 
 import { timeframeDurationMs } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
-import { assessPattern, buildPatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { buildPatternOutcomes, type PatternOutcome, type PatternScope } from "./pattern-memory";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -684,12 +684,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
-    if (opts.patternMemoryGate) {
-      const scope: PatternScope = { symbol, matrix: matrix.name, mode: mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
-      const signature: PatternSignature = { direction: setup.direction, setupModel: setup.setupModel, poiType: setup.poiType, ltfConfirmation: setup.ltfConfirmation, entryPdZone: setup.entryPdZone, htfPdQualified: setup.htfPdQualified };
-      const assessment = assessPattern(signature, opts.patternMemoryOutcomes ?? [], setup.createdAt, scope);
-      if (assessment.decision !== "APPROVED") { patternMemoryRejected++; filtered++; continue; }
-    }
+    // Pattern Memory is deliberately absent from setup authorization and execution.
+    // Every setup accepted by Core SMC proceeds through the normal fill/outcome rules.
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
@@ -772,16 +768,24 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
 }
 
 
-/** Causal two-pass Pattern Memory replay; only prior resolved same-scope backtest trades authorize. */
+/**
+ * Run the Core SMC backtester exactly once, then derive Pattern Memory evidence
+ * from its resolved trades. Historical evidence is learning data only: it never
+ * gates, rewrites, or replays setup execution.
+ */
 export function runBacktest(opts: BacktestOptions): BacktestResult {
-  if (!opts.patternMemoryGate) return runBacktestPass(opts);
-  const baseline = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
-  const scope: PatternScope = { symbol: opts.symbol, matrix: opts.matrix.name, mode: opts.mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
-  const outcomes = [
+  const result = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
+  const scope: PatternScope = {
+    symbol: opts.symbol,
+    matrix: opts.matrix.name,
+    mode: opts.mode === "strict" ? "strict" : "frequency",
+    source: "BACKTEST",
+  };
+  const evidence = [
     ...(opts.patternMemoryOutcomes ?? []).filter((outcome) => outcome.source === "BACKTEST"),
-    ...buildPatternOutcomes(baseline.trades, scope),
+    ...buildPatternOutcomes(result.trades, scope),
   ];
-  const gated = runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
-  return { ...gated, patternMemoryEvidence: outcomes };
-
+  const uniqueEvidence = [...new Map(evidence.map((outcome) => [outcome.id, outcome])).values()]
+    .sort((a, b) => a.ts - b.ts);
+  return { ...result, patternMemoryRejected: 0, patternMemoryEvidence: uniqueEvidence };
 }
