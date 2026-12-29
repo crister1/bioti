@@ -43,7 +43,13 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
 export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScope): PatternOutcome[] {
   return [...trades].filter((t) => t.exitReason !== "BE" && (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
-    ...scope, id: [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
+    ...scope,
+    // Prefer the originating POI/setup identity so the same setup remains one
+    // evidence item across overlapping backtest windows and different fill candles.
+    // Legacy trade rows retain the previous deterministic fallback identity.
+    id: t.setupId
+      ? [scope.source, scope.symbol, scope.matrix, scope.mode, t.setupId].join(":")
+      : [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
     ts: t.resolvedTs!,
     signature: { direction: t.direction, setupModel: t.setupModel, poiType: t.poiType, ltfConfirmation: t.ltfConfirmation,
       entryPdZone: t.entryPdZone, htfPdQualified: t.htfPdQualified },
