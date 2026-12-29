@@ -145,9 +145,9 @@ async function monitor(onlyPreEntry = false) {
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } }),
       ]);
       const now = Date.now();
-      const l = (closedUpTo(ltf.candles, now, matrix.ltf) ?? ltf.candles) as Candle[];
-      const m = (closedUpTo(mtf.candles, now, matrix.mtf) ?? mtf.candles) as Candle[];
-      const h = (closedUpTo(htf.candles, now, matrix.htf) ?? htf.candles) as Candle[];
+      const l = (closedUpTo(ltf.candles, now, matrix.ltf) ?? []) as Candle[];
+      const m = (closedUpTo(mtf.candles, now, matrix.mtf) ?? []) as Candle[];
+      const h = (closedUpTo(htf.candles, now, matrix.htf) ?? []) as Candle[];
       // Do not impose a fixed bar-count threshold: pass all available native history
       // to the structural engine, which owns its own pattern-specific minimums.
       if (!l.length || !m.length || !h.length) continue;
@@ -201,9 +201,9 @@ async function monitor(onlyPreEntry = false) {
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       const deepNow = Date.now();
-      const deepL = (closedUpTo(deepLtf.candles, deepNow, matrix.ltf) ?? deepLtf.candles) as Candle[];
-      const deepM = (closedUpTo(deepMtf.candles, deepNow, matrix.mtf) ?? deepMtf.candles) as Candle[];
-      const deepH = (closedUpTo(deepHtf.candles, deepNow, matrix.htf) ?? deepHtf.candles) as Candle[];
+      const deepL = (closedUpTo(deepLtf.candles, deepNow, matrix.ltf) ?? []) as Candle[];
+      const deepM = (closedUpTo(deepMtf.candles, deepNow, matrix.mtf) ?? []) as Candle[];
+      const deepH = (closedUpTo(deepHtf.candles, deepNow, matrix.htf) ?? []) as Candle[];
       if (!deepL.length || !deepM.length || !deepH.length) continue;
       const deepBtcRaw = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
       const deepBtcMacro = deepBtcRaw ? closedUpTo(deepBtcRaw.macro, deepNow, matrix.htf) : undefined;
