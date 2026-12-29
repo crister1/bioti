@@ -75,6 +75,29 @@ describe("Pattern Memory authorization", () => {
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
   });
 
+  it("uses originating setup identity across overlapping replay windows", () => {
+    const trade = (overrides: Partial<BacktestTrade>): BacktestTrade => ({
+      ts: 120, resolvedTs: 150, setupId: "BTCUSDT|A|strict|SETUP_1_INDUCED_OB|LONG|100|105|95",
+      setupCreatedTs: 100, direction: "LONG", entry: 100, sl: 95, tp1: 110, tp: 115,
+      exit: 115, outcome: "WIN", exitReason: "TP2", tp1Touched: true, hitTP1: false,
+      timedOut: false, unfilledRunner: false, r: 3, reward: 15, rewardR: 3,
+      breakevenMoved: false, confluenceScore: 35, confluenceModules: [],
+      setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", htfPdQualified: true,
+      entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
+      htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
+      htfPdResult: "WIN", poiHigh: 102, poiLow: 98, ltfConfirmation: "CHOCH",
+      closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
+      ...overrides,
+    });
+    const firstReplay = buildPatternOutcomes([trade({ ts: 120, resolvedTs: 150 })], scope);
+    const overlappingReplay = buildPatternOutcomes([trade({ ts: 125, resolvedTs: 155 })], scope);
+    expect(firstReplay[0].id).toBe(overlappingReplay[0].id);
+    expect(firstReplay[0].ts).toBe(150);
+    expect(assessPattern(signature, [...firstReplay, ...overlappingReplay], 200, scope)).toMatchObject({
+      decision: "UNPROVEN", wins: 1, losses: 0, resolved: 1,
+    });
+  });
+
   it("deduplicates repeated backtest outcomes by stable ID", () => {
     const evidence = outcomes(2, 0);
     const third: PatternOutcome = { ...scope, id: "backtest-3", ts: 3, signature, outcome: "WIN" };
