@@ -215,6 +215,8 @@ export interface BacktestResult {
   filteredSetups: number;
   /** Setups rejected because historical backtest evidence did not approve their pattern. */
   patternMemoryRejected: number;
+  /** Resolved baseline BACKTEST evidence produced by the causal first pass. */
+  patternMemoryEvidence?: PatternOutcome[];
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
   /** Pending orders invalidated by SL before entry; never counted as trades or losses. */
@@ -765,5 +767,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     ...(opts.patternMemoryOutcomes ?? []).filter((outcome) => outcome.source === "BACKTEST"),
     ...buildPatternOutcomes(baseline.trades, scope),
   ];
-  return runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
+  const gated = runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
+  return { ...gated, patternMemoryEvidence: outcomes };
+
 }
