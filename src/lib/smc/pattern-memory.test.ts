@@ -32,6 +32,25 @@ describe("Pattern Memory authorization", () => {
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
   });
 
+  it("combines distinct BACKTEST and LIVE rows without double-counting duplicate IDs", () => {
+    const backtest = outcomes(2, 0);
+    const live: PatternOutcome = {
+      ...scope, source: "LIVE", id: "live-3", ts: 3, signature, outcome: "WIN",
+    };
+    expect(assessPattern(signature, [...backtest, live], 100, scope)).toMatchObject({
+      decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
+    });
+    expect(assessPattern(signature, [...backtest, { ...live, source: "BACKTEST" }], 100, scope)).toMatchObject({
+      decision: "UNPROVEN", wins: 2, losses: 0, resolved: 2,
+    });
+    expect(assessPattern(signature, [...backtest, live, { ...live, source: "BACKTEST" }], 100, scope)).toMatchObject({
+      decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
+    });
+    expect(assessPattern(signature, [...backtest, { ...live, ts: 101 }], 100, scope)).toMatchObject({
+      decision: "UNPROVEN", wins: 2, losses: 0, resolved: 2,
+    });
+  });
+
   it("trains only from resolved WIN and LOSS trades", () => {
     const trade = (overrides: Partial<BacktestTrade>): BacktestTrade => ({
       ts: 10, resolvedTs: 20, direction: "LONG", entry: 100, sl: 95, tp1: 110, tp: 115,
