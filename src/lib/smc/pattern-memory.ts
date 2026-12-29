@@ -26,8 +26,16 @@ function sameScope(a: PatternScope, b: PatternScope): boolean {
 /** Only same-scope outcomes resolved strictly before setupTs can authorize a pattern. */
 export function assessPattern(signature: PatternSignature, outcomes: PatternOutcome[], setupTs: number, scope: PatternScope): PatternAssessment {
   const key = patternFingerprint(signature);
-  const relevant = outcomes.filter((o) => sameScope(o, scope) && Number.isFinite(o.ts) &&
-    o.ts < setupTs && patternFingerprint(o.signature) === key);
+  // A replay can overlap previously persisted windows. Count each stable setup ID
+  // once; later entries win so fresh baseline evidence supersedes stale duplicates.
+  const unique = new Map<string, PatternOutcome>();
+  for (const outcome of outcomes) {
+    if (sameScope(outcome, scope) && Number.isFinite(outcome.ts) && outcome.ts < setupTs &&
+        patternFingerprint(outcome.signature) === key && (outcome.outcome === "WIN" || outcome.outcome === "LOSS")) {
+      unique.set(outcome.id, outcome);
+    }
+  }
+  const relevant = [...unique.values()];
   const wins = relevant.filter((o) => o.outcome === "WIN").length;
   const losses = relevant.filter((o) => o.outcome === "LOSS").length;
   const resolved = wins + losses;
