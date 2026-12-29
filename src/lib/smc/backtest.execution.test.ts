@@ -8,7 +8,7 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 
 describe("backtest execution lifecycle", () => {
   it("reports Entry Fib from the actual execution price, not the POI midpoint", () => {
-    const range = { high: 200, low:: 100, equilibrium: 150 };
+    const range = { high: 200, low: 100, equilibrium: 150 };
     expect(resolveEntryFibReport(125, "LONG", range)).toEqual({
       entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
     });
