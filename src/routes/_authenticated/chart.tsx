@@ -385,8 +385,7 @@ function ChartPage() {
                           <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
                           <span className="text-right font-medium">{item.poiType}</span>
-                          <span className="text-muted-foreground">Extreme POI Fib position (Decisional OB midpoint)</span>
-                          <span className="text-muted-foreground">POI Fib position (POI midpoint in HTF range)</span>
+                                        <span className="text-muted-foreground">POI Fib position (POI midpoint in HTF range)</span>
                           <span className="text-right font-mono">{item.extremePoiFibPercent == null ? "N/A" : `${item.extremePoiFibPercent.toFixed(2)}%`}</span>
                           <span className="text-muted-foreground">Entry Fib position (actual OB mean entry)</span>
                           <span className="text-right font-mono">{item.entryFibPercent == null ? "N/A" : `${item.entryFibPercent.toFixed(2)}%`}</span>
