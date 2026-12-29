@@ -123,11 +123,18 @@ function AnalysisPage() {
     if (!candles.length) return null;
     // Only CLOSED bars may inform structure — the forming bar is look-ahead, LTF included.
     const now = Date.now();
-    const ltfClosed = closedUpTo(candles, now) ?? candles;
-    const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
-    const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
+    const ltfClosed = closedUpTo(candles, now, matrix.ltf) ?? [];
+    const mtfClosed = closedUpTo(mtfCandles, now, matrix.mtf) ?? [];
+    const htfClosed = closedUpTo(htfCandles, now, matrix.htf) ?? [];
+    if (!ltfClosed.length || !mtfClosed.length || !htfClosed.length) return null;
+    const btcMacro = btcCtx ? closedUpTo(btcCtx.macro, now, matrix.htf) : undefined;
+    const btcInter = btcCtx ? closedUpTo(btcCtx.inter, now, matrix.mtf) : undefined;
+    const btcMicro = btcCtx ? closedUpTo(btcCtx.micro, now, matrix.ltf) : undefined;
+    const btc = btcMacro?.length && btcMicro?.length
+      ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
+      : undefined;
     return processSMCStream({
-      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
+      btc,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
     });
   }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
