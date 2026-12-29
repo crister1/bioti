@@ -5,9 +5,9 @@ import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
 /**
- * Stable identity for one originating POI. Kept as a separate component so
- * repeated evaluations of the same POI can be grouped without blocking later
- * execution opportunities from that POI.
+ * Stable identity for one originating POI. Confirmation method (CHoCH/SCOB) is
+ * deliberately excluded: both confirmations of the same POI belong to one setup.
+ * Full numeric boundaries are retained so nearby, distinct zones never collide.
  */
 export function backtestPoiIdentity(
   direction: "LONG" | "SHORT",
@@ -16,22 +16,6 @@ export function backtestPoiIdentity(
   poiLow: number,
 ): string {
   return [direction, poiTs, poiHigh, poiLow].join("|");
-}
-
-/**
- * Identity for one executable opportunity, not for the lifetime of its POI.
- * Repeated evaluations of the same confirmed trigger and entry are deduplicated;
- * a later confirmed trigger or a distinct execution entry at the same POI is
- * eligible to be counted as a new setup.
- */
-export function backtestExecutionIdentity(
-  poiIdentity: string,
-  setupModel: BacktestSetupModel,
-  trigger: "CHOCH" | "SCOB" | "NONE",
-  confirmationTs: number,
-  executionEntry: number,
-): string {
-  return [poiIdentity, setupModel, trigger, confirmationTs, executionEntry].join("|");
 }
 
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
@@ -608,22 +592,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    // Deduplicate the same confirmed execution opportunity, not every future
-    // setup that happens to originate from the same primary POI. A later
-    // confirmation at that POI may create a genuinely new execution OB/entry.
-    const poiIdentity = backtestPoiIdentity(
-      res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low,
-    );
-    const confirmationTs = res.ltfTrigger === "SCOB"
-      ? res.scob?.candle1Ts ?? res.choch.ts ?? res.poi.ob.ts
-      : res.choch.ts ?? res.poi.ob.ts;
-    const setupKey = backtestExecutionIdentity(
-      poiIdentity,
-      res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
-      res.ltfTrigger ?? "NONE",
-      confirmationTs,
-      entry,
-    );
+    // Apply the new originating-POI identity only to Setup 1. Setup 2 keeps
+    // its pre-existing deduplication key and behaviour unchanged.
+    const setupKey = res.setupModel === "SETUP_1_INDUCED_OB"
+      ? backtestPoiIdentity(res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low)
+      : res.ltfTrigger === "SCOB"
+        ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
+        : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
     if (seenSetups.has(setupKey)) continue;
     seenSetups.add(setupKey);
     qualified++;
