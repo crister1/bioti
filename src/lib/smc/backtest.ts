@@ -720,7 +720,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     } else if (firstDecision === "TP2_BEFORE_ENTRY") {
       noFill++;
       tp2BeforeEntry++;
-      recordNoFill(setup, firstDecision);
+      recordNoFill(setup, firstDecision, candle.ts);
     } else {
       pending.push(setup);
     }
