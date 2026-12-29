@@ -32,8 +32,9 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
   return { key, decision: "UNPROVEN", wins, losses, resolved, winRate, reason: "Pattern has not met the winning-evidence threshold." };
 }
 export function buildPatternOutcomes(trades: BacktestTrade[], source: PatternOutcomeSource): PatternOutcome[] {
-  return [...trades].filter((t) => t.outcome === "WIN" || t.outcome === "LOSS").sort((a, b) => a.ts - b.ts).map((t) => ({
-    id: [t.ts, t.direction, t.entry, t.setupModel].join(":"), ts: t.ts,
+  return [...trades].filter((t) => (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
+    .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
+    id: [t.ts, t.direction, t.entry, t.setupModel].join(":"), ts: t.resolvedTs!,
     signature: { direction: t.direction, setupModel: t.setupModel, poiType: t.poiType, ltfConfirmation: t.ltfConfirmation,
       entryPdZone: t.entryPdZone, htfPdQualified: t.htfPdQualified },
     outcome: t.outcome as "WIN" | "LOSS", source,
