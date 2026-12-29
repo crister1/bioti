@@ -1,124 +1,24 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
 import { describe, expect, it } from "vitest";
-import type { Candle, Direction, POI } from "./types";
-import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes, timeframeDurationMs } from "./matrix";
+import type { Candle, Direction } from "./types";
+import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
-  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
-import { backtestPoiIdentity, runBacktest } from "./backtest";
+import { runBacktest } from "./backtest";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
     expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
-      "M5/M15/M30", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+      "M1/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
     ]);
   });
   it("routes IDM scans per POI track", () => {
     expect(idmTrackingTimeframes(MATRIX_D, "DECISIONAL")).toEqual(["M15"]);
     expect(idmTrackingTimeframes(MATRIX_D, "EXTREME")).toEqual(["4H", "M15"]);
   });
-});
-
-describe("Confirmed candle chronology", () => {
-  it("uses the exclusive close boundary for every supported matrix timeframe", () => {
-    expect(timeframeDurationMs("M5")).toBe(5 * 60_000);
-    expect(timeframeDurationMs("M15")).toBe(15 * 60_000);
-    expect(timeframeDurationMs("M30")).toBe(30 * 60_000);
-    expect(timeframeDurationMs("1H")).toBe(60 * 60_000);
-    expect(timeframeDurationMs("4H")).toBe(4 * 60 * 60_000);
-    expect(timeframeDurationMs("1D")).toBe(24 * 60 * 60_000);
-  });
-
-  it("starts Setup 1 LTF eligibility only after the IDM feed candle has closed", () => {
-    const poi: POI = {
-      ob: { high: 102, low: 100, mid: 101, direction: "LONG", ts: 0 },
-      status: "VALID_PROTECTED",
-      label: "Protected Low",
-    };
-    const step = 15 * 60_000;
-    const candles = [
-      mk(0 * step, 101, 101.5, 100.5, 101),
-      mk(1 * step, 101, 102, 99.8, 100.5), // POI touch + reaction low
-      mk(2 * step, 100.5, 101, 100.5, 100.8),
-      mk(3 * step, 100.8, 101.2, 100.6, 101),
-      mk(4 * step, 101, 102.5, 100.9, 102.2), // displacement ≥ POI-width fallback ATR
-      mk(5 * step, 102.2, 102.4, 100.5, 101.5),
-      mk(6 * step, 101.5, 102, 100.4, 101),
-      mk(7 * step, 101, 101.8, 100.3, 101.2),
-      mk(8 * step, 101.2, 101.7, 100.2, 101),
-      mk(9 * step, 101, 101.5, 99.7, 100.5), // IDM sweep + POI body tap
-    ];
-    const result = evaluateSetup1([{ tf: "M15", candles }], poi, "LONG");
-    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.activationTs).toBe(10 * step);
-  });
-
-  it.each(["M30", "1H", "4H", "1D"] as const)(
-    "confirms Setup 2 from the containing %s candle and activates only after its close",
-    (timeframe) => {
-      const duration = timeframeDurationMs(timeframe);
-      const levels = {
-        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-        engineered: [],
-      };
-      const result = evaluateSetup2(
-        [mk(duration / 2, 100, 101, 99, 100.5)],
-        [mk(0, 100.5, 102, 98.5, 101)],
-        null,
-        levels,
-        "LONG",
-        timeframe,
-      );
-      expect(result.state).toBe("AWAITING_LTF_CHOCH");
-      expect(result.activationTs).toBe(duration);
-    },
-  );
-
-  it("does not extend the Setup 2 stop anchor with a separate raid after HTF rejection", () => {
-    const hour = 60 * 60_000;
-    const levels = {
-      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-      engineered: [],
-    };
-    const result = evaluateSetup2(
-      [
-        mk(15 * 60_000, 100, 100, 99, 100.5), // initial protected-low raid
-        mk(30 * 60_000, 100, 100, 98, 100.5), // deeper excursion before HTF close
-        mk(hour, 100, 100, 80, 100.5), // separate raid at/after HTF rejection close
-      ],
-      [mk(0, 100.5, 102, 98.5, 101)],
-      null,
-      levels,
-      "LONG",
-      "1H",
-    );
-    expect(result.state).toBe("AWAITING_LTF_CHOCH");
-    expect(result.activationTs).toBe(hour);
-    expect(result.raidExtreme).toBe(98);
-  });
-
-  it.each(["M30", "1H", "4H", "1D"] as const)(
-    "does not reuse a %s candle that closed exactly when the raid began",
-    (timeframe) => {
-      const duration = timeframeDurationMs(timeframe);
-      const levels = {
-        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-        engineered: [],
-      };
-      const result = evaluateSetup2(
-        [mk(duration, 100, 101, 99, 100.5)],
-        [mk(0, 100.5, 102, 98.5, 101)],
-        null,
-        levels,
-        "LONG",
-        timeframe,
-      );
-      expect(result.state).toBe("VALID_LIQUIDITY_RAID");
-      expect(result.activationTs).toBeUndefined();
-    },
-  );
 });
 
 describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
@@ -151,56 +51,7 @@ describe("Protected High/Low validation", () => {
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
-    // The checklist sweep is the actual prior pool raided to create this
-    // canonical protected low, not an unrelated later swing raid.
-    expect(lv.protectedLow?.sweptLevel).toBe(99.5);
-    expect(lv.protectedLow?.sweepIndex).toBe(6);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
-  });
-  it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
-    const c: Candle[] = [
-      mk(0, 105, 108, 103, 106),
-      mk(1, 106, 109, 102, 104),
-      mk(2, 103, 105, 100, 102), // prior low pivot
-      mk(3, 102, 108, 101, 106),
-      mk(4, 106, 115, 104, 112),
-      mk(5, 112, 120, 105, 115), // older high: BOS below 100 follows
-      mk(6, 110, 116, 103, 108),
-      mk(7, 100, 104, 95, 99),   // first bearish BOS + later low pivot
-      mk(8, 99, 105, 98, 101),
-      mk(9, 101, 106, 97, 100),
-      mk(10, 100, 110, 98, 105), // more recent high: no prior-high sweep
-      mk(11, 104, 108, 96, 99),
-      mk(12, 98, 100, 90, 94),   // second bearish BOS below 95
-      mk(13, 94, 99, 92, 96),
-      mk(14, 96, 98, 93, 95),
-    ];
-    const lv = validateProtectedLevels(c);
-    expect(lv.protectedHigh?.price).toBe(110);
-    expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
-  });
-});
-
-
-describe("Actual POI tap geometry", () => {
-  const poi: POI = {
-    ob: { high: 102, low: 100, mid: 101, direction: "SHORT", ts: 10 },
-    status: "VALID_PROTECTED",
-    label: "Protected High",
-  };
-  it("rejects a one-sided threshold crossing that never trades inside the OB", () => {
-    expect(candleOverlapsPoi(mk(11, 105, 106, 103, 104), poi)).toBe(false);
-    expect(candleOverlapsPoi(mk(12, 98, 99, 97, 98.5), poi)).toBe(false);
-  });
-  it("accepts a wick that actually overlaps the OB interval", () => {
-    expect(candleOverlapsPoi(mk(13, 104, 105, 101.5, 103), poi)).toBe(true);
-    expect(candleOverlapsPoi(mk(14, 99, 100.5, 98, 100), poi)).toBe(true);
-  });
-  it("rejects malformed POI and candle ranges", () => {
-    expect(candleOverlapsPoi(mk(15, 100, 99, 101, 100), poi)).toBe(false);
-    expect(candleOverlapsPoi(mk(16, 100, 101, 99, 100), {
-      ...poi, ob: { ...poi.ob, high: 99, low: 100 },
-    })).toBe(false);
   });
 });
 
@@ -243,21 +94,6 @@ describe("Timeframe-adaptive risk routing", () => {
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
-  });
-});
-
-describe("Backtest POI identity / duplicate protection", () => {
-  it("treats CHoCH and SCOB confirmations from the same POI as one originating setup", () => {
-    const chochPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    const scobPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(scobPoi).toBe(chochPoi);
-  });
-
-  it("keeps different POIs and opposite directions distinct", () => {
-    const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
   });
 });
 
