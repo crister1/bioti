@@ -1,9 +1,9 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
 import { describe, expect, it } from "vitest";
 import type { Candle, Direction, POI } from "./types";
-import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
+import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes, timeframeDurationMs } from "./matrix";
 import {
-  candleOverlapsPoi, evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
 
@@ -18,6 +18,77 @@ describe("Model 1 + Matrix D hierarchy", () => {
   it("routes IDM scans per POI track", () => {
     expect(idmTrackingTimeframes(MATRIX_D, "DECISIONAL")).toEqual(["M15"]);
     expect(idmTrackingTimeframes(MATRIX_D, "EXTREME")).toEqual(["4H", "M15"]);
+  });
+});
+
+describe("Confirmed candle chronology", () => {
+  it("uses the exclusive close boundary for every supported matrix timeframe", () => {
+    expect(timeframeDurationMs("M5")).toBe(5 * 60_000);
+    expect(timeframeDurationMs("M15")).toBe(15 * 60_000);
+    expect(timeframeDurationMs("M30")).toBe(30 * 60_000);
+    expect(timeframeDurationMs("1H")).toBe(60 * 60_000);
+    expect(timeframeDurationMs("4H")).toBe(4 * 60 * 60_000);
+    expect(timeframeDurationMs("1D")).toBe(24 * 60 * 60_000);
+  });
+
+  it("starts Setup 1 LTF eligibility only after the IDM feed candle has closed", () => {
+    const poi: POI = {
+      ob: { high: 102, low: 100, mid: 101, direction: "LONG", ts: 0 },
+      status: "VALID_PROTECTED",
+      label: "Protected Low",
+    };
+    const step = 15 * 60_000;
+    const candles = [
+      mk(0 * step, 101, 101.5, 100.5, 101),
+      mk(1 * step, 101, 102, 99.8, 100.5), // POI touch + reaction low
+      mk(2 * step, 100.5, 101, 100.5, 100.8),
+      mk(3 * step, 100.8, 101.2, 100.6, 101),
+      mk(4 * step, 101, 102.5, 100.9, 102.2), // displacement ≥ POI-width fallback ATR
+      mk(5 * step, 102.2, 102.4, 100.5, 101.5),
+      mk(6 * step, 101.5, 102, 100.4, 101),
+      mk(7 * step, 101, 101.8, 100.3, 101.2),
+      mk(8 * step, 101.2, 101.7, 100.2, 101),
+      mk(9 * step, 101, 101.5, 99.7, 100.5), // IDM sweep + POI body tap
+    ];
+    const result = evaluateSetup1([{ tf: "M15", candles }], poi, "LONG");
+    expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
+    expect(result.activationTs).toBe(10 * step);
+  });
+
+  it("confirms Setup 2 using the HTF candle containing the raid and activates after its close", () => {
+    const day = 24 * 60 * 60_000;
+    const levels = {
+      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+      engineered: [],
+    };
+    const result = evaluateSetup2(
+      [mk(60 * 60_000, 100, 101, 99, 100.5)],
+      [mk(0, 100.5, 102, 98.5, 101)],
+      null,
+      levels,
+      "LONG",
+      "1D",
+    );
+    expect(result.state).toBe("AWAITING_LTF_CHOCH");
+    expect(result.activationTs).toBe(day);
+  });
+
+  it("does not reuse an HTF candle that closed exactly when the raid began", () => {
+    const day = 24 * 60 * 60_000;
+    const levels = {
+      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+      engineered: [],
+    };
+    const result = evaluateSetup2(
+      [mk(day, 100, 101, 99, 100.5)],
+      [mk(0, 100.5, 102, 98.5, 101)],
+      null,
+      levels,
+      "LONG",
+      "1D",
+    );
+    expect(result.state).toBe("VALID_LIQUIDITY_RAID");
+    expect(result.activationTs).toBeUndefined();
   });
 });
 
