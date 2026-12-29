@@ -612,7 +612,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const currentFibVal = fibRangeValid ? fibLevel(last.close, swingHigh, swingLow) : 0.5;
   const currentZone = fibZone(currentFibVal);
   const entryFibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
-  const poiFibVal = fibRangeValid ? fibLevel(poi.ob.mid, swingHigh, swingLow) : 0.5;
   const entryZone = fibZone(entryFibVal);
   const fibValid = fibRangeValid &&
     executionObValid &&
@@ -688,7 +687,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
@@ -801,8 +800,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
   else if (!fibValid) failureReasons.push(direction === "LONG"
-    ? "Invalid LONG Fib positioning: execution OB mean entry must be in discount and above the primary POI midpoint (Entry Fib > POI Fib)"
-    : "Invalid SHORT Fib positioning: execution OB mean entry must be in premium and below the primary POI midpoint (Entry Fib < POI Fib)");
+    ? "Invalid LONG Fib positioning: execution OB mean entry must be in the HTF discount zone"
+    : "Invalid SHORT Fib positioning: execution OB mean entry must be in the HTF premium zone");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
