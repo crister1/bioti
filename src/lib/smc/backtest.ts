@@ -152,6 +152,11 @@ export interface BacktestNoFillReport {
   closestMissPrice: number | null;
   closestMissDistance: number | null;
   closestMissTs: number | null;
+  /** Distance from the original OB limit, normalized by entry and initial risk. */
+  closestMissDistancePct: number | null;
+  closestMissDistanceR: number | null;
+  /** Whether the closest approach came from the expected retracement side. */
+  closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
   noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "END_OF_DATA";
 }
 
@@ -333,6 +338,21 @@ export function evaluatePendingOrderCandle(
  * This handles both ordinary approaches and gap/overshoot candles without falsely
  * recording a fill. A candle spanning entry is deliberately excluded.
  */
+export function resolveClosestMissMetrics(
+  direction: "LONG" | "SHORT", entry: number, risk: number, price: number | null,
+): { distancePct: number | null; distanceR: number | null; approach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE" } {
+  if (price == null || !Number.isFinite(entry) || entry === 0 || !Number.isFinite(risk) || risk <= 0 || !Number.isFinite(price)) {
+    return { distancePct: null, distanceR: null, approach: "UNAVAILABLE" };
+  }
+  const distance = Math.abs(price - entry);
+  const expectedSide = direction === "LONG" ? price > entry : price < entry;
+  return {
+    distancePct: (distance / Math.abs(entry)) * 100,
+    distanceR: distance / risk,
+    approach: expectedSide ? "EXPECTED_SIDE" : "OPPOSITE_SIDE",
+  };
+}
+
 export function closestNonTouchingPrice(candle: Candle, entry: number): number | null {
   if (candle.low <= entry && candle.high >= entry) return null;
   if (candle.high < entry) return candle.high;
@@ -425,7 +445,11 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
-      closestMissTs: p.closestMissTs, noFillReason: reason,
+      closestMissTs: p.closestMissTs,
+      closestMissDistancePct: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distancePct,
+      closestMissDistanceR: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distanceR,
+      closestMissApproach: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).approach,
+      noFillReason: reason,
     });
   };
 
