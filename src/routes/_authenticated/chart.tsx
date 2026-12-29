@@ -25,7 +25,7 @@ import {
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
-import { savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
@@ -121,7 +121,9 @@ function ChartPage() {
     const btc = btcMacro?.length && btcMicro?.length
       ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
       : undefined;
+    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
     return processSMCStream({
+      patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
       btc,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
