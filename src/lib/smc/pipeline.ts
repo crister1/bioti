@@ -396,7 +396,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : null;
   const extS1 = deepPdSetup1Allowed
     ? measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction))
-    : { state: "TRACKING" as const, detail: "Setup 1 disabled at the outer 10% HTF dealing-range extreme; evaluating Setup 2 only" };
+    : { state: "TRACKING" as const, detail: "Setup 1 disabled beyond the outer 1% HTF dealing-range boundary; evaluating Setup 2 only" };
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const deepPdRouting = resolveDeepPdSetupRouting(deepPdExtreme, extS1.state);
   const extS2 = deepPdRouting.evaluateSetup2
