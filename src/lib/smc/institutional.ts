@@ -206,6 +206,14 @@ export function pushedThrough(candles: Candle[], high: number, low: number, dire
   return false;
 }
 
+/** True only when a candle's traded high-low range intersects the actual OB price interval. */
+export function candleOverlapsPoi(candle: Candle, poi: POI): boolean {
+  const { high, low } = poi.ob;
+  return Number.isFinite(high) && Number.isFinite(low) && high > 0 && low > 0 && high >= low &&
+    Number.isFinite(candle.high) && Number.isFinite(candle.low) && candle.high >= candle.low &&
+    candle.high >= low && candle.low <= high;
+}
+
 export interface Setup1Result {
   state: SetupState;
   idm?: number;
@@ -228,9 +236,6 @@ export function evaluateSetup1(
   direction: Direction,
 ): Setup1Result {
   if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
-  const touchLevel = direction === "LONG"
-    ? Math.max(poi.fvg?.high ?? -Infinity, poi.ob.high)
-    : Math.min(poi.fvg?.low ?? Infinity, poi.ob.low);
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for POI reaction" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
@@ -250,7 +255,9 @@ export function evaluateSetup1(
     // 1. First touch of the zone boundary after the zone formed.
     let touch = -1;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
-      if (direction === "LONG" ? c[i].low <= touchLevel : c[i].high >= touchLevel) { touch = i; break; }
+      // A directional threshold crossing is not a POI tap: price must trade
+      // inside the actual OB interval, not merely pass its near edge.
+      if (candleOverlapsPoi(c[i], poi)) { touch = i; break; }
     }
     if (touch < 0) continue;
     // Reaction pivot: lowest low (LONG) / highest high (SHORT) of the reaction, confirmed by two
@@ -275,7 +282,7 @@ export function evaluateSetup1(
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
       if (!idmSwept(idm, wick, direction, pip)) continue;
-      const tapsBody = direction === "LONG" ? k.low <= poi.ob.high : k.high >= poi.ob.low;
+      const tapsBody = candleOverlapsPoi(k, poi);
       if (tapsBody) {
         return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
       }
@@ -356,7 +363,7 @@ export function evaluateSetup2(
         detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
     return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
-      activationTs: confirmingHtf.filter((c) => direction === "LONG" ? c.close > level.price : c.close < level.price).at(-1)?.ts,
+      activationTs: confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price)?.ts,
       detail: `VALID ENGINEERED-LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 

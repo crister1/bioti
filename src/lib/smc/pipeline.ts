@@ -14,7 +14,7 @@ import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
+  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
   validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
@@ -75,14 +75,11 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
  * test whether ANY candle in the confirmation window traded through the zone.
  */
 function findPOITapIndex(candles: Candle[], poi: POI, fromIndex = 0): number | null {
-  // A POI tap requires an actual wick overlap with the OB. ATR padding can
-  // falsely activate structure while price is still outside the POI.
-  if (!Number.isFinite(poi.ob.high) || !Number.isFinite(poi.ob.low) ||
-      poi.ob.high <= 0 || poi.ob.low <= 0 || poi.ob.high < poi.ob.low) return null;
+  // Share the exact OB-overlap predicate with Setup 1. No ATR padding,
+  // one-sided threshold crossing, or synthetic "near POI" activation.
   const start = Math.max(0, Math.min(fromIndex, candles.length));
   for (let i = start; i < candles.length; i++) {
-    const c = candles[i];
-    if (c.high >= poi.ob.low && c.low <= poi.ob.high) return i;
+    if (candleOverlapsPoi(candles[i], poi)) return i;
   }
   return null;
 }
@@ -376,14 +373,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
       setupModel = "SETUP_2_LIQUIDITY_RAID";
       raidExtreme = s2.raidExtreme;
-      const hi = Math.max(s2.protectedLevel, s2.raidExtreme);
-      const lo = Math.min(s2.protectedLevel, s2.raidExtreme);
-      poi = {
-        ob: { high: hi, low: lo, mid: (hi + lo) / 2, direction, ts: zone?.ts ?? last.ts },
-        status: "VALID_PROTECTED",
-        label: direction === "LONG" ? "Protected Low" : "Protected High",
-        inducementPrice: s2.protectedLevel,
-      };
+      // Setup 2 confirms a liquidity raid; it does not create a new POI.
+      // Keep the original protected HTF order block as the only valid tap zone.
+      poi = extremePoi;
       poiOrigin = extremeOrigin;
       poiActivationTs = s2.activationTs;
     }

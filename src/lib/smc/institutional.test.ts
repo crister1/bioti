@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Candle, Direction } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
-  evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  candleOverlapsPoi, evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
 
@@ -77,6 +77,28 @@ describe("Protected High/Low validation", () => {
   });
 });
 
+
+describe("Actual POI tap geometry", () => {
+  const poi = {
+    ob: { high: 102, low: 100, mid: 101, direction: "SHORT" as Direction, ts: 10 },
+    status: "VALID_PROTECTED" as const,
+    label: "Protected High",
+  };
+  it("rejects a one-sided threshold crossing that never trades inside the OB", () => {
+    expect(candleOverlapsPoi(mk(11, 105, 106, 103, 104), poi)).toBe(false);
+    expect(candleOverlapsPoi(mk(12, 98, 99, 97, 98.5), poi)).toBe(false);
+  });
+  it("accepts a wick that actually overlaps the OB interval", () => {
+    expect(candleOverlapsPoi(mk(13, 104, 105, 101.5, 103), poi)).toBe(true);
+    expect(candleOverlapsPoi(mk(14, 99, 100.5, 98, 100), poi)).toBe(true);
+  });
+  it("rejects malformed POI and candle ranges", () => {
+    expect(candleOverlapsPoi(mk(15, 100, 99, 101, 100), poi)).toBe(false);
+    expect(candleOverlapsPoi(mk(16, 100, 101, 99, 100), {
+      ...poi, ob: { ...poi.ob, high: 99, low: 100 },
+    })).toBe(false);
+  });
+});
 
 describe("3-Bar SCOB sequence", () => {
   const bearClosed = [mk(0, 105, 106, 104, 105.5), mk(1, 103, 103.5, 100, 100.2)];
