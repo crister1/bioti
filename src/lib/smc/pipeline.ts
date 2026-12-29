@@ -283,6 +283,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const canonicalRange = canonicalProtected && Number.isFinite(canonicalOpposing)
     ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
     : undefined;
+  // Route outer HTF dealing-range extremes to Setup 2 only, using current closed price.
+  const deepPdExtreme = (() => {
+    if (!canonicalRange) return false;
+    const rangeHigh = Math.max(canonicalRange.protectedLevel, canonicalRange.externalRange);
+    const rangeLow = Math.min(canonicalRange.protectedLevel, canonicalRange.externalRange);
+    if (!(rangeHigh > rangeLow)) return false;
+    const location = fibLevel(last.close, rangeHigh, rangeLow);
+    return direction === "LONG" ? location < 0.10 : location > 0.90;
+  })();
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(
     matrix.name, last.close, tfMap,
     (source, window) => memoized(input, "pdArrayEngine", [source],
@@ -342,15 +351,21 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : null;
   const extremePoiPdQualified = extremePoiFibPercent != null &&
     (direction === "LONG" ? extremePoiFibPercent < 50 : extremePoiFibPercent > 50);
-  const decisionalEligible = decisionalPoi.status === "VALID_PROTECTED" &&
+  const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
     !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
 
-  const decS1 = decisionalEligible ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction)) : null;
-  const extS1 = measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
+  const decS1 = !deepPdExtreme && decisionalEligible
+    ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction))
+    : null;
+  const extS1 = deepPdExtreme
+    ? { state: "TRACKING" as const, detail: "Setup 1 disabled at the outer 10% HTF dealing-range extreme; evaluating Setup 2 only" }
+    : measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
-  const extS2 = extS1.state === "AWAITING_LTF_CONFIRMATION" ? null : measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction));
+  const extS2 = deepPdExtreme || extS1.state !== "AWAITING_LTF_CONFIRMATION"
+    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction))
+    : null;
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
-  const extReady = extS1.state === "AWAITING_LTF_CONFIRMATION" || extS2?.state === "AWAITING_LTF_CHOCH";
+  const extReady = (!deepPdExtreme && extS1.state === "AWAITING_LTF_CONFIRMATION") || extS2?.state === "AWAITING_LTF_CHOCH";
   const poiTrack: POITrack = decReady ? "DECISIONAL" : extReady ? "EXTREME" : decisionalEligible ? "DECISIONAL" : "EXTREME";
   let poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
   let poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
@@ -359,8 +374,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
 
   // Setup 1 — Induced OB mitigation (respected POI).
-  const setup1 = poiTrack === "DECISIONAL" ? decS1! : extS1;
-  let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
+  const setup1 = deepPdExtreme ? extS1 : poiTrack === "DECISIONAL" ? decS1! : extS1;
+  let setupModel: SetupModel = !deepPdExtreme && setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
   // The completed setup event, not the older OB creation timestamp, starts LTF tracking.
