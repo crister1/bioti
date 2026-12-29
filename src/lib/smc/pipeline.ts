@@ -11,7 +11,6 @@ import { scoreConfluence } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
-import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
@@ -327,8 +326,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
-  const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
+  const protectedAnchorKey = canonicalProtected
+    ? `${canonicalProtected.tag}|${canonicalProtected.price}|${canonicalProtected.ts}`
+    : "missing-protected-anchor";
+  const extremePoi = measure("buildPOI", () => memoized(
+    input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
+    () => buildPOI(extremeSrc, direction, canonicalProtected),
+  ));
+  const decisionalPoi = measure("buildPOI", () => memoized(
+    input, "buildPOI", [views.mtf], `${direction}|${protectedAnchorKey}`,
+    () => buildPOI(views.mtf, direction, canonicalProtected),
+  ));
   // Setup 1/2 routing is based on the actual Extreme POI midpoint, not the
   // latest market close. This prevents a deep-discount/premium POI from
   // authorizing Setup 1 merely because price has since moved away from it.
@@ -420,8 +428,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
   }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
-  // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
-  const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
+  // Checklist sweep is the raid that created the canonical HTF protected level.
+  // It is deliberately not interchangeable with Setup 1's later IDM sweep,
+  // Setup 2's engineered-liquidity raid, or Frequency's post-POI LTF sweep.
+  const canonicalSweep = canonicalProtected?.tag === (direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH") &&
+    canonicalProtected.sweptLevel != null && canonicalProtected.sweepIndex != null;
+  const sweep = {
+    swept: canonicalSweep,
+    price: canonicalSweep ? canonicalProtected!.price : undefined,
+    level: canonicalSweep ? canonicalProtected!.sweptLevel : undefined,
+    index: canonicalSweep ? canonicalProtected!.sweepIndex : undefined,
+    message: canonicalSweep
+      ? `Canonical HTF protected-level raid confirmed @ ${canonicalProtected!.price} (swept ${canonicalProtected!.sweptLevel})`
+      : "Canonical HTF protected level has no qualifying liquidity-raid origin",
+  };
 
   // POI interaction is the activation event for LTF structure. Do not let a historical
   // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
