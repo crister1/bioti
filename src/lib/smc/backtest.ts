@@ -211,6 +211,8 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
+  /** Setups rejected specifically because Pattern Memory was not APPROVED. */
+  patternMemoryRejected: number;
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
   /** Pending orders invalidated by SL before entry; never counted as trades or losses. */
@@ -410,6 +412,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   let scored = 0;
   let qualified = 0;
   let filtered = 0;
+  let patternMemoryRejected = 0;
   let noFill = 0;
   let slBeforeEntry = 0;
   let tp2BeforeEntry = 0;
@@ -667,7 +670,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       const scope: PatternScope = { symbol, matrix: matrix.name, mode: mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
       const signature: PatternSignature = { direction: setup.direction, setupModel: setup.setupModel, poiType: setup.poiType, ltfConfirmation: setup.ltfConfirmation, entryPdZone: setup.entryPdZone, htfPdQualified: setup.htfPdQualified };
       const assessment = assessPattern(signature, opts.patternMemoryOutcomes ?? [], setup.createdAt, scope);
-      if (assessment.decision !== "APPROVED") { filtered++; continue; }
+      if (assessment.decision !== "APPROVED") { patternMemoryRejected++; filtered++; continue; }
     }
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
     const firstMissPrice = firstDecision === "FILLED" ? null : closestNonTouchingPrice(candle, setup.entry);
@@ -735,6 +738,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     signalsScored: scored,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
+    patternMemoryRejected,
     noFillSetups: noFill,
     slBeforeEntry,
     tp2BeforeEntry,
