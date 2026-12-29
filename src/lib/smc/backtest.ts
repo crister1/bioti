@@ -113,6 +113,7 @@ export interface BacktestTrade {
   htfEquilibrium: number | null;
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
+  poiTs?: number;
   poiHigh: number;
   poiLow: number;
   /** LTF confirmation(s) present on the signal candle. */
@@ -434,7 +435,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     htfPdQualified: boolean | null; extremePoiFibPercent: number | null;
     entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null;
     htfProtectedLevel: number | null; htfExternalBoundary: number | null; htfEquilibrium: number | null;
-    extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiHigh: number; poiLow: number;
+    extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiTs: number; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
@@ -457,7 +458,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       htfEquilibrium: p.htfEquilibrium,
       extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
-      poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
+      poiTs: p.poiTs, poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
       closestMissDistancePct: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distancePct,
@@ -630,13 +631,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    // Apply the new originating-POI identity only to Setup 1. Setup 2 keeps
-    // its pre-existing deduplication key and behaviour unchanged.
-    const setupKey = res.setupModel === "SETUP_1_INDUCED_OB"
-      ? backtestPoiIdentity(res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low)
-      : res.ltfTrigger === "SCOB"
-        ? `${res.direction}|SCOB|${res.scob?.candle1Ts}`
-        : `${res.direction}|${res.poi.ob.ts}|${res.poi.ob.high.toPrecision(6)}`;
+    // Both setup models originate from the same protected POI identity.
+    // Confirmation type and execution OB must not create a second identity.
+    const setupKey = backtestPoiIdentity(res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low);
     if (seenSetups.has(setupKey)) continue;
     seenSetups.add(setupKey);
     qualified++;
@@ -664,7 +661,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       htfExternalBoundary: dir === "LONG" ? (res.extremePoiPdRange?.high ?? null) : (res.extremePoiPdRange?.low ?? null),
       htfEquilibrium: res.extremePoiPdRange?.equilibrium ?? null,
       extremePoiPdRange: res.extremePoiPdRange ?? null,
-      poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
+      poiTs: res.poi.ob.ts, poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       confluenceScore: res.confluence.total,
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
