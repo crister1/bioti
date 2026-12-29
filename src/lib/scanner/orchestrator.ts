@@ -9,7 +9,7 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { assessPattern, loadLivePatternOutcomes, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
+import { assessPattern, buildPatternOutcomes, loadLivePatternOutcomes, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
 import { resolveEntryFibReport } from "@/lib/smc/backtest";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
@@ -441,7 +441,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           htfPdQualified: analysis.htfPdQualified ?? null,
         };
         const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "LIVE" };
-        const patternAssessment = assessPattern(patternSignature, patternMemoryOutcomes, Date.now(), patternScope);
+        const historicalPatternOutcomes = buildPatternOutcomes(bt.trades, { ...patternScope, source: "BACKTEST" });
+        const combinedPatternOutcomes = [...patternMemoryOutcomes, ...historicalPatternOutcomes];
+        const patternAssessment = assessPattern(patternSignature, combinedPatternOutcomes, Date.now(), patternScope);
         if (patternAssessment.decision !== "APPROVED") { share(false); return; }
 
         // A Stage-1 reject that reaches this point is a measured false negative:
