@@ -331,7 +331,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : "missing-protected-anchor";
   const extremePoi = measure("buildPOI", () => memoized(
     input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(extremeSrc, direction, canonicalProtected),
+    () => buildPOI(extremeSrc, direction, canonicalProtected, extremeSrc === views.htf),
   ));
   const decisionalPoi = measure("buildPOI", () => memoized(
     input, "buildPOI", [views.mtf], `${direction}|${protectedAnchorKey}`,
