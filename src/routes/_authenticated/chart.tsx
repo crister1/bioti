@@ -385,8 +385,12 @@ function ChartPage() {
                           <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
                           <span className="text-right font-medium">{item.poiType}</span>
-                          <span className="text-muted-foreground">Extreme POI Fib position</span>
+                          <span className="text-muted-foreground">Extreme POI Fib position (Decisional OB midpoint)</span>
                           <span className="text-right font-mono">{item.extremePoiFibPercent == null ? "N/A" : `${item.extremePoiFibPercent.toFixed(2)}%`}</span>
+                          <span className="text-muted-foreground">Extreme POI PD range (HTF protected → external)</span>
+                          <span className="text-right font-mono">{item.extremePoiPdRange ? `${item.extremePoiPdRange.low.toPrecision(8)} – ${item.extremePoiPdRange.high.toPrecision(8)}` : "N/A"}</span>
+                          <span className="text-muted-foreground">Extreme POI equilibrium (50%)</span>
+                          <span className="text-right font-mono">{item.extremePoiPdRange ? item.extremePoiPdRange.equilibrium.toPrecision(8) : "N/A"}</span>
                           <span className="text-muted-foreground">Extreme POI PD result</span>
                           <span className={`text-right font-semibold ${item.htfPdResult === "WIN" ? "text-emerald-400" : item.htfPdResult === "LOSS" || item.htfPdResult === "NOT QUALIFIED" ? "text-red-400" : "text-muted-foreground"}`}>{item.htfPdResult ?? "N/A"}</span>
                           <span className="text-muted-foreground">POI zone (high / low)</span>

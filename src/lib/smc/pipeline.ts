@@ -757,6 +757,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     poiTrack,
     htfPdQualified,
     extremePoiFibPercent,
+    extremePoiPdRange: extremePdRangeValid && extremePd
+      ? { high: extremePdHigh, low: extremePdLow, equilibrium: extremePd.state.equilibrium }
+      : null,
     setupModel,
     setupState,
     ltfTrigger,

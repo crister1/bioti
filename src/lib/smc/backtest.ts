@@ -79,6 +79,7 @@ export interface BacktestTrade {
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
   extremePoiFibPercent?: number | null;
+  extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
   poiLow: number;
@@ -359,7 +360,8 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     direction: "LONG" | "SHORT"; entry: number; sl: number; tp1: number; tp: number;
     risk: number; spread: number; friction: number; key: string; createdAt: number;
     setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
-    htfPdQualified: boolean | null; extremePoiFibPercent: number | null; poiHigh: number; poiLow: number;
+    htfPdQualified: boolean | null; extremePoiFibPercent: number | null;
+    extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
@@ -374,6 +376,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules: p.confluenceModules, setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
       extremePoiFibPercent: p.extremePoiFibPercent,
+      extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
@@ -565,6 +568,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
       extremePoiFibPercent: res.extremePoiFibPercent ?? null,
+      extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
       confluenceScore: res.confluence.total,

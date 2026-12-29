@@ -151,6 +151,8 @@ export interface AnalysisResult {
   htfPdQualified?: boolean | null;
   /** MTF Decisional POI midpoint location within the Extreme POI dealing range (0=low, 100=high). */
   extremePoiFibPercent?: number | null;
+  /** Exact canonical HTF dealing range used by the Extreme POI PD/Fib gate. */
+  extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
   setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
