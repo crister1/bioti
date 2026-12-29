@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { assessPattern, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 const signature: PatternSignature = { direction: "LONG", setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", ltfConfirmation: "CHOCH", entryPdZone: "DISCOUNT", htfPdQualified: true };
 const scope: PatternScope = { symbol: "BTCUSDT", matrix: "A", mode: "strict", source: "BACKTEST" };
-const outcomes = (wins: number, losses: number, source: "BACKTEST" | "LIVE" = "BACKTEST"): PatternOutcome[] =>
-  Array.from({ length: wins + losses }, (_, i) => ({ id: String(i), ts: i + 1, signature, outcome: i < wins ? "WIN" : "LOSS", source }));
+const outcomes = (wins: number, losses: number, overrides: Partial<PatternScope> = {}): PatternOutcome[] =>
+  Array.from({ length: wins + losses }, (_, i) => ({ ...scope, ...overrides, id: String(i), ts: i + 1, signature, outcome: i < wins ? "WIN" : "LOSS" }));
 describe("Pattern Memory authorization", () => {
   it("approves only >=3 wins at >=3:1", () => {
     expect(assessPattern(signature, outcomes(3, 0), 100, scope).decision).toBe("APPROVED");
@@ -22,8 +22,11 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, history, 3, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, history, 4, scope).decision).toBe("APPROVED");
   });
-  it("isolates live and backtest evidence and distinguishes structural fingerprints", () => {
-    expect(assessPattern(signature, outcomes(3, 0, "LIVE"), 100, scope).decision).toBe("UNPROVEN");
+  it("isolates symbol, matrix, mode, and source evidence", () => {
+    expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("UNPROVEN");
+    expect(assessPattern(signature, outcomes(3, 0, { symbol: "ETHUSDT" }), 100, scope).decision).toBe("UNPROVEN");
+    expect(assessPattern(signature, outcomes(3, 0, { matrix: "B" }), 100, scope).decision).toBe("UNPROVEN");
+    expect(assessPattern(signature, outcomes(3, 0, { mode: "frequency" }), 100, scope).decision).toBe("UNPROVEN");
     expect(patternFingerprint({ ...signature, direction: "SHORT" })).not.toBe(patternFingerprint(signature));
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
   });
