@@ -380,9 +380,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
     () => buildPOI(extremeSrc, direction, canonicalProtected, extremeSrc === views.htf),
   ));
+  // The MTF Decisional POI is a local decision zone, not an HTF protected-price
+  // container. Keep the canonical HTF anchor on the Extreme POI only; the shared
+  // HTF dealing range still governs PD qualification and TP2 geometry.
   const decisionalPoi = measure("buildPOI", () => memoized(
-    input, "buildPOI", [views.mtf], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(views.mtf, direction, canonicalProtected),
+    input, "buildPOI", [views.mtf], `${direction}|mtf-decisional-unanchored`,
+    () => buildPOI(views.mtf, direction),
   ));
   // Setup 1/2 routing is based on the actual Extreme POI midpoint, not the
   // latest market close. This prevents a deep-discount/premium POI from
@@ -527,10 +530,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
-  const entryReach = Math.abs(poi.ob.mid - last.close);
-  const poiInReach =
-    input.requirePoiReach === false ? true : atr14 > 0 ? entryReach <= atr14 * 3 : true;
-  const priceAtPOI = tapped && poiInReach;
+  // A valid POI tap and post-tap LTF confirmation authorize a setup regardless
+  // of current ATR distance. The backtester manages the actual limit fill and
+  // records unfilled orders; a 3x-ATR proximity test must not pre-empt that logic.
+  const priceAtPOI = tapped;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
@@ -721,8 +724,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
         : !tapped
         ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
-        : !poiInReach
-        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
         : choch.message,
     },
     {
