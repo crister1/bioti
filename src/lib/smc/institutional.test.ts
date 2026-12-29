@@ -76,6 +76,29 @@ describe("Confirmed candle chronology", () => {
     },
   );
 
+  it("does not extend the Setup 2 stop anchor with a separate raid after HTF rejection", () => {
+    const hour = 60 * 60_000;
+    const levels = {
+      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+      engineered: [],
+    };
+    const result = evaluateSetup2(
+      [
+        mk(15 * 60_000, 100, 100, 99, 100.5), // initial protected-low raid
+        mk(30 * 60_000, 100, 100, 98, 100.5), // deeper excursion before HTF close
+        mk(hour, 100, 100, 80, 100.5), // separate raid at/after HTF rejection close
+      ],
+      [mk(0, 100.5, 102, 98.5, 101)],
+      null,
+      levels,
+      "LONG",
+      "1H",
+    );
+    expect(result.state).toBe("AWAITING_LTF_CHOCH");
+    expect(result.activationTs).toBe(hour);
+    expect(result.raidExtreme).toBe(98);
+  });
+
   it.each(["M30", "1H", "4H", "1D"] as const)(
     "does not reuse a %s candle that closed exactly when the raid began",
     (timeframe) => {
