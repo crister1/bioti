@@ -42,6 +42,24 @@ describe("Backtester performance forensics", () => {
     expect(previous).toHaveLength(40);
   });
 
+  it("uses the provider timeframe to exclude forming bars when only one or two candles exist", () => {
+    const baseTs = 1_700_000_000_000;
+    const one = [{ ...flatCandles(1)[0], ts: baseTs }];
+    expect(closedUpTo(one, baseTs + 30 * 60_000, "1H")).toBeUndefined();
+    expect(closedUpTo(one, baseTs + 60 * 60_000, "1H")).toEqual(one);
+
+    const two = [
+      { ...one[0], ts: baseTs },
+      { ...one[0], ts: baseTs + 15 * 60_000 },
+    ];
+    expect(closedUpTo(two, baseTs + 15 * 60_000, "M15")).toEqual([two[0]]);
+    expect(closedUpTo(two, baseTs + 30 * 60_000, "M15")).toEqual(two);
+
+    const cursor = createClosedFeedCursor(one, "1H");
+    expect(cursor(baseTs + 30 * 60_000)).toBeUndefined();
+    expect(cursor(baseTs + 60 * 60_000)).toEqual(one);
+  });
+
   it("includes higher-timeframe candles that closed with the last evaluated LTF bar", () => {
     const baseTs = 1_700_000_000_000;
     const lastClosedLtf = { ...flatCandles(1)[0], ts: baseTs };
