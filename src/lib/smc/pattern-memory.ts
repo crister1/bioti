@@ -40,7 +40,7 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
 }
 /** Builds evidence for exactly one scope. No-fills and unresolved trades are excluded. */
 export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScope): PatternOutcome[] {
-  return [...trades].filter((t) => (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
+  return [...trades].filter((t) => t.exitReason !== "BE" && (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
     ...scope, id: [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
     ts: t.resolvedTs!,
