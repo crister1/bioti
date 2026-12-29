@@ -3,6 +3,7 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
+import { detectSMCZones } from "./zones";
 import { fibLevel, fibZone, validFibEntry, validEntryFibRelativeToPoi } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
@@ -481,28 +482,54 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-  // ---- Dual-confirmation LTF race: classic CHoCH || 3-Bar SCOB --------------
-  const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
-  const scobAtPoi =
-    htfPoiValid && setupReady && poiActivationIndex != null &&
-    tappedPOI(ltfCandles, poi, poiActivationIndex);
+  // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
+  // Evaluate SCOB only on the post-POI stream. A pre-POI 3-bar pattern must
+  // never qualify as the execution trigger for this setup.
+  const scob = waitingForPoiTap
+    ? { phase: "NONE" as const, reason: "Waiting for POI tap" }
+    : evaluateScob(postPoiCandles, direction, input.formingCandle);
+  const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
   // SCOB is an execution trigger, not a substitute for directional structure.
-  // Require confirmed post-POI LTF structure to agree with the resolved HTF bias.
   const scobLtfAligned = latestChoch.valid && latestChoch.direction === direction;
   const scobFired = scobAtPoi && scobLtfAligned &&
     (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
 
-  const scobEntry = ltfTrigger === "SCOB" ? scob.entry! : undefined;
-  // The primary POI above is the HTF/MTF protected-level anchor. The execution
-  // OB must be a distinct, newly formed LTF block built only from candles after
-  // the primary POI tap; never reuse the primary POI midpoint as its own entry.
-  const executionPoi = !waitingForPoiTap && postPoiCandles.length >= 12
-    ? measure("executionPOI", () => buildPOI(postPoiCandles, direction))
-    : null;
+  // CHoCH pathway: select the fresh zone whose displacement candle is the
+  // exact candle that confirmed this post-POI CHoCH. SCOB pathway: its own
+  // Candle 1 is the execution OB; do not substitute an unrelated zone.
+  const executionPoi = ltfTrigger === "CHOCH" && choch.index != null
+    ? (() => {
+        const zones = detectSMCZones(postPoiCandles).unmitigated
+          .filter((z) => z.direction === direction && z.displacementIndex === choch.index! - poiActivationIndex!);
+        const z = zones.sort((a, b) => b.score - a.score)[0];
+        if (!z) return null;
+        return {
+          ob: { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts },
+          fvg: { high: z.fvg.high, low: z.fvg.low, mid: (z.fvg.high + z.fvg.low) / 2, direction, ts: postPoiCandles[z.fvg.index]?.ts ?? z.ts },
+          status: "VALID_PROTECTED" as const,
+          label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
+        };
+      })()
+    : ltfTrigger === "SCOB" && scob.candle1
+      ? (() => {
+          const c1 = scob.candle1!;
+          const c2 = scob.candle2!;
+          const high = c1.high, low = c1.low;
+          const mid = (c1.open + c1.close) / 2;
+          const fvgHigh = direction === "LONG" ? c2.low : c1.low;
+          const fvgLow = direction === "LONG" ? c1.high : c2.high;
+          return {
+            ob: { high, low, mid, direction, ts: c1.ts },
+            fvg: { high: fvgHigh, low: fvgLow, mid: (fvgHigh + fvgLow) / 2, direction, ts: c2.ts },
+            status: "VALID_PROTECTED" as const,
+            label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
+          };
+        })()
+      : null;
   const executionObValid = executionPoi?.status === "VALID_PROTECTED";
-  const entryA = scobEntry ?? (executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.fvg?.mid ?? poi.ob.mid);
+  const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
   const entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
