@@ -424,7 +424,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         const backtestStartedAt = Date.now();
         phaseTimings.backtestCandidates++;
         const patternMemoryOutcomes = await loadLivePatternOutcomes({ symbol: asset.symbol, matrix: matrix.name, mode });
-        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type, patternMemoryGate: true, patternMemoryOutcomes });
+        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); return; }
