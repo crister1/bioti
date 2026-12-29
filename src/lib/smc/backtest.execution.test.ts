@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven, summarizeTp2BeforeEntry } from "./backtest";
 import type { Candle } from "./types";
 import { validFibEntry } from "./fib";
 
@@ -86,6 +86,29 @@ describe("backtest execution lifecycle", () => {
 
   it("fills when entry is touched, even if the same candle also spans an invalidation level", () => {
     expect(evaluatePendingOrderCandle(candle(4, 89, 111), "LONG", 100, 90, 105, 110, true)).toBe("FILLED");
+  });
+
+  it("counts TP2-before-entry no-fills and summarizes their closest approach", () => {
+    const noFill = (distancePct: number | null, distanceR: number | null, approach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE") => ({
+      status: "NO_FILL" as const, ts: 1, direction: "LONG" as const, entry: 100, sl: 90, tp1: 105, tp: 110,
+      confluenceScore: 35, confluenceModules: [], setupModel: "SETUP_1_INDUCED_OB" as const,
+      poiType: "DECISIONAL" as const, htfPdQualified: true, entryFibPercent: 25, entryPdZone: "DISCOUNT" as const,
+      entryPdQualified: true, htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
+      htfPdResult: "NO FILL" as const, poiHigh: 102, poiLow: 98, ltfConfirmation: "CHOCH" as const,
+      closestMissPrice: 102, closestMissDistance: 2, closestMissTs: 2,
+      closestMissDistancePct: distancePct, closestMissDistanceR: distanceR, closestMissApproach: approach,
+      noFillReason: "TP2_BEFORE_ENTRY" as const,
+    });
+    const result = summarizeTp2BeforeEntry([
+      noFill(2, 0.2, "EXPECTED_SIDE"),
+      noFill(4, 0.4, "EXPECTED_SIDE"),
+      noFill(8, 0.8, "OPPOSITE_SIDE"),
+      { ...noFill(1, 0.1, "EXPECTED_SIDE"), noFillReason: "SL_BEFORE_ENTRY" as const },
+    ]);
+    expect(result).toEqual({
+      count: 3, withClosestMiss: 3, expectedSideCount: 2, oppositeSideCount: 1,
+      medianClosestMissDistancePct: 4, medianClosestMissDistanceR: 0.4,
+    });
   });
 
   it("resolves an open position at SL when a candle spans both SL and TP", () => {
