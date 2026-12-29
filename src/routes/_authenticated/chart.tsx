@@ -206,13 +206,13 @@ function ChartPage() {
       btc: btcCtx,
     };
     const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
-    const patternMemoryOutcomes = loadPatternOutcomes(patternScope);
     try {
       // Only the selected mode is evaluated. The full candle chronology runs in a Web Worker,
       // leaving scrolling, chart gestures, and the rest of the app responsive.
       const controller = new AbortController();
       btAbortRef.current = controller;
-      const result = await runBacktestInWorker({ ...snapshot, patternMemoryGate: true, patternMemoryOutcomes }, controller.signal);
+      // Pattern Memory learns from completed Core SMC results; it is never sent as a backtest gate.
+      const result = await runBacktestInWorker(snapshot, controller.signal);
       savePatternOutcomes(patternScope, result.patternMemoryEvidence ?? []);
       if (runId !== btRunId.current) return;
       setBtResult(result);
