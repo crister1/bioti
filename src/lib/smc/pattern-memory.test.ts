@@ -94,13 +94,28 @@ describe("Pattern Memory persistence", () => {
     vi.unstubAllGlobals();
   });
 
-  it("uses an isolated v2 namespace and never reads legacy v1 evidence", () => {
+  it("uses a dedicated Pattern Memory ledger and never reads legacy v1 evidence", () => {
     vi.stubGlobal("window", { localStorage: localStorageMock });
     const v2Key = patternMemoryStorageKey(scope);
-    const v1Key = v2Key.replace("bioti.pattern-memory.v2", "bioti.pattern-memory");
+    const v1Key = v2Key.replace("bioti.pattern-memory.ledger.v1", "bioti.pattern-memory");
     storage.set(v1Key, JSON.stringify(outcomes(3, 0)));
-    expect(v2Key).toContain("bioti.pattern-memory.v2:");
+    expect(v2Key).toContain("bioti.pattern-memory.ledger.v1:");
     expect(loadPatternOutcomes(scope)).toEqual([]);
+  });
+
+  it("migrates safe POI_V2 evidence into the new independent ledger", () => {
+    vi.stubGlobal("window", { localStorage: localStorageMock });
+    const legacyKey = patternMemoryStorageKey(scope).replace("bioti.pattern-memory.ledger.v1", "bioti.pattern-memory.v2");
+    const legacyEvidence = outcomes(3, 0).map((o, i) => ({ ...o, id: `POI_V2:${i}` }));
+    storage.set(legacyKey, JSON.stringify(legacyEvidence));
+    expect(loadPatternOutcomes(scope)).toHaveLength(3);
+    const raw = storage.get(patternMemoryStorageKey(scope));
+    expect(raw).toBeTruthy();
+    const ledger = JSON.parse(raw!) as { schemaVersion: number; outcomes: PatternOutcome[] };
+    expect(ledger.schemaVersion).toBe(1);
+    expect(ledger.outcomes).toHaveLength(3);
+    // The previous store remains intact as a recovery source; it is no longer the active ledger.
+    expect(storage.has(legacyKey)).toBe(true);
   });
 
   it("merges persisted evidence by stable ID without double-counting replay overlap", () => {
