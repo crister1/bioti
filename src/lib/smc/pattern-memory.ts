@@ -52,8 +52,8 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
     (t.outcome === "WIN" || t.outcome === "LOSS") &&
     Number.isFinite(t.ts) && Number.isFinite(t.resolvedTs) && t.resolvedTs! >= t.ts)
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
-    ...scope, id: Number.isFinite(t.poiTs)
-      ? [scope.source, scope.symbol, scope.matrix, scope.mode, t.direction, t.poiTs, t.poiHigh, t.poiLow].join(":")
+    ...scope, id: Number.isFinite(t.poiTs) && Number.isFinite(t.poiHigh) && Number.isFinite(t.poiLow)
+      ? ["POI_V2", scope.source, scope.symbol, scope.matrix, scope.mode, t.direction, t.poiTs, t.poiHigh, t.poiLow].join(":")
       : [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
     ts: t.resolvedTs!,
     signature: { direction: t.direction, setupModel: t.setupModel, poiType: t.poiType, ltfConfirmation: t.ltfConfirmation,
@@ -61,7 +61,9 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
     outcome: t.outcome as "WIN" | "LOSS",
   }));
 }
-const STORAGE_PREFIX = "bioti.pattern-memory.v1";
+// v1 evidence used fill-time IDs and cannot be safely deduplicated by originating POI.
+// Start a clean evidence namespace rather than letting unverifiable legacy rows authorize patterns.
+const STORAGE_PREFIX = "bioti.pattern-memory.v2";
 export function patternMemoryStorageKey(scope: PatternScope): string {
   return [STORAGE_PREFIX, scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
 }
