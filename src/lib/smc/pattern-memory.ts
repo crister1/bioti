@@ -1,6 +1,5 @@
 import type { BacktestTrade, BacktestSetupModel, EntryPdZone } from "./backtest";
-import { supabase } from "@/integrations/supabase/client";
-export type PatternOutcomeSource = "BACKTEST" | "LIVE";
+export type PatternOutcomeSource = "BACKTEST";
 export type PatternDecision = "APPROVED" | "BLOCKED" | "UNPROVEN";
 export interface PatternScope { symbol: string; matrix: string; mode: "strict" | "frequency"; source: PatternOutcomeSource; }
 export interface PatternSignature {
@@ -24,7 +23,7 @@ function sameScope(a: PatternScope, b: PatternScope): boolean {
   return a.symbol.toUpperCase() === b.symbol.toUpperCase() &&
     a.matrix === b.matrix && a.mode === b.mode;
 }
-/** BACKTEST and LIVE evidence share one symbol/matrix/mode pool; source remains on each row for audit. Only prior resolutions count. */
+/** Only prior resolved BACKTEST outcomes in the exact symbol/matrix/mode scope count. */
 export function assessPattern(signature: PatternSignature, outcomes: PatternOutcome[], setupTs: number, scope: PatternScope): PatternAssessment {
   const key = patternFingerprint(signature);
   const deduped = [...new Map(outcomes.map((o) => [o.id, o])).values()];
@@ -40,7 +39,7 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
     return { key, decision: "APPROVED", wins, losses, resolved, winRate, reason: "Historical wins meet the 3:1 approval threshold." };
   return { key, decision: "UNPROVEN", wins, losses, resolved, winRate, reason: "Pattern has not met the winning-evidence threshold." };
 }
-/** Builds resolved evidence for one source; callers may combine BACKTEST and LIVE rows. No-fills and unresolved trades are excluded. */
+/** Builds resolved historical backtest evidence. No-fills, breakeven and unresolved trades are excluded. */
 export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScope): PatternOutcome[] {
   return [...trades].filter((t) => t.exitReason !== "BE" && (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
@@ -50,53 +49,6 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
       entryPdZone: t.entryPdZone, htfPdQualified: t.htfPdQualified },
     outcome: t.outcome as "WIN" | "LOSS",
   }));
-}
-
-/** Loads verified engine-owned LIVE outcomes. Supabase RLS scopes rows to the signed-in user. */
-export async function loadLivePatternOutcomes(scope: Omit<PatternScope, "source">): Promise<PatternOutcome[]> {
-  const { data, error } = await supabase
-    .from("live_pattern_memory_outcomes")
-    .select("id,symbol,matrix,mode,direction,setup_model,poi_type,ltf_confirmation,entry_pd_zone,htf_pd_qualified,outcome,resolved_at")
-    .eq("symbol", scope.symbol)
-    .eq("matrix", scope.matrix)
-    .eq("mode", scope.mode)
-    .order("resolved_at", { ascending: true })
-    .limit(5000);
-  if (error) throw error;
-
-  const rows: PatternOutcome[] = [];
-  for (const row of data ?? []) {
-    const ts = Date.parse(row.resolved_at);
-    const direction = row.direction;
-    const poiType = row.poi_type;
-    const ltfConfirmation = row.ltf_confirmation;
-    const entryPdZone = row.entry_pd_zone;
-    const outcome = row.outcome;
-    if (!Number.isFinite(ts) || (direction !== "LONG" && direction !== "SHORT") ||
-      !new Set<string>(["DECISIONAL", "EXTREME", "UNKNOWN"]).has(poiType) ||
-      !new Set<string>(["CHOCH", "SCOB", "BOTH", "NONE"]).has(ltfConfirmation) ||
-      !new Set<string>(["DISCOUNT", "PREMIUM", "EQUILIBRIUM", "UNAVAILABLE"]).has(entryPdZone) ||
-      (outcome !== "WIN" && outcome !== "LOSS")) continue;
-
-    rows.push({
-      id: row.id,
-      symbol: row.symbol,
-      matrix: row.matrix,
-      mode: row.mode as "strict" | "frequency",
-      source: "LIVE",
-      ts,
-      signature: {
-        direction,
-        setupModel: row.setup_model as BacktestSetupModel,
-        poiType: poiType as PatternSignature["poiType"],
-        ltfConfirmation: ltfConfirmation as PatternSignature["ltfConfirmation"],
-        entryPdZone: entryPdZone as EntryPdZone,
-        htfPdQualified: row.htf_pd_qualified,
-      },
-      outcome,
-    });
-  }
-  return rows;
 }
 
 const STORAGE_PREFIX = "bioti.pattern-memory.v1";
