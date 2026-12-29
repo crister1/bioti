@@ -8,16 +8,21 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 });
 
 describe("backtest execution lifecycle", () => {
-  it("enforces directional Entry Fib positioning relative to the POI midpoint", () => {
+  it("enforces execution-OB Fib positioning against the distinct primary POI midpoint", () => {
     const range = { high: 200, low: 100 };
-    // SHORT: entry must be below the POI midpoint in Fib coordinates.
-    expect(validEntryFibRelativeToPoi(176, 180, range.high, range.low, "SHORT")).toBe(true);
-    expect(validEntryFibRelativeToPoi(184, 180, range.high, range.low, "SHORT")).toBe(false);
-    // LONG: entry must be above the POI midpoint in Fib coordinates.
-    expect(validEntryFibRelativeToPoi(124, 120, range.high, range.low, "LONG")).toBe(true);
-    expect(validEntryFibRelativeToPoi(116, 120, range.high, range.low, "LONG")).toBe(false);
-    // Equality is not valid, and incomplete ranges fail closed.
-    expect(validEntryFibRelativeToPoi(180, 180, range.high, range.low, "SHORT")).toBe(false);
+    // SHORT: execution OB mean must be below the primary POI midpoint.
+    const shortPrimaryPoiMid = 180;
+    const shortExecutionObMean = 176;
+    expect(validEntryFibRelativeToPoi(shortExecutionObMean, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(true);
+    expect(validEntryFibRelativeToPoi(184, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(false);
+    // LONG: execution OB mean must be above the primary POI midpoint.
+    const longPrimaryPoiMid = 120;
+    const longExecutionObMean = 124;
+    expect(validEntryFibRelativeToPoi(longExecutionObMean, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(true);
+    expect(validEntryFibRelativeToPoi(116, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(false);
+    // Reusing the primary POI as the execution OB is invalid; incomplete ranges fail closed.
+    expect(validEntryFibRelativeToPoi(shortPrimaryPoiMid, shortPrimaryPoiMid, range.high, range.low, "SHORT")).toBe(false);
+    expect(validEntryFibRelativeToPoi(longPrimaryPoiMid, longPrimaryPoiMid, range.high, range.low, "LONG")).toBe(false);
     expect(validEntryFibRelativeToPoi(124, 120, 100, 100, "LONG")).toBe(false);
   });
 
