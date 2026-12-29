@@ -245,10 +245,53 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const base = runPipeline(input);
   const res = input.btc && base.confluence.triggered ? applyBtcModifier(base, input) : base;
+  // Pattern Memory is a live authorization modifier only. Assess it after the
+  // baseline Core SMC gate passes, but before the final authorization is returned.
+  // Incomplete signatures remain UNPROVEN and cannot alter the Core SMC score.
   if (!input.patternMemory || !res.confluence.triggered || !res.setupModel || res.setupModel === "NONE" || !res.ltfTrigger || res.ltfTrigger === "NONE") return res;
-  const assessment = assessPattern({ direction: res.direction, setupModel: res.setupModel, poiType: res.poiTrack ?? "UNKNOWN", ltfConfirmation: res.ltfTrigger, entryPdZone: res.entryPdZone ?? "UNAVAILABLE", htfPdQualified: res.htfPdQualified ?? null }, input.patternMemory.outcomes, input.ltfCandles.at(-1)?.ts ?? Infinity, input.patternMemory.scope);
+
+  const assessment = assessPattern(
+    {
+      direction: res.direction,
+      setupModel: res.setupModel,
+      poiType: res.poiTrack ?? "UNKNOWN",
+      ltfConfirmation: res.ltfTrigger,
+      entryPdZone: res.entryPdZone ?? "UNAVAILABLE",
+      htfPdQualified: res.htfPdQualified ?? null,
+    },
+    input.patternMemory.outcomes,
+    input.ltfCandles.at(-1)?.ts ?? Infinity,
+    input.patternMemory.scope,
+  );
   const preference = assessment.decision === "APPROVED" ? 5 : assessment.decision === "BLOCKED" ? -5 : 0;
-  return { ...res, patternMemory: assessment, patternMemoryPreference: preference, confluence: { ...res.confluence, total: Math.max(0, Math.min(100, res.confluence.total + preference)) }, winRateProjection: Math.max(0, Math.min(95, res.winRateProjection + preference * 0.25)) };
+
+  if (assessment.decision !== "BLOCKED") {
+    // APPROVED's +5 preference is capped by Core SMC's 35-point maximum;
+    // UNPROVEN has no effect. Neither can inflate the independent Core gate.
+    return {
+      ...res,
+      patternMemory: assessment,
+      patternMemoryPreference: preference,
+    };
+  }
+
+  const modules = res.confluence.modules.map((module) =>
+    module.key === "CORE_SMC"
+      ? { ...module, points: Math.max(0, Math.min(module.max, module.points + preference)), passed: false,
+          detail: "Pattern Memory blocked this signature · Core SMC 30/35" }
+      : module,
+  );
+  const total = modules.reduce((sum, module) => sum + module.points, 0);
+  const failureReasons = [...res.failureReasons, "Pattern Memory BLOCKED this setup signature · Core SMC reduced to 30/35"];
+  return {
+    ...res,
+    patternMemory: assessment,
+    patternMemoryPreference: preference,
+    confluence: { ...res.confluence, modules, total, triggered: false },
+    failureReasons,
+    criticalFilterFailed: true,
+    tradeStatus: "Waiting For Entry",
+  };
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
