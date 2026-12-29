@@ -160,6 +160,8 @@ export interface BacktestNoFillReport {
   /** Whether the closest approach came from the expected retracement side. */
   closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
   noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "END_OF_DATA";
+  /** Timestamp of the candle that conclusively invalidated the pending order. */
+  noFillResolvedTs?: number;
 }
 
 export type BacktestReport =
@@ -430,7 +432,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
   const positions: Position[] = [];
-  const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"]) => {
+  const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"], resolvedTs: number) => {
     reports.push({
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
       sl: p.sl, tp1: p.tp1, tp: p.tp, confluenceScore: p.confluenceScore,
@@ -451,7 +453,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       closestMissDistancePct: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distancePct,
       closestMissDistanceR: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distanceR,
       closestMissApproach: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).approach,
-      noFillReason: reason,
+      noFillReason: reason, noFillResolvedTs: resolvedTs,
     });
   };
 
@@ -572,7 +574,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         noFill++;
         if (decision === "SL_BEFORE_ENTRY") slBeforeEntry++;
         else tp2BeforeEntry++;
-        recordNoFill(p, decision);
+        recordNoFill(p, decision, candle.ts);
       }
     }
 
@@ -678,7 +680,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     } else if (firstDecision === "SL_BEFORE_ENTRY") {
       noFill++;
       slBeforeEntry++;
-      recordNoFill(setup, firstDecision);
+      recordNoFill(setup, firstDecision, candle.ts);
     } else if (firstDecision === "TP2_BEFORE_ENTRY") {
       noFill++;
       tp2BeforeEntry++;
@@ -692,7 +694,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   // from invalidated orders; they are not silently discarded or counted as trades.
   for (const p of pending) {
     noFill++;
-    recordNoFill(p, "END_OF_DATA");
+    recordNoFill(p, "END_OF_DATA", candles[candles.length - 1]?.ts ?? p.createdAt);
   }
 
   if (profiling) {
