@@ -25,6 +25,7 @@ import {
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
+import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
@@ -197,12 +198,15 @@ function ChartPage() {
       assetType: asset.type,
       btc: btcCtx,
     };
+    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+    const patternMemoryOutcomes = loadPatternOutcomes(patternScope);
     try {
       // Only the selected mode is evaluated. The full candle chronology runs in a Web Worker,
       // leaving scrolling, chart gestures, and the rest of the app responsive.
       const controller = new AbortController();
       btAbortRef.current = controller;
-      const result = await runBacktestInWorker(snapshot, controller.signal);
+      const result = await runBacktestInWorker({ ...snapshot, patternMemoryGate: true, patternMemoryOutcomes }, controller.signal);
+      savePatternOutcomes(patternScope, result.patternMemoryEvidence ?? []);
       if (runId !== btRunId.current) return;
       setBtResult(result);
       // Replay this run only against the exact LTF snapshot sent to the worker.
