@@ -464,6 +464,9 @@ function ChartPage() {
               <div className="text-muted-foreground">
                 Accumulated across runs{cumulativeAt ? ` · last ${new Date(cumulativeAt).toLocaleString()}` : ""} — beats the exchange history cap.
               </div>
+              <div className="mt-1 text-muted-foreground">
+                TP2 before entry: {cumulative.tp2BeforeEntryAnalysis.count} · closest approaches: {cumulative.tp2BeforeEntryAnalysis.withClosestMiss} · median distance: {cumulative.tp2BeforeEntryAnalysis.medianClosestMissDistancePct == null ? "—" : `${cumulative.tp2BeforeEntryAnalysis.medianClosestMissDistancePct.toFixed(3)}%`} / {cumulative.tp2BeforeEntryAnalysis.medianClosestMissDistanceR == null ? "—" : `${cumulative.tp2BeforeEntryAnalysis.medianClosestMissDistanceR.toFixed(3)}R`}.
+              </div>
             </div>
           ) : null}
         </div>
