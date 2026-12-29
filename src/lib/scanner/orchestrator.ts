@@ -426,13 +426,17 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         phaseTimings.deepHistoryMs += Date.now() - deepHistoryStartedAt;
         const backtestStartedAt = Date.now();
         phaseTimings.backtestCandidates++;
-        const patternMemoryOutcomes = await loadLivePatternOutcomes({ symbol: asset.symbol, matrix: matrix.name, mode });
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
+        const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+        const priorBacktestOutcomes = loadPatternOutcomes(patternScope);
+        const currentBacktestOutcomes = buildPatternOutcomes(bt.trades, patternScope);
+        // Keep resolved backtest evidence across runs, even when the separate win-rate gate rejects this scan.
+        savePatternOutcomes(patternScope, currentBacktestOutcomes);
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); return; }
 
-        // Live authorization uses the same signature dimensions as historical outcomes.
+        // Candidate authorization uses only historical backtest evidence with the same signature dimensions.
         const entryPd = resolveEntryFibReport(analysis.entryConservative, analysis.direction, analysis.extremePoiPdRange
           ? { high: analysis.extremePoiPdRange.high, low: analysis.extremePoiPdRange.low, equilibrium: analysis.extremePoiPdRange.equilibrium } : null);
         const patternSignature: PatternSignature = {
@@ -443,10 +447,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           entryPdZone: entryPd.entryPdZone,
           htfPdQualified: analysis.htfPdQualified ?? null,
         };
-        const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "LIVE" };
-        const historicalPatternOutcomes = buildPatternOutcomes(bt.trades, { ...patternScope, source: "BACKTEST" });
-        const combinedPatternOutcomes = [...patternMemoryOutcomes, ...historicalPatternOutcomes];
-        const patternAssessment = assessPattern(patternSignature, combinedPatternOutcomes, analysisAt, patternScope);
+        const patternAssessment = assessPattern(patternSignature, [...priorBacktestOutcomes, ...currentBacktestOutcomes], analysisAt, patternScope);
         if (patternAssessment.decision !== "APPROVED") { share(false); return; }
 
         // A Stage-1 reject that reaches this point is a measured false negative:
