@@ -19,6 +19,28 @@ export function backtestPoiIdentity(
 }
 
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
+export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE";
+
+/** Entry Fib uses the actual conservative OB-mean entry and the captured HTF range. */
+export function resolveEntryFibReport(
+  entry: number,
+  direction: "LONG" | "SHORT",
+  range: { high: number; low: number; equilibrium: number } | null | undefined,
+): { entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null } {
+  if (!range || !Number.isFinite(entry) || !Number.isFinite(range.high) ||
+      !Number.isFinite(range.low) || range.high <= range.low) {
+    return { entryFibPercent: null, entryPdZone: "UNAVAILABLE", entryPdQualified: null };
+  }
+  const entryFibPercent = ((entry - range.low) / (range.high - range.low)) * 100;
+  const entryPdZone: EntryPdZone = entryFibPercent < 50 ? "DISCOUNT"
+    : entryFibPercent > 50 ? "PREMIUM" : "EQUILIBRIUM";
+  return {
+    entryFibPercent,
+    entryPdZone,
+    entryPdQualified: direction === "LONG" ? entryFibPercent < 50 : entryFibPercent > 50,
+  };
+}
+
 
 /** Classify the Extreme POI PD gate applied to the MTF Decisional POI.
  * The result is independent of which POI track ultimately supplied the executed setup.
@@ -563,12 +585,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const chochPresent = res.choch.valid;
     const scobPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
     const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : scobPresent ? "SCOB" : "NONE";
-    const setup: Setup = {
+    const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);\n    const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
       setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
-      extremePoiFibPercent: res.extremePoiFibPercent ?? null,
+      extremePoiFibPercent: res.extremePoiFibPercent ?? null,\n      ...entryFibReport,
       extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
