@@ -1,5 +1,5 @@
 import type { BacktestTrade, BacktestSetupModel, EntryPdZone } from "./backtest";
-export type PatternOutcomeSource = "BACKTEST" | "LIVE";
+export type PatternOutcomeSource = "BACKTEST";
 export type PatternDecision = "APPROVED" | "BLOCKED" | "UNPROVEN";
 export interface PatternScope { symbol: string; matrix: string; mode: "strict" | "frequency"; source: PatternOutcomeSource; }
 export interface PatternSignature {
