@@ -1,4 +1,5 @@
-import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
+import type { Candle, ConfluenceModule, Mode, Timeframe, TimeframeMatrix } from "./types";
+import { timeframeDurationMs } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 import { assessPattern, buildPatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
@@ -261,6 +262,11 @@ export interface BacktestOptions {
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
 const intervalCache = new WeakMap<Candle[], number>();
+
+/** Close boundary of a known-closed LTF candle; its ts is the bar OPEN. */
+export function closedLtfCandleCutoff(candle: Candle, timeframe: Timeframe): number {
+  return candle.ts + timeframeDurationMs(timeframe);
+}
 
 export function barInterval(candles: Candle[]): number {
   const cached = intervalCache.get(candles);
@@ -602,7 +608,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.totalLtfCandlesEvaluated += slice.length;
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
     }
-    const cutoff = slice[slice.length - 1].ts;
+    const cutoff = closedLtfCandleCutoff(slice[slice.length - 1], matrix.ltf);
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
-import { closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
+import { closedLtfCandleCutoff, closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import type { Candle } from "./types";
 
@@ -40,6 +40,22 @@ describe("Backtester performance forensics", () => {
       }
     }
     expect(previous).toHaveLength(40);
+  });
+
+  it("includes higher-timeframe candles that closed with the last evaluated LTF bar", () => {
+    const baseTs = 1_700_000_000_000;
+    const lastClosedLtf = { ...flatCandles(1)[0], ts: baseTs };
+    const mtf = Array.from({ length: 3 }, (_, i) => ({
+      ...lastClosedLtf,
+      ts: baseTs - 40 * 60_000 + i * 15 * 60_000,
+    }));
+
+    const correctCutoff = closedLtfCandleCutoff(lastClosedLtf, "M5");
+    expect(correctCutoff).toBe(baseTs + 5 * 60_000);
+    expect(closedUpTo(mtf, correctCutoff)).toHaveLength(3);
+    // The former open-time cutoff omitted the final MTF bar even though it
+    // closed exactly when the evaluated M5 bar closed.
+    expect(closedUpTo(mtf, lastClosedLtf.ts)).toHaveLength(2);
   });
 
   it("memoizes only unchanged provider prefixes and preserves pipeline results", () => {
