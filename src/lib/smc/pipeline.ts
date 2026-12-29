@@ -106,6 +106,8 @@ export interface ProcessInput {
   formingCandle?: Candle;
   /** Asset class — drives the estimated bid/ask spread buffer. */
   assetType?: string;
+  /** Compatibility hook for the current backtester; November strategy logic does not depend on caching. */
+  optimizationCache?: PipelineOptimizationCache;
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -708,4 +710,17 @@ function processCore(input: ProcessInput): AnalysisResult {
       note,
     },
   };
+}
+
+/** Backtester-compatible cache metrics. The restored November pipeline deliberately computes directly. */
+export interface PipelineOptimizationCache {
+  feedIds: WeakMap<Candle[], number>;
+  nextFeedId: number;
+  values: Map<string, unknown>;
+  hits: number;
+  misses: number;
+}
+
+export function createPipelineOptimizationCache(): PipelineOptimizationCache {
+  return { feedIds: new WeakMap<Candle[], number>(), nextFeedId: 1, values: new Map(), hits: 0, misses: 0 };
 }
