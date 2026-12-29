@@ -267,8 +267,8 @@ function AnalysisPage() {
           <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
           <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
-          <Row label="Take Profit 2 (major swing)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
+          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{Number.isFinite(analysis.tp1) ? fmt(analysis.tp1) : "Unavailable · valid dealing range required"}</span></Row>
+          <Row label="Take Profit 2 (external range)"><span className="tabular-nums">{Number.isFinite(analysis.tp2) ? fmt(analysis.tp2) : "Unavailable · valid dealing range required"}</span></Row>
           <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
           <Row label="ATR (14)"><span className="tabular-nums">{analysis.atr14.toFixed(4)}</span></Row>
