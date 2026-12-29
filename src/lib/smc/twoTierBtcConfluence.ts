@@ -13,7 +13,11 @@ import { fibLevel } from "./fib";
 
 export type Direction = "LONG" | "SHORT";
 export type DirectionalVector = 1 | -1 | 0;
-export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_1H_15M_1M";
+export type HierarchyType =
+  | "MATRIX_A_M30_M15_M5"
+  | "MATRIX_B_1H_M15_M5"
+  | "MATRIX_C_4H_1H_M15"
+  | "MATRIX_D_1D_4H_M15";
 export type BTCZone = "DEEP_DISCOUNT" | "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "DEEP_PREMIUM";
 
 export interface BTCMacroState {
@@ -45,10 +49,12 @@ export interface ModifierOutput {
   audit: { btcFib: number; btcZone: BTCZone; microSync: boolean; rvolDecoupled: boolean };
 }
 
+/** BTC context timeframes mirror the engine's native A–D matrix exactly. */
 export const HIERARCHY_TFS: Record<HierarchyType, { macro: string; inter: string; micro: string }> = {
-  SWING_1D_1H_15M: { macro: "1D", inter: "1H", micro: "M15" },
-  INTRADAY_4H_1H_5M: { macro: "4H", inter: "1H", micro: "M5" },
-  SCALP_1H_15M_1M: { macro: "1H", inter: "M15", micro: "M1" },
+  MATRIX_A_M30_M15_M5: { macro: "M30", inter: "M15", micro: "M5" },
+  MATRIX_B_1H_M15_M5: { macro: "1H", inter: "M15", micro: "M5" },
+  MATRIX_C_4H_1H_M15: { macro: "4H", inter: "1H", micro: "M15" },
+  MATRIX_D_1D_4H_M15: { macro: "1D", inter: "4H", micro: "M15" },
 };
 
 const EPS = 1e-9;

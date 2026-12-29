@@ -160,10 +160,10 @@ export interface ProcessInput {
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
-  A: "SCALP_1H_15M_1M",
-  B: "INTRADAY_4H_1H_5M",
-  C: "INTRADAY_4H_1H_5M",
-  D: "SWING_1D_1H_15M",
+  A: "MATRIX_A_M30_M15_M5",
+  B: "MATRIX_B_1H_M15_M5",
+  C: "MATRIX_C_4H_1H_M15",
+  D: "MATRIX_D_1D_4H_M15",
 };
 
 /** 14-day relative volume approximated from the LTF stream: last 24h volume vs. the daily average of the prior window (≤14 days). */
