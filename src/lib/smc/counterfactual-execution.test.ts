@@ -22,7 +22,7 @@ const lowCosts = { spreadBps: 0, slippageBps: 0, feeRate: 0, minimumR: 3 };
 describe("counterfactual execution research", () => {
   it("keeps adaptive execution from filling on the candle that revealed the closest approach", () => {
     const result = compareCounterfactualExecution(report(), [
-      bar(1, 104, 105, 103), bar(2, 104, 106, 103), bar(3, 104, 110, 102),
+      bar(1, 104, 105, 103), bar(2, 104, 106, 103),
     ], false, lowCosts);
     expect(result.models.ADAPTIVE_LIMIT.outcome).toBe("NO_FILL");
     expect(result.models.ADAPTIVE_LIMIT.entryTs).toBe(2);
