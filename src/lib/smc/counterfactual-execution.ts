@@ -65,7 +65,10 @@ function resolveFilledTrade(
   const entry = adverseEntry(rawEntry, report.direction, costs);
   const risk = Math.abs(entry - report.sl);
   const reward = Math.abs(report.tp - entry);
-  if (!Number.isFinite(risk) || risk <= 0 || reward / risk < costs.minimumR) {
+  const entryInsideOriginalRiskAndTarget = report.direction === "LONG"
+    ? entry > report.sl && entry < report.tp
+    : entry < report.sl && entry > report.tp;
+  if (!entryInsideOriginalRiskAndTarget || !Number.isFinite(risk) || risk <= 0 || reward / risk < costs.minimumR) {
     return { ...empty(model, "INVALID_RR", "Actual executable entry no longer meets minimum R:R."),
       entry, entryTs: candles[fillIndex].ts, risk };
   }
