@@ -434,7 +434,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobAtPoi =
     htfPoiValid && setupReady && poiActivationIndex != null &&
     tappedPOI(ltfCandles, poi, poiActivationIndex);
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
+  // SCOB is an execution trigger, not a substitute for directional structure.
+  // Require confirmed post-POI LTF structure to agree with the resolved HTF bias.
+  const scobLtfAligned = latestChoch.valid && latestChoch.direction === direction;
+  const scobFired = scobAtPoi && scobLtfAligned &&
+    (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
 
@@ -558,6 +562,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: ltfConfirmed,
       detail: ltfTrigger === "SCOB"
         ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
+        : scobAtPoi && !scobLtfAligned && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED")
+        ? `SCOB blocked · confirmed post-POI LTF structure does not align with HTF ${direction} bias`
         : !choch.valid
         ? choch.message
         : opposingChochLive
