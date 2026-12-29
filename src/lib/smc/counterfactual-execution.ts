@@ -37,7 +37,7 @@ export interface CounterfactualSetupResult {
 }
 
 const DEFAULT_COSTS: CounterfactualCosts = {
-  spreadBps: 2, slippageBps: 1, feeRate: 0.0005, minimumR: 3,
+  spreadBps: 2, slippageBps: 1, feeRate: 0.0005, minimumR: 1,
 };
 
 function adverseEntry(price: number, direction: "LONG" | "SHORT", costs: CounterfactualCosts): number {
