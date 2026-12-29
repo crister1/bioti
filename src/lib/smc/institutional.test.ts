@@ -55,41 +55,47 @@ describe("Confirmed candle chronology", () => {
     expect(result.activationTs).toBe(10 * step);
   });
 
-  it("confirms Setup 2 using the HTF candle containing the raid and activates after its close", () => {
-    const day = 24 * 60 * 60_000;
-    const levels = {
-      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-      engineered: [],
-    };
-    const result = evaluateSetup2(
-      [mk(60 * 60_000, 100, 101, 99, 100.5)],
-      [mk(0, 100.5, 102, 98.5, 101)],
-      null,
-      levels,
-      "LONG",
-      "1D",
-    );
-    expect(result.state).toBe("AWAITING_LTF_CHOCH");
-    expect(result.activationTs).toBe(day);
-  });
+  it.each(["M30", "1H", "4H", "1D"] as const)(
+    "confirms Setup 2 from the containing %s candle and activates only after its close",
+    (timeframe) => {
+      const duration = timeframeDurationMs(timeframe);
+      const levels = {
+        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+        engineered: [],
+      };
+      const result = evaluateSetup2(
+        [mk(duration / 2, 100, 101, 99, 100.5)],
+        [mk(0, 100.5, 102, 98.5, 101)],
+        null,
+        levels,
+        "LONG",
+        timeframe,
+      );
+      expect(result.state).toBe("AWAITING_LTF_CHOCH");
+      expect(result.activationTs).toBe(duration);
+    },
+  );
 
-  it("does not reuse an HTF candle that closed exactly when the raid began", () => {
-    const day = 24 * 60 * 60_000;
-    const levels = {
-      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-      engineered: [],
-    };
-    const result = evaluateSetup2(
-      [mk(day, 100, 101, 99, 100.5)],
-      [mk(0, 100.5, 102, 98.5, 101)],
-      null,
-      levels,
-      "LONG",
-      "1D",
-    );
-    expect(result.state).toBe("VALID_LIQUIDITY_RAID");
-    expect(result.activationTs).toBeUndefined();
-  });
+  it.each(["M30", "1H", "4H", "1D"] as const)(
+    "does not reuse a %s candle that closed exactly when the raid began",
+    (timeframe) => {
+      const duration = timeframeDurationMs(timeframe);
+      const levels = {
+        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
+        engineered: [],
+      };
+      const result = evaluateSetup2(
+        [mk(duration, 100, 101, 99, 100.5)],
+        [mk(0, 100.5, 102, 98.5, 101)],
+        null,
+        levels,
+        "LONG",
+        timeframe,
+      );
+      expect(result.state).toBe("VALID_LIQUIDITY_RAID");
+      expect(result.activationTs).toBeUndefined();
+    },
+  );
 });
 
 describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
