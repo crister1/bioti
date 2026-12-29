@@ -359,7 +359,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           now = Date.now();
         }
 
-        const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+        const h = (closedUpTo(htf.candles, now, matrix.htf) ?? htf.candles) as Candle[];
         const stage1 = evaluateHTFMacroScreen(h);
         metrics.stage1Evaluated++;
         if (stage1.pass) metrics.stage1Passed++;
@@ -381,9 +381,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Filter mode assigns LTF/MTF only after Stage 1 passes.
         if (!ltf || !mtf) { share(false); return; }
-        const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
+        const l = (closedUpTo(ltf.candles, now, matrix.ltf) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); return; }
-        const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
+        const m = (closedUpTo(mtf.candles, now, matrix.mtf) ?? mtf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
         const rawLast = ltf.candles.at(-1);
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
