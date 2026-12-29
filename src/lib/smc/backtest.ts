@@ -215,9 +215,9 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Setups rejected because historical backtest evidence did not approve their pattern. */
+  /** Always zero: Pattern Memory is not an execution filter. */
   patternMemoryRejected: number;
-  /** Resolved baseline BACKTEST evidence produced by the causal first pass. */
+  /** Resolved BACKTEST evidence produced after the Core SMC replay completes. */
   patternMemoryEvidence?: PatternOutcome[];
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
@@ -254,10 +254,6 @@ export interface BacktestOptions {
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
   profile?: boolean;
-  /** Run a causal two-pass replay; only matching, prior resolved BACKTEST outcomes can authorize. */
-  patternMemoryGate?: boolean;
-  /** Optional pre-existing BACKTEST evidence for this exact symbol/matrix/mode scope. */
-  patternMemoryOutcomes?: PatternOutcome[];
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -774,18 +770,13 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
  * gates, rewrites, or replays setup execution.
  */
 export function runBacktest(opts: BacktestOptions): BacktestResult {
-  const result = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
+  const result = runBacktestPass(opts);
   const scope: PatternScope = {
     symbol: opts.symbol,
     matrix: opts.matrix.name,
     mode: opts.mode === "strict" ? "strict" : "frequency",
     source: "BACKTEST",
   };
-  const evidence = [
-    ...(opts.patternMemoryOutcomes ?? []).filter((outcome) => outcome.source === "BACKTEST"),
-    ...buildPatternOutcomes(result.trades, scope),
-  ];
-  const uniqueEvidence = [...new Map(evidence.map((outcome) => [outcome.id, outcome])).values()]
-    .sort((a, b) => a.ts - b.ts);
-  return { ...result, patternMemoryRejected: 0, patternMemoryEvidence: uniqueEvidence };
+  const evidence = buildPatternOutcomes(result.trades, scope);
+  return { ...result, patternMemoryRejected: 0, patternMemoryEvidence: evidence };
 }
