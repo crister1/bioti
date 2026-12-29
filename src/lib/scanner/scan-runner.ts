@@ -145,13 +145,21 @@ async function monitor(onlyPreEntry = false) {
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } }),
       ]);
       const now = Date.now();
-      const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-      if (l.length < 60) continue;
-      const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
-      const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+      const l = (closedUpTo(ltf.candles, now, matrix.ltf) ?? []) as Candle[];
+      const m = (closedUpTo(mtf.candles, now, matrix.mtf) ?? []) as Candle[];
+      const h = (closedUpTo(htf.candles, now, matrix.htf) ?? []) as Candle[];
+      // Do not impose a fixed bar-count threshold: pass all available native history
+      // to the structural engine, which owns its own pattern-specific minimums.
+      if (!l.length || !m.length || !h.length) continue;
       const rawLast = ltf.candles.at(-1);
       const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
-      const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
+      const btcRaw = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
+      const btcMacro = btcRaw ? closedUpTo(btcRaw.macro, now, matrix.htf) : undefined;
+      const btcInter = btcRaw ? closedUpTo(btcRaw.inter, now, matrix.mtf) : undefined;
+      const btcMicro = btcRaw ? closedUpTo(btcRaw.micro, now, matrix.ltf) : undefined;
+      const btc = btcMacro?.length && btcMicro?.length
+        ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
+        : undefined;
       const analysis = processSMCStream({
         btc,
         symbol: s.symbol,
@@ -193,11 +201,17 @@ async function monitor(onlyPreEntry = false) {
         fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
       ]);
       const deepNow = Date.now();
-      const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
-      const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
-      const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
-      if (deepL.length < 60 || deepM.length < 2 || deepH.length < 2) continue;
-      const deepBtc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+      const deepL = (closedUpTo(deepLtf.candles, deepNow, matrix.ltf) ?? []) as Candle[];
+      const deepM = (closedUpTo(deepMtf.candles, deepNow, matrix.mtf) ?? []) as Candle[];
+      const deepH = (closedUpTo(deepHtf.candles, deepNow, matrix.htf) ?? []) as Candle[];
+      if (!deepL.length || !deepM.length || !deepH.length) continue;
+      const deepBtcRaw = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
+      const deepBtcMacro = deepBtcRaw ? closedUpTo(deepBtcRaw.macro, deepNow, matrix.htf) : undefined;
+      const deepBtcInter = deepBtcRaw ? closedUpTo(deepBtcRaw.inter, deepNow, matrix.mtf) : undefined;
+      const deepBtcMicro = deepBtcRaw ? closedUpTo(deepBtcRaw.micro, deepNow, matrix.ltf) : undefined;
+      const deepBtc = deepBtcMacro?.length && deepBtcMicro?.length
+        ? { macro: deepBtcMacro, inter: deepBtcInter ?? [], micro: deepBtcMicro }
+        : undefined;
       const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType, patternMemoryGate: true, patternMemoryOutcomes: loadPatternOutcomes(patternScope) });
       savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);

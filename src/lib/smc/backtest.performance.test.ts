@@ -42,6 +42,24 @@ describe("Backtester performance forensics", () => {
     expect(previous).toHaveLength(40);
   });
 
+  it("uses the provider timeframe to exclude forming bars when only one or two candles exist", () => {
+    const baseTs = 1_700_000_000_000;
+    const one = [{ ...flatCandles(1)[0], ts: baseTs }];
+    expect(closedUpTo(one, baseTs + 30 * 60_000, "1H")).toBeUndefined();
+    expect(closedUpTo(one, baseTs + 60 * 60_000, "1H")).toEqual(one);
+
+    const two = [
+      { ...one[0], ts: baseTs },
+      { ...one[0], ts: baseTs + 15 * 60_000 },
+    ];
+    expect(closedUpTo(two, baseTs + 15 * 60_000, "M15")).toEqual([two[0]]);
+    expect(closedUpTo(two, baseTs + 30 * 60_000, "M15")).toEqual(two);
+
+    const cursor = createClosedFeedCursor(one, "1H");
+    expect(cursor(baseTs + 30 * 60_000)).toBeUndefined();
+    expect(cursor(baseTs + 60 * 60_000)).toEqual(one);
+  });
+
   it("includes higher-timeframe candles that closed with the last evaluated LTF bar", () => {
     const baseTs = 1_700_000_000_000;
     const lastClosedLtf = { ...flatCandles(1)[0], ts: baseTs };
@@ -116,7 +134,7 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(160, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(1_498);
+    expect(result.diagnostics!.engineCalls).toBe(1_487);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
     console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
@@ -147,7 +165,7 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(720, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(8_638);
+    expect(result.diagnostics!.engineCalls).toBe(8_627);
     expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
     expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
