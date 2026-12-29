@@ -657,7 +657,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
       passed: sweep.swept,
-      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
+      detail: sweep.message,
     },
     {
       key: "choch",
