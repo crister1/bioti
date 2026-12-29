@@ -407,6 +407,14 @@ function ChartPage() {
                           <span className="text-right font-mono">{item.closestMissPrice == null ? "Not recorded" : item.closestMissPrice.toPrecision(8)}</span>
                           <span className="text-muted-foreground">Distance from OB entry</span>
                           <span className="text-right font-mono">{item.closestMissDistance == null ? "—" : item.closestMissDistance.toPrecision(8)}</span>
+                          {report.status === "NO_FILL" && (
+                            <>
+                              <span className="text-muted-foreground">Closest miss distance (% / R)</span>
+                              <span className="text-right font-mono">{report.closestMissDistancePct == null ? "—" : `${report.closestMissDistancePct.toFixed(3)}% / ${report.closestMissDistanceR?.toFixed(3) ?? "—"}R`}</span>
+                              <span className="text-muted-foreground">Approach side</span>
+                              <span className="text-right font-medium">{report.closestMissApproach.replace("_", " ")}</span>
+                            </>
+                          )}
                           <span className="text-muted-foreground">Closest approach time</span>
                           <span className="text-right">{item.closestMissTs == null ? "—" : new Date(item.closestMissTs).toLocaleString()}</span>
                           {filled ? (
