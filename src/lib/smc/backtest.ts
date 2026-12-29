@@ -105,6 +105,9 @@ export interface BacktestTrade {
   entryFibPercent: number | null;
   entryPdZone: EntryPdZone;
   entryPdQualified: boolean | null;
+  htfProtectedLevel: number | null;
+  htfExternalBoundary: number | null;
+  htfEquilibrium: number | null;
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "WIN" | "LOSS" | "N/A" | "NOT QUALIFIED";
   poiHigh: number;
@@ -138,6 +141,10 @@ export interface BacktestNoFillReport {
   entryFibPercent: number | null;
   entryPdZone: EntryPdZone;
   entryPdQualified: boolean | null;
+  htfProtectedLevel: number | null;
+  htfExternalBoundary: number | null;
+  htfEquilibrium: number | null;
+  extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
@@ -392,6 +399,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     setupModel: BacktestSetupModel; poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
     htfPdQualified: boolean | null; extremePoiFibPercent: number | null;
     entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null;
+    htfProtectedLevel: number | null; htfExternalBoundary: number | null; htfEquilibrium: number | null;
     extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
     confluenceScore: number; confluenceModules: ConfluenceModule[];
@@ -410,6 +418,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       entryFibPercent: p.entryFibPercent,
       entryPdZone: p.entryPdZone,
       entryPdQualified: p.entryPdQualified,
+      htfProtectedLevel: p.htfProtectedLevel,
+      htfExternalBoundary: p.htfExternalBoundary,
+      htfEquilibrium: p.htfEquilibrium,
       extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
@@ -608,6 +619,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
       extremePoiFibPercent: res.extremePoiFibPercent ?? null,
       ...entryFibReport,
+      htfProtectedLevel: dir === "LONG" ? (res.protectedLow ?? null) : (res.protectedHigh ?? null),
+      htfExternalBoundary: dir === "LONG" ? (res.extremePoiPdRange?.high ?? null) : (res.extremePoiPdRange?.low ?? null),
+      htfEquilibrium: res.extremePoiPdRange?.equilibrium ?? null,
       extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
       ltfConfirmation,
