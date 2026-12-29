@@ -21,12 +21,18 @@ function zoneFor(
   candles: Candle[],
   direction: Direction,
   protectedLevel?: StructuralLevel,
+  requireOriginIndexAnchor = false,
 ): SMCZone | null {
   if (!protectedLevel || protectedLevel.side !== (direction === "LONG" ? "LOW" : "HIGH")) return null;
   const { zones } = detectSMCZones(candles);
   const anchored = zones
     .filter((z) => z.direction === direction)
     .filter((z) => z.low <= protectedLevel.price && protectedLevel.price <= z.high)
+    // On the canonical HTF feed, the protected pivot candle must be part of
+    // the OB origin block itself. MTF decisional zones are price-anchored to
+    // that same HTF protected level because their candle indices are different.
+    .filter((z) => !requireOriginIndexAnchor ||
+      (z.startIndex <= protectedLevel.index && protectedLevel.index <= z.endIndex))
     .sort((a, b) => b.score - a.score || b.displacementIndex - a.displacementIndex);
   return anchored[0] ?? null;
 }
@@ -39,8 +45,13 @@ function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): bo
   return true;
 }
 
-export function detectOrderBlock(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): OrderBlock | null {
-  const z = zoneFor(candles, direction, protectedLevel);
+export function detectOrderBlock(
+  candles: Candle[],
+  direction: Direction,
+  protectedLevel?: StructuralLevel,
+  requireOriginIndexAnchor = false,
+): OrderBlock | null {
+  const z = zoneFor(candles, direction, protectedLevel, requireOriginIndexAnchor);
   if (!z || !passesRule6(candles, z, direction)) return null;
   return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
 }
@@ -70,9 +81,14 @@ function internalInducement(candles: Candle[], zone: SMCZone, direction: Directi
   return undefined;
 }
 
-export function buildPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
+export function buildPOI(
+  candles: Candle[],
+  direction: Direction,
+  protectedLevel?: StructuralLevel,
+  requireOriginIndexAnchor = false,
+): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const z = zoneFor(candles, direction, protectedLevel);
+  const z = zoneFor(candles, direction, protectedLevel, requireOriginIndexAnchor);
   if (!z || !passesRule6(candles, z, direction)) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }
