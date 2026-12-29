@@ -20,13 +20,14 @@ export function patternFingerprint(s: PatternSignature): string {
     s.htfPdQualified == null ? "HTF_NA" : s.htfPdQualified ? "HTF_PASS" : "HTF_FAIL"].join("|");
 }
 function sameScope(a: PatternScope, b: PatternScope): boolean {
-  return a.source === b.source && a.symbol.toUpperCase() === b.symbol.toUpperCase() &&
+  return a.symbol.toUpperCase() === b.symbol.toUpperCase() &&
     a.matrix === b.matrix && a.mode === b.mode;
 }
-/** Only same-scope outcomes resolved strictly before setupTs can authorize a pattern. */
+/** BACKTEST and LIVE evidence share one symbol/matrix/mode pool; source remains on each row for audit. Only prior resolutions count. */
 export function assessPattern(signature: PatternSignature, outcomes: PatternOutcome[], setupTs: number, scope: PatternScope): PatternAssessment {
   const key = patternFingerprint(signature);
-  const relevant = outcomes.filter((o) => sameScope(o, scope) && Number.isFinite(o.ts) &&
+  const deduped = [...new Map(outcomes.map((o) => [o.id, o])).values()];
+  const relevant = deduped.filter((o) => sameScope(o, scope) && Number.isFinite(o.ts) &&
     o.ts < setupTs && patternFingerprint(o.signature) === key);
   const wins = relevant.filter((o) => o.outcome === "WIN").length;
   const losses = relevant.filter((o) => o.outcome === "LOSS").length;
@@ -38,7 +39,7 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
     return { key, decision: "APPROVED", wins, losses, resolved, winRate, reason: "Historical wins meet the 3:1 approval threshold." };
   return { key, decision: "UNPROVEN", wins, losses, resolved, winRate, reason: "Pattern has not met the winning-evidence threshold." };
 }
-/** Builds evidence for exactly one scope. No-fills and unresolved trades are excluded. */
+/** Builds resolved evidence for one source; callers may combine BACKTEST and LIVE rows. No-fills and unresolved trades are excluded. */
 export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScope): PatternOutcome[] {
   return [...trades].filter((t) => t.exitReason !== "BE" && (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
