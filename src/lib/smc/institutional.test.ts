@@ -5,7 +5,7 @@ import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matri
 import {
   candleOverlapsPoi, evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
-import { backtestPoiIdentity, runBacktest } from "./backtest";
+import { backtestExecutionIdentity, backtestPoiIdentity, runBacktest } from "./backtest";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -142,18 +142,33 @@ describe("Timeframe-adaptive risk routing", () => {
   });
 });
 
-describe("Backtest POI identity / duplicate protection", () => {
-  it("treats CHoCH and SCOB confirmations from the same POI as one originating setup", () => {
-    const chochPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    const scobPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(scobPoi).toBe(chochPoi);
+describe("Backtest execution-opportunity identity / duplicate protection", () => {
+  const poi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
+
+  it("deduplicates repeated evaluations of the same confirmed execution opportunity", () => {
+    const first = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25);
+    const repeated = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25);
+    expect(repeated).toBe(first);
+  });
+
+  it("allows a later confirmed trigger at the same primary POI as a new opportunity", () => {
+    const first = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25);
+    const later = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000600, 101.10);
+    expect(later).not.toBe(first);
+  });
+
+  it("keeps distinct execution entries and setup models separate", () => {
+    const first = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25);
+    expect(backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.20)).not.toBe(first);
+    expect(backtestExecutionIdentity(poi, "SETUP_2_LIQUIDITY_RAID", "CHOCH", 1700000300, 101.25)).not.toBe(first);
   });
 
   it("keeps different POIs and opposite directions distinct", () => {
-    const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
+    const base = backtestExecutionIdentity(poi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25);
+    const otherPoi = backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25);
+    const shortPoi = backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25);
+    expect(backtestExecutionIdentity(otherPoi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25)).not.toBe(base);
+    expect(backtestExecutionIdentity(shortPoi, "SETUP_1_INDUCED_OB", "CHOCH", 1700000300, 101.25)).not.toBe(base);
   });
 });
 
