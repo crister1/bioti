@@ -27,7 +27,7 @@ function sameScope(a: PatternScope, b: PatternScope): boolean {
 export function assessPattern(signature: PatternSignature, outcomes: PatternOutcome[], setupTs: number, scope: PatternScope): PatternAssessment {
   const key = patternFingerprint(signature);
   const deduped = [...new Map(outcomes.map((o) => [o.id, o])).values()];
-  const relevant = deduped.filter((o) => sameScope(o, scope) && Number.isFinite(o.ts) &&
+  const relevant = deduped.filter((o) => o.source === "BACKTEST" && sameScope(o, scope) && Number.isFinite(o.ts) &&
     o.ts < setupTs && patternFingerprint(o.signature) === key);
   const wins = relevant.filter((o) => o.outcome === "WIN").length;
   const losses = relevant.filter((o) => o.outcome === "LOSS").length;
@@ -78,7 +78,12 @@ export function savePatternOutcomes(scope: PatternScope, outcomes: PatternOutcom
   if (typeof window === "undefined") return;
   const byId = new Map<string, PatternOutcome>();
   for (const o of loadPatternOutcomes(scope)) byId.set(o.id, o);
-  for (const o of outcomes) if (validOutcome(o, scope)) byId.set(o.id, o);
+  // A resolved setup is immutable evidence within this browser store. Replays of
+  // overlapping windows can produce a different apparent result when their data
+  // coverage differs; without replay provenance/versioning, replacing the first
+  // record would silently rewrite historical evidence. Keep the first valid
+  // resolved result for each originating setup ID.
+  for (const o of outcomes) if (validOutcome(o, scope) && !byId.has(o.id)) byId.set(o.id, o);
   try { window.localStorage.setItem(patternMemoryStorageKey(scope), JSON.stringify([...byId.values()].sort((a, b) => a.ts - b.ts).slice(-5000))); }
   catch { /* Storage quota must never change an engine decision. */ }
 }
