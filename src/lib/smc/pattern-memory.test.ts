@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { assessPattern, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { assessPattern, buildPatternOutcomes, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import type { BacktestTrade } from "./backtest";
 const signature: PatternSignature = { direction: "LONG", setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", ltfConfirmation: "CHOCH", entryPdZone: "DISCOUNT", htfPdQualified: true };
 const scope: PatternScope = { symbol: "BTCUSDT", matrix: "A", mode: "strict", source: "BACKTEST" };
 const outcomes = (wins: number, losses: number, overrides: Partial<PatternScope> = {}): PatternOutcome[] =>
@@ -29,5 +30,28 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, outcomes(3, 0, { mode: "frequency" }), 100, scope).decision).toBe("UNPROVEN");
     expect(patternFingerprint({ ...signature, direction: "SHORT" })).not.toBe(patternFingerprint(signature));
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
+  });
+  it("builds chronological BACKTEST evidence only from resolved WIN/LOSS trades", () => {
+    const trade = (overrides: Partial<BacktestTrade>) => ({
+      ts: 10, resolvedTs: 20, direction: "LONG", entry: 100, sl: 90, tp1: 110, tp: 120,
+      exit: 120, outcome: "WIN", exitReason: "TP2", tp1Touched: true, hitTP1: false,
+      timedOut: false, unfilledRunner: false, r: 2, reward: 120, rewardR: 2,
+      breakevenMoved: false, confluenceScore: 35, confluenceModules: [],
+      setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", htfPdQualified: true,
+      entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
+      htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
+      htfPdResult: "WIN", poiHigh: 105, poiLow: 95, ltfConfirmation: "CHOCH",
+      closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
+      ...overrides,
+    } as unknown as BacktestTrade);
+    const evidence = buildPatternOutcomes([
+      trade({ ts: 30, resolvedTs: 50, outcome: "LOSS", exitReason: "SL", r: -1 }),
+      trade({ ts: 5, resolvedTs: 15, outcome: "WIN" }),
+      trade({ ts: 40, resolvedTs: undefined }),
+      trade({ ts: 45, resolvedTs: 60, outcome: "BREAKEVEN" }),
+    ], scope);
+    expect(evidence.map((item) => [item.ts, item.outcome])).toEqual([[15, "WIN"], [50, "LOSS"]]);
+    expect(evidence.every((item) => item.source === "BACKTEST" && item.symbol === "BTCUSDT")).toBe(true);
+    expect(evidence[0].signature).toEqual(signature);
   });
 });
