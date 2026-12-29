@@ -43,7 +43,7 @@ describe("Pattern Memory authorization", () => {
       setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", htfPdQualified: true,
       entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
       htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
-      htfPdResult: "WIN", poiHigh: 105, poiLow: 95, ltfConfirmation: "CHOCH",
+      htfPdResult: "WIN", poiTs: 7, poiHigh: 105, poiLow: 95, ltfConfirmation: "CHOCH",
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
       ...overrides,
     } as unknown as BacktestTrade);
@@ -58,5 +58,12 @@ describe("Pattern Memory authorization", () => {
     expect(evidence.map((item) => [item.ts, item.outcome])).toEqual([[15, "WIN"], [50, "LOSS"]]);
     expect(evidence.every((item) => item.source === "BACKTEST" && item.symbol === "BTCUSDT")).toBe(true);
     expect(evidence[0].signature).toEqual(signature);
+    // Different fill timestamps and entries from the same originating POI
+    // must resolve to one evidence identity across overlapping replay windows.
+    expect(evidence[0].id).toBe(evidence[1].id);
+    const distinctPoi = buildPatternOutcomes([
+      trade({ ts: 11, resolvedTs: 21, poiTs: 8 }),
+    ], scope);
+    expect(distinctPoi[0].id).not.toBe(evidence[0].id);
   });
 });
