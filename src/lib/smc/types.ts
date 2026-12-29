@@ -127,13 +127,8 @@ export interface AnalysisResult {
   biasTimeframe: Timeframe;
   counterTrendAllowed: boolean;
   counterTrendReason: string;
-  /** Current market price location in the canonical HTF dealing range (0=low, 1=high). */
   fibLevel: number;
-  /** Premium/discount classification of currentPrice, not the proposed entry. */
   fibZone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
-  entryPdZone?: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNAVAILABLE";
-  patternMemory?: { key: string; decision: "APPROVED" | "BLOCKED" | "UNPROVEN"; wins: number; losses: number; resolved: number; winRate: number | null; reason: string };
-  patternMemoryPreference?: number;
   checklist: ChecklistRule[];
   confluence: {
     modules: ConfluenceModule[];
@@ -148,14 +143,10 @@ export interface AnalysisResult {
   tradeStatus: TradeStatus;
   choch: CHoCHResult;
   poi: POI;
+  /** Set when the M15 hierarchy setup was replaced by the opposing M5 hierarchy setup. */
+  hierarchyOverride?: { active: boolean; sourceMatrix: string; note: string };
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
-  /** Extreme POI premium/discount eligibility of the MTF Decisional POI, evaluated on closed native Extreme-hierarchy candles at this setup cutoff. */
-  htfPdQualified?: boolean | null;
-  /** MTF Decisional POI midpoint location within the Extreme POI dealing range (0=low, 100=high). */
-  extremePoiFibPercent?: number | null;
-  /** Exact canonical HTF dealing range used by the Extreme POI PD/Fib gate. */
-  extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
   setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
