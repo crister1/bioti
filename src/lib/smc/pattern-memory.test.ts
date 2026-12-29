@@ -93,7 +93,7 @@ describe("Pattern Memory authorization", () => {
   });
 
 
-  it("requires an exact match across all six live/backtest signature dimensions", () => {
+  it("requires an exact match across all six backtest signature dimensions", () => {
     const mismatches: Array<[string, PatternSignature]> = [
       ["direction", { ...signature, direction: "SHORT" }],
       ["setup model", { ...signature, setupModel: "SETUP_2_LIQUIDITY_RAID" }],
