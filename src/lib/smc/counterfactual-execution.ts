@@ -169,3 +169,28 @@ export function summarizeCounterfactual(results: CounterfactualSetupResult[]) {
     }];
   }));
 }
+
+export interface CounterfactualStudy {
+  results: CounterfactualSetupResult[];
+  allNoFills: ReturnType<typeof summarizeCounterfactual>;
+  tp2BeforeEntry: ReturnType<typeof summarizeCounterfactual>;
+  tp2BeforeEntryCount: number;
+}
+
+/** Run the research replay over the NO_FILL reports from one symbol/matrix/mode backtest. */
+export function runCounterfactualStudy(
+  reports: BacktestNoFillReport[],
+  candles: Candle[],
+  fastTimeframe: boolean,
+  costs: CounterfactualCosts = DEFAULT_COSTS,
+): CounterfactualStudy {
+  const results = reports.map((report) =>
+    compareCounterfactualExecution(report, candles, fastTimeframe, costs));
+  const tp2Results = results.filter((result) => result.noFillReason === "TP2_BEFORE_ENTRY");
+  return {
+    results,
+    allNoFills: summarizeCounterfactual(results),
+    tp2BeforeEntry: summarizeCounterfactual(tp2Results),
+    tp2BeforeEntryCount: tp2Results.length,
+  };
+}
