@@ -245,7 +245,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const base = runPipeline(input);
   const res = input.btc && base.confluence.triggered ? applyBtcModifier(base, input) : base;
-  if (!input.patternMemory || res.setupModel === "NONE" || res.ltfTrigger === "NONE") return res;
+  if (!input.patternMemory || !res.setupModel || res.setupModel === "NONE" || !res.ltfTrigger || res.ltfTrigger === "NONE") return res;
   const assessment = assessPattern({ direction: res.direction, setupModel: res.setupModel, poiType: res.poiTrack ?? "UNKNOWN", ltfConfirmation: res.ltfTrigger, entryPdZone: res.entryPdZone, htfPdQualified: res.htfPdQualified ?? null }, input.patternMemory.outcomes, input.ltfCandles.at(-1)?.ts ?? Infinity, input.patternMemory.scope);
   const preference = assessment.decision === "APPROVED" ? 5 : assessment.decision === "BLOCKED" ? -5 : 0;
   return { ...res, patternMemory: assessment, patternMemoryPreference: preference, confluence: { ...res.confluence, total: Math.max(0, Math.min(100, res.confluence.total + preference)) }, winRateProjection: Math.max(0, Math.min(95, res.winRateProjection + preference * 0.25)) };
