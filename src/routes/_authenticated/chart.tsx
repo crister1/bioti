@@ -25,7 +25,7 @@ import {
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
-import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
