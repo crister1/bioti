@@ -151,6 +151,10 @@ describe("Protected High/Low validation", () => {
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
+    // The checklist sweep is the actual prior pool raided to create this
+    // canonical protected low, not an unrelated later swing raid.
+    expect(lv.protectedLow?.sweptLevel).toBe(99.5);
+    expect(lv.protectedLow?.sweepIndex).toBe(6);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
   });
   it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
