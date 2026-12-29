@@ -84,9 +84,9 @@ describe("Confirmed candle chronology", () => {
     };
     const result = evaluateSetup2(
       [
-        mk(15 * 60_000, 100, 99, 100.5), // initial protected-low raid
-        mk(30 * 60_000, 100, 98, 100.5), // deeper excursion before HTF close
-        mk(hour, 100, 80, 100.5), // separate raid at/after HTF rejection close
+        mk(15 * 60_000, 100, 100, 99, 100.5), // initial protected-low raid
+        mk(30 * 60_000, 100, 100, 98, 100.5), // deeper excursion before HTF close
+        mk(hour, 100, 100, 80, 100.5), // separate raid at/after HTF rejection close
       ],
       [mk(0, 100.5, 102, 98.5, 101)],
       null,
