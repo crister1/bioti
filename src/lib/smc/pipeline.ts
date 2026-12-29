@@ -537,8 +537,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const scobLtfAligned = latestChoch.valid && latestChoch.direction === direction;
   const scobFired = scobAtPoi && scobLtfAligned &&
     (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
-  const ltfConfirmed = ltfTrigger !== "NONE";
+  // Direct primary-OB execution: LTF CHoCH/SCOB is diagnostic only and never gates entry.
+  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = "NONE";
+  const ltfConfirmed = true;
 
   // CHoCH pathway: bind the execution OB to a directional zone whose
   // displacement actually breaks the CHoCH reference level. The CHoCH and zone
@@ -548,7 +549,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // crossed by that candle's body, and it had not already been mitigated at
   // confirmation time. Later mitigation is allowed because it can represent
   // the subsequent execution tap rather than a stale zone.
-  const executionPoi = ltfTrigger === "CHOCH" && choch.index != null
+  const executionPoi = poi.status === "VALID_PROTECTED"
+    ? poi
+    : null;
+  /* LTF-derived execution OB selection is intentionally disconnected. Legacy branch retained below for reference:
+  const legacyExecutionPoi = ltfTrigger === "CHOCH" && choch.index != null
     ? (() => {
         const chochLocalIndex = choch.index! - poiActivationIndex!;
         const confirmation = postPoiCandles[chochLocalIndex];
@@ -586,8 +591,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           };
         })()
       : null;
+  */
   const executionObValid = executionPoi?.status === "VALID_PROTECTED";
-  const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
+  const entryA = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   const entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
@@ -702,6 +708,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "choch",
+      label: "LTF Confirmation (disconnected · direct primary OB entry)",
+      passed: true,
+      detail: "Not required — entry is placed directly at the primary protected OB; CHoCH/SCOB is diagnostic only.",
+    },
+    /* legacy LTF confirmation detail:
+    {
       label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
       passed: ltfConfirmed,
       detail: ltfTrigger === "SCOB"
@@ -718,6 +730,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
         : choch.message,
     },
+    */
     {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
@@ -737,7 +750,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
   const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+    poi.status === "VALID_PROTECTED" && setupReady && checklist.every((r) => r.passed || r.key === "unswept_pools");
 
   const crtActive = (() => {
     // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
@@ -839,8 +852,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const failureReasons: string[] = [];
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
-  if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
+  if (!executionObValid) failureReasons.push("No valid primary protected Order Block is available for direct entry");
   else if (!fibValid) failureReasons.push(direction === "LONG"
     ? "Invalid LONG Fib positioning: execution OB mean entry must be in the HTF discount zone"
     : "Invalid SHORT Fib positioning: execution OB mean entry must be in the HTF premium zone");
