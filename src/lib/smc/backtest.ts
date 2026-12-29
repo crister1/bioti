@@ -630,7 +630,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         return macro?.length && micro?.length
           ? { macro, inter: inter ?? [], micro } : undefined;
       })() : undefined,
-      requirePoiReach: true, assetType: opts.assetType,
+      assetType: opts.assetType,
       profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
       optimizationCache: pipelineCache,
     });
