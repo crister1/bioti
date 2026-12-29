@@ -18,6 +18,7 @@ import {
   isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
+import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -171,6 +172,7 @@ export interface ProcessInput {
   profileDiagnostics?: PipelineProfileDiagnostics;
   /** Per-backtest memoization for immutable closed-feed prefixes. */
   optimizationCache?: PipelineOptimizationCache;
+  patternMemory?: { scope: PatternScope; outcomes: PatternOutcome[] };
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -241,10 +243,12 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 }
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const res = runPipeline(input);
-  // BTC confluence only adjusts the score of an already-triggered setup; it never
-  // changes the trigger decision. Avoid the full BTC PD calculation for rejected bars.
-  return input.btc && res.confluence.triggered ? applyBtcModifier(res, input) : res;
+  const base = runPipeline(input);
+  const res = input.btc && base.confluence.triggered ? applyBtcModifier(base, input) : base;
+  if (!input.patternMemory || res.setupModel === "NONE" || res.ltfTrigger === "NONE") return res;
+  const assessment = assessPattern({ direction: res.direction, setupModel: res.setupModel, poiType: res.poiTrack ?? "UNKNOWN", ltfConfirmation: res.ltfTrigger, entryPdZone: res.entryPdZone, htfPdQualified: res.htfPdQualified ?? null }, input.patternMemory.outcomes, input.ltfCandles.at(-1)?.ts ?? Infinity, input.patternMemory.scope);
+  const preference = assessment.decision === "APPROVED" ? 5 : assessment.decision === "BLOCKED" ? -5 : 0;
+  return { ...res, patternMemory: assessment, patternMemoryPreference: preference, confluence: { ...res.confluence, total: Math.max(0, Math.min(100, res.confluence.total + preference)) }, winRateProjection: Math.max(0, Math.min(95, res.winRateProjection + preference * 0.25)) };
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -835,6 +839,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     counterTrendReason: bias.counterTrendReason,
     fibLevel: currentFibVal,
     fibZone: currentZone,
+    entryPdZone: entryZone,
     checklist,
     confluence,
     rr,
