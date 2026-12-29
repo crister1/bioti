@@ -103,4 +103,27 @@ describe("Pattern Memory authorization", () => {
     });
   });
 
+
+  it("requires an exact match across all six live/backtest signature dimensions", () => {
+    const mismatches: Array<[string, PatternSignature]> = [
+      ["direction", { ...signature, direction: "SHORT" }],
+      ["setup model", { ...signature, setupModel: "SETUP_2_LIQUIDITY_RAID" }],
+      ["POI type", { ...signature, poiType: "EXTREME" }],
+      ["LTF confirmation", { ...signature, ltfConfirmation: "BOTH" }],
+      ["entry PD zone", { ...signature, entryPdZone: "PREMIUM" }],
+      ["HTF PD qualification", { ...signature, htfPdQualified: false }],
+    ];
+
+    for (const [dimension, differentSignature] of mismatches) {
+      expect(
+        assessPattern(signature, outcomes(3, 0).map((outcome) => ({
+          ...outcome,
+          signature: differentSignature,
+        })), 100, scope).decision,
+        dimension,
+      ).toBe("UNPROVEN");
+      expect(patternFingerprint(differentSignature), dimension).not.toBe(patternFingerprint(signature));
+    }
+  });
+
 });
