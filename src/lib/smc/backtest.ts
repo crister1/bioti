@@ -1,7 +1,7 @@
 import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
-import { assessPattern, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { assessPattern, buildPatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -213,6 +213,8 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
+  /** Setups rejected because historical backtest evidence did not approve their pattern. */
+  patternMemoryRejected: number;
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
   /** Pending orders invalidated by SL before entry; never counted as trades or losses. */
@@ -248,6 +250,10 @@ export interface BacktestOptions {
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
   profile?: boolean;
+  /** Run a causal two-pass replay; only matching, prior resolved BACKTEST outcomes can authorize. */
+  patternMemoryGate?: boolean;
+  /** Optional pre-existing BACKTEST evidence for this exact symbol/matrix/mode scope. */
+  patternMemoryOutcomes?: PatternOutcome[];
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -387,7 +393,7 @@ export function shouldMoveStopToBreakeven(
   return reachedOneR && !tp1Print;
 }
 
-export function runBacktest(opts: BacktestOptions): BacktestResult {
+function runBacktestPass(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   const profiling = opts.profile === true;
   const clock = () => profiling ? performance.now() : 0;
@@ -404,10 +410,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
-  const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
-  // Evidence is appended only when a trade resolves during this chronological run.
-  // A candidate can therefore never learn from its own outcome or a future trade.
-  const patternOutcomes: PatternOutcome[] = [];
+  let patternMemoryRejected = 0;
   const reports: BacktestReport[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
@@ -495,22 +498,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       closestMissTs: p.closestMissTs,
     };
     trades.push(trade);
-    if (trade.outcome === "WIN" || trade.outcome === "LOSS") {
-      patternOutcomes.push({
-        ...patternScope,
-        id: [symbol, matrix.name, mode, trade.ts, trade.direction, trade.entry, trade.setupModel].join(":"),
-        ts: trade.resolvedTs!,
-        signature: {
-          direction: trade.direction,
-          setupModel: trade.setupModel,
-          poiType: trade.poiType,
-          ltfConfirmation: trade.ltfConfirmation,
-          entryPdZone: trade.entryPdZone,
-          htfPdQualified: trade.htfPdQualified,
-        },
-        outcome: trade.outcome,
-      });
-    }
     reports.push({ status: "FILLED", trade });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
   };
@@ -664,21 +651,6 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
     const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);
-    const patternSignature: PatternSignature = {
-      direction: dir,
-      setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
-      poiType: res.poiTrack ?? "UNKNOWN",
-      ltfConfirmation,
-      entryPdZone: entryFibReport.entryPdZone,
-      htfPdQualified: res.htfPdQualified ?? null,
-    };
-    const patternAssessment = assessPattern(patternSignature, patternOutcomes, candle.ts, patternScope);
-    // Pattern Memory is a veto for repeatedly losing fingerprints only.
-    // APPROVED never bypasses any institutional, geometry, RR, or execution gate.
-    if (patternAssessment.decision === "BLOCKED") {
-      filtered++;
-      continue;
-    }
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
@@ -696,6 +668,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
+    if (opts.patternMemoryGate) {
+      const scope: PatternScope = { symbol, matrix: matrix.name, mode: mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
+      const signature: PatternSignature = { direction: setup.direction, setupModel: setup.setupModel, poiType: setup.poiType, ltfConfirmation: setup.ltfConfirmation, entryPdZone: setup.entryPdZone, htfPdQualified: setup.htfPdQualified };
+      const assessment = assessPattern(signature, opts.patternMemoryOutcomes ?? [], setup.createdAt, scope);
+      if (assessment.decision !== "APPROVED") { patternMemoryRejected++; filtered++; continue; }
+    }
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
@@ -764,6 +742,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     signalsScored: scored,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
+    patternMemoryRejected,
     noFillSetups: noFill,
     slBeforeEntry,
     tp2BeforeEntry,
@@ -774,4 +753,17 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     timedOutTrades: 0,
     unfilledRunners,
   };
+}
+
+
+/** Causal two-pass Pattern Memory replay; only prior resolved same-scope backtest trades authorize. */
+export function runBacktest(opts: BacktestOptions): BacktestResult {
+  if (!opts.patternMemoryGate) return runBacktestPass(opts);
+  const baseline = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
+  const scope: PatternScope = { symbol: opts.symbol, matrix: opts.matrix.name, mode: opts.mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
+  const outcomes = [
+    ...(opts.patternMemoryOutcomes ?? []).filter((outcome) => outcome.source === "BACKTEST"),
+    ...buildPatternOutcomes(baseline.trades, scope),
+  ];
+  return runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
 }
