@@ -1,6 +1,7 @@
 import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
+import { assessPattern, buildPatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -245,6 +246,8 @@ export interface BacktestOptions {
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
   profile?: boolean;
+  patternMemoryGate?: boolean;
+  patternMemoryOutcomes?: PatternOutcome[];
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
@@ -384,7 +387,7 @@ export function shouldMoveStopToBreakeven(
   return reachedOneR && !tp1Print;
 }
 
-export function runBacktest(opts: BacktestOptions): BacktestResult {
+function runBacktestPass(opts: BacktestOptions): BacktestResult {
   const { matrix, mode, symbol } = opts;
   const profiling = opts.profile === true;
   const clock = () => profiling ? performance.now() : 0;
@@ -660,6 +663,12 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     };
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
+    if (opts.patternMemoryGate) {
+      const scope: PatternScope = { symbol, matrix: matrix.name, mode: mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
+      const signature: PatternSignature = { direction: setup.direction, setupModel: setup.setupModel, poiType: setup.poiType, ltfConfirmation: setup.ltfConfirmation, entryPdZone: setup.entryPdZone, htfPdQualified: setup.htfPdQualified };
+      const assessment = assessPattern(signature, opts.patternMemoryOutcomes ?? [], setup.createdAt, scope);
+      if (assessment.decision !== "APPROVED") { filtered++; continue; }
+    }
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
     const firstMissPrice = firstDecision === "FILLED" ? null : closestNonTouchingPrice(candle, setup.entry);
     if (firstMissPrice != null) {
@@ -736,4 +745,13 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     timedOutTrades: 0,
     unfilledRunners,
   };
+}
+
+/** Causal two-pass Pattern Memory replay; only prior resolved same-scope trades authorize. */
+export function runBacktest(opts: BacktestOptions): BacktestResult {
+  if (!opts.patternMemoryGate) return runBacktestPass(opts);
+  const baseline = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
+  const scope: PatternScope = { symbol: opts.symbol, matrix: opts.matrix.name, mode: opts.mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
+  const outcomes = buildPatternOutcomes(baseline.trades, scope);
+  return runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
 }
