@@ -756,6 +756,9 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   if (!opts.patternMemoryGate) return runBacktestPass(opts);
   const baseline = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
   const scope: PatternScope = { symbol: opts.symbol, matrix: opts.matrix.name, mode: opts.mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
-  const outcomes = buildPatternOutcomes(baseline.trades, scope);
-  return runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
+  const historicalOutcomes = buildPatternOutcomes(baseline.trades, scope);
+  // Caller-provided LIVE outcomes and this replay historical outcomes train together.
+  // assessPattern deduplicates ids and enforces resolvedTs < setup.createdAt.
+  const combinedOutcomes = [...(opts.patternMemoryOutcomes ?? []), ...historicalOutcomes];
+  return runBacktestPass({ ...opts, patternMemoryOutcomes: combinedOutcomes });
 }
