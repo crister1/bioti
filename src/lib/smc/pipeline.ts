@@ -156,12 +156,6 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
-  /**
-   * Require price to remain within 3x ATR of the OB mean. Both live analysis and backtests
-   * use this executable-reach gate so historical setups cannot be created far from entry.
-   * The backtester separately evaluates the first eligible candle and subsequent limit fills.
-   */
-  requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
   /** Still-forming LTF bar (Candle 3 live ticks for the 3-Bar SCOB). Never used for structure. */
