@@ -48,7 +48,9 @@ export function assessPattern(signature: PatternSignature, outcomes: PatternOutc
 }
 /** Builds evidence for exactly one scope. No-fills and unresolved trades are excluded. */
 export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScope): PatternOutcome[] {
-  return [...trades].filter((t) => (t.outcome === "WIN" || t.outcome === "LOSS") && Number.isFinite(t.resolvedTs))
+  return [...trades].filter((t) =>
+    (t.outcome === "WIN" || t.outcome === "LOSS") &&
+    Number.isFinite(t.ts) && Number.isFinite(t.resolvedTs) && t.resolvedTs! >= t.ts)
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
     ...scope, id: [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
     ts: t.resolvedTs!,
@@ -62,8 +64,15 @@ export function patternMemoryStorageKey(scope: PatternScope): string {
   return [STORAGE_PREFIX, scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
 }
 function validOutcome(o: PatternOutcome, scope: PatternScope): boolean {
-  return !!o && Number.isFinite(o.ts) && (o.outcome === "WIN" || o.outcome === "LOSS") &&
-    !!o.signature && sameScope(o, scope);
+  return !!o && typeof o.id === "string" && o.id.length > 0 &&
+    Number.isFinite(o.ts) && (o.outcome === "WIN" || o.outcome === "LOSS") &&
+    !!o.signature && (o.signature.direction === "LONG" || o.signature.direction === "SHORT") &&
+    (o.signature.setupModel === "SETUP_1_INDUCED_OB" || o.signature.setupModel === "SETUP_2_LIQUIDITY_RAID" || o.signature.setupModel === "UNKNOWN") &&
+    (o.signature.poiType === "DECISIONAL" || o.signature.poiType === "EXTREME" || o.signature.poiType === "UNKNOWN") &&
+    (o.signature.ltfConfirmation === "CHOCH" || o.signature.ltfConfirmation === "SCOB" || o.signature.ltfConfirmation === "BOTH" || o.signature.ltfConfirmation === "NONE") &&
+    (o.signature.entryPdZone === "DISCOUNT" || o.signature.entryPdZone === "EQUILIBRIUM" || o.signature.entryPdZone === "PREMIUM" || o.signature.entryPdZone === "UNAVAILABLE") &&
+    (o.signature.htfPdQualified === null || typeof o.signature.htfPdQualified === "boolean") &&
+    sameScope(o, scope);
 }
 export function loadPatternOutcomes(scope: PatternScope): PatternOutcome[] {
   if (typeof window === "undefined") return [];
