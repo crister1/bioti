@@ -38,6 +38,24 @@ export function validFibEntry(price: number, swingHigh: number, swingLow: number
   return direction === "LONG" ? lvl < 0.5 : lvl > 0.5;
 }
 
+/**
+ * The execution OB mean must be deeper into the directional PD zone than the
+ * originating POI midpoint: LONG entry Fib > POI Fib; SHORT entry Fib < POI Fib.
+ * Both coordinates are measured against the same canonical HTF dealing range.
+ */
+export function validEntryFibRelativeToPoi(
+  entryPrice: number,
+  poiMidpoint: number,
+  swingHigh: number,
+  swingLow: number,
+  direction: Direction,
+): boolean {
+  if (![entryPrice, poiMidpoint, swingHigh, swingLow].every(Number.isFinite) || swingHigh <= swingLow) return false;
+  const entryFib = fibRatio(entryPrice, swingHigh, swingLow);
+  const poiFib = fibRatio(poiMidpoint, swingHigh, swingLow);
+  return direction === "LONG" ? entryFib > poiFib : entryFib < poiFib;
+}
+
 /** Back-compat alias: retracement depth into the correct zone (0 = at equilibrium boundary). */
 export function fibRetracement(price: number, swingHigh: number, swingLow: number, direction: Direction): number {
   const lvl = fibLevel(price, swingHigh, swingLow);
