@@ -494,14 +494,28 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
 
-  // CHoCH pathway: select the fresh zone whose displacement candle is the
-  // exact candle that confirmed this post-POI CHoCH. SCOB pathway: its own
-  // Candle 1 is the execution OB; do not substitute an unrelated zone.
+  // CHoCH pathway: bind the execution OB to a directional zone whose
+  // displacement actually breaks the CHoCH reference level. The CHoCH and zone
+  // detectors confirm structure independently, so requiring identical candle
+  // indices incorrectly rejects valid structures. A zone is eligible only when
+  // its displacement is no later than the CHoCH candle, its broken level is
+  // crossed by that candle's body, and it had not already been mitigated at
+  // confirmation time. Later mitigation is allowed because it can represent
+  // the subsequent execution tap rather than a stale zone.
   const executionPoi = ltfTrigger === "CHOCH" && choch.index != null
     ? (() => {
-        const zones = detectSMCZones(postPoiCandles).unmitigated
-          .filter((z) => z.direction === direction && z.displacementIndex === choch.index! - poiActivationIndex!);
-        const z = zones.sort((a, b) => b.score - a.score)[0];
+        const chochLocalIndex = choch.index! - poiActivationIndex!;
+        const confirmation = postPoiCandles[chochLocalIndex];
+        if (!confirmation) return null;
+        const zones = detectSMCZones(postPoiCandles).zones
+          .filter((z) => z.direction === direction)
+          .filter((z) => z.displacementIndex <= chochLocalIndex)
+          .filter((z) => z.mitigatedIndex == null || z.mitigatedIndex > chochLocalIndex)
+          .filter((z) => direction === "LONG"
+            ? confirmation.close > z.brokenLevel
+            : confirmation.close < z.brokenLevel)
+          .sort((a, b) => b.displacementIndex - a.displacementIndex || b.score - a.score);
+        const z = zones[0];
         if (!z) return null;
         return {
           ob: { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts },
