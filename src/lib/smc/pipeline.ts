@@ -4,7 +4,7 @@ import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } fr
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { detectSMCZones } from "./zones";
-import { fibLevel, fibZone, validFibEntry, validEntryFibRelativeToPoi } from "./fib";
+import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
 import { scoreConfluence } from "./confluence";
@@ -616,8 +616,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryZone = fibZone(entryFibVal);
   const fibValid = fibRangeValid &&
     executionObValid &&
-    validFibEntry(entryB, swingHigh, swingLow, direction) &&
-    validEntryFibRelativeToPoi(entryB, poi.ob.mid, swingHigh, swingLow, direction);
+    validFibEntry(entryB, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
   // can show why a Decisional MTF setup was accepted or rejected.
@@ -689,7 +688,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${direction === "LONG" ? "LONG requires Entry > POI" : "SHORT requires Entry < POI"} · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
