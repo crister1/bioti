@@ -146,9 +146,11 @@ async function monitor(onlyPreEntry = false) {
       ]);
       const now = Date.now();
       const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
-      if (l.length < 60) continue;
       const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
       const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
+      // Do not impose a fixed bar-count threshold: pass all available native history
+      // to the structural engine, which owns its own pattern-specific minimums.
+      if (!l.length || !m.length || !h.length) continue;
       const rawLast = ltf.candles.at(-1);
       const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
       const btc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
@@ -196,7 +198,7 @@ async function monitor(onlyPreEntry = false) {
       const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
       const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
       const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
-      if (deepL.length < 60 || deepM.length < 2 || deepH.length < 2) continue;
+      if (!deepL.length || !deepM.length || !deepH.length) continue;
       const deepBtc = needsBtcFilter(s.symbol, s.assetType) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
       const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType, patternMemoryGate: true, patternMemoryOutcomes: loadPatternOutcomes(patternScope) });
