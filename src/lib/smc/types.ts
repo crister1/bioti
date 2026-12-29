@@ -131,7 +131,7 @@ export interface AnalysisResult {
   fibLevel: number;
   /** Premium/discount classification of currentPrice, not the proposed entry. */
   fibZone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
-  entryPdZone?: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNAVAILABLE";
+  entryPdZone: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNAVAILABLE";
   patternMemory?: { key: string; decision: "APPROVED" | "BLOCKED" | "UNPROVEN"; wins: number; losses: number; resolved: number; winRate: number | null; reason: string };
   patternMemoryPreference?: number;
   checklist: ChecklistRule[];
