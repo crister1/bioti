@@ -1,5 +1,6 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
-import { bestZone, type SMCZone } from "./zones";
+import { detectSMCZones, type SMCZone } from "./zones";
+import type { StructuralLevel } from "./institutional";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -8,8 +9,26 @@ import { bestZone, type SMCZone } from "./zones";
  * Rule 6 (Invalidation / Mean Threshold) still applies: the zone is discarded the moment a
  * later candle CLOSES past the 50% body midpoint (below for bullish, above for bearish).
  */
-function zoneFor(candles: Candle[], direction: Direction): SMCZone | null {
-  return bestZone(candles, direction);
+/**
+ * The primary POI must physically contain the canonical protected price.
+ * Do not substitute a merely high-scoring directional zone elsewhere in the range.
+ *
+ * A first wick tap is a lifecycle event, not invalidation: retain the zone after
+ * mitigation so IDM sweep/retap tracking can finish. Rule 6 below remains the
+ * hard invalidation (a later close through the 50% mean threshold).
+ */
+function zoneFor(
+  candles: Candle[],
+  direction: Direction,
+  protectedLevel?: StructuralLevel,
+): SMCZone | null {
+  if (!protectedLevel || protectedLevel.side !== (direction === "LONG" ? "LOW" : "HIGH")) return null;
+  const { zones } = detectSMCZones(candles);
+  const anchored = zones
+    .filter((z) => z.direction === direction)
+    .filter((z) => z.low <= protectedLevel.price && protectedLevel.price <= z.high)
+    .sort((a, b) => b.score - a.score || b.displacementIndex - a.displacementIndex);
+  return anchored[0] ?? null;
 }
 
 function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
@@ -20,8 +39,8 @@ function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): bo
   return true;
 }
 
-export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
-  const z = zoneFor(candles, direction);
+export function detectOrderBlock(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): OrderBlock | null {
+  const z = zoneFor(candles, direction, protectedLevel);
   if (!z || !passesRule6(candles, z, direction)) return null;
   return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
 }
@@ -51,9 +70,9 @@ function internalInducement(candles: Candle[], zone: SMCZone, direction: Directi
   return undefined;
 }
 
-export function buildPOI(candles: Candle[], direction: Direction): POI {
+export function buildPOI(candles: Candle[], direction: Direction, protectedLevel?: StructuralLevel): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const z = zoneFor(candles, direction);
+  const z = zoneFor(candles, direction, protectedLevel);
   if (!z || !passesRule6(candles, z, direction)) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }
