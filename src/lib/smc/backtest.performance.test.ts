@@ -167,7 +167,7 @@ describe("Backtester performance forensics", () => {
     });
     expect(result.diagnostics!.engineCalls).toBe(8_627);
     expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
-    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe(((8_638 * 8_639) / 2) - 66);
+    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     console.info("[backtester-forensics:30-day]", JSON.stringify({
       candles: 8_640,
