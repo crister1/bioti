@@ -332,7 +332,12 @@ function ChartPage() {
                 <Stat label="TP1 hits" value={String(backtest.tp1Hits)} accent="green" />
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
+                <Stat label="TP2 before entry" value={String(backtest.tp2BeforeEntryAnalysis.count)} />
+                <Stat label="Closest approaches" value={String(backtest.tp2BeforeEntryAnalysis.withClosestMiss)} />
               </div>
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                TP2-before-entry no-fills: {backtest.tp2BeforeEntryAnalysis.count} · expected-side approaches {backtest.tp2BeforeEntryAnalysis.expectedSideCount} · opposite-side {backtest.tp2BeforeEntryAnalysis.oppositeSideCount} · median distance {backtest.tp2BeforeEntryAnalysis.medianClosestMissDistancePct == null ? "—" : `${backtest.tp2BeforeEntryAnalysis.medianClosestMissDistancePct.toFixed(3)}%`} / {backtest.tp2BeforeEntryAnalysis.medianClosestMissDistanceR == null ? "—" : `${backtest.tp2BeforeEntryAnalysis.medianClosestMissDistanceR.toFixed(3)}R`}. These are invalidated pending limits, not filled winners.
+              </p>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥35 on a valid POI →{" "}
                 {backtest.filteredSetups} rejected → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
