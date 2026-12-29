@@ -49,6 +49,8 @@ describe("Pattern Memory authorization", () => {
       trade({ outcome: "WIN", resolvedTs: 20 }),
       trade({ outcome: "WIN", resolvedTs: undefined }),
       trade({ outcome: "BREAKEVEN", resolvedTs: 21 }),
+      // A BE stop can carry positive excursion-based R, but it is not a resolved win/loss.
+      trade({ outcome: "WIN", exitReason: "BE", resolvedTs: 21.5 }),
       trade({ outcome: "LOSS", resolvedTs: 22 }),
     ], scope);
     expect(evidence.map((item) => item.outcome)).toEqual(["WIN", "LOSS"]);
