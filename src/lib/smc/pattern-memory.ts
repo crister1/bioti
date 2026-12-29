@@ -56,7 +56,7 @@ export function patternMemoryStorageKey(scope: PatternScope): string {
   return [STORAGE_PREFIX, scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
 }
 function validOutcome(o: PatternOutcome, scope: PatternScope): boolean {
-  return !!o && Number.isFinite(o.ts) && (o.outcome === "WIN" || o.outcome === "LOSS") &&
+  return !!o && o.source === "BACKTEST" && Number.isFinite(o.ts) && (o.outcome === "WIN" || o.outcome === "LOSS") &&
     !!o.signature && sameScope(o, scope);
 }
 export function loadPatternOutcomes(scope: PatternScope): PatternOutcome[] {
