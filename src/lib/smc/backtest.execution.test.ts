@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
-import { validEntryFibRelativeToPoi } from "./fib";
+import { validFibEntry } from "./fib";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
   ts, open: 100, high, low, close: 100, volume: 1,
