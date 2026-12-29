@@ -198,6 +198,35 @@ export interface BacktestPerformanceDiagnostics {
   pipelineCacheMisses: number;
 }
 
+export interface Tp2BeforeEntryAnalysis {
+  /** Pending orders invalidated because TP2 printed before the OB limit was touched. */
+  count: number;
+  /** TP2-invalidated orders with at least one post-confirmation non-touching candle. */
+  withClosestMiss: number;
+  expectedSideCount: number;
+  oppositeSideCount: number;
+  medianClosestMissDistancePct: number | null;
+  medianClosestMissDistanceR: number | null;
+}
+
+export function summarizeTp2BeforeEntry(reports: BacktestReport[]): Tp2BeforeEntryAnalysis {
+  const rows = reports.filter((report): report is BacktestNoFillReport =>
+    report.status === "NO_FILL" && report.noFillReason === "TP2_BEFORE_ENTRY");
+  const pct = rows.map((row) => row.closestMissDistancePct).filter((v): v is number => v != null && Number.isFinite(v)).sort((a, b) => a - b);
+  const risk = rows.map((row) => row.closestMissDistanceR).filter((v): v is number => v != null && Number.isFinite(v)).sort((a, b) => a - b);
+  const median = (values: number[]) => values.length
+    ? values.length % 2 ? values[(values.length - 1) / 2] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2
+    : null;
+  return {
+    count: rows.length,
+    withClosestMiss: pct.length,
+    expectedSideCount: rows.filter((row) => row.closestMissApproach === "EXPECTED_SIDE").length,
+    oppositeSideCount: rows.filter((row) => row.closestMissApproach === "OPPOSITE_SIDE").length,
+    medianClosestMissDistancePct: median(pct),
+    medianClosestMissDistanceR: median(risk),
+  };
+}
+
 export interface BacktestResult {
   /** Present only when BacktestOptions.profile is true. */
   diagnostics?: BacktestPerformanceDiagnostics;
@@ -223,6 +252,8 @@ export interface BacktestResult {
   slBeforeEntry: number;
   /** Pending orders invalidated by TP2 before entry; never counted as trades or wins. */
   tp2BeforeEntry: number;
+  /** Closest-approach analysis for TP2-before-entry invalidations. */
+  tp2BeforeEntryAnalysis: Tp2BeforeEntryAnalysis;
   slHits: number;
   /** Trades closed AT TP1 (M1 / M15 timeframes). */
   tp1Hits: number;
@@ -748,6 +779,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     noFillSetups: noFill,
     slBeforeEntry,
     tp2BeforeEntry,
+    tp2BeforeEntryAnalysis: summarizeTp2BeforeEntry(reports),
     slHits: trades.filter((t) => t.exitReason === "SL").length,
     tp1Hits: trades.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: trades.filter((t) => t.tp1Touched).length,
