@@ -318,13 +318,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const canonicalRange = canonicalProtected && Number.isFinite(canonicalOpposing)
     ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
     : undefined;
-  // Route outer HTF dealing-range extremes to Setup 2 only, using current closed price.
-  const deepPdExtreme = isDeepPdExtreme(
-    direction,
-    last.close,
-    canonicalRange?.protectedLevel,
-    canonicalRange?.externalRange,
-  );
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(
     matrix.name, last.close, tfMap,
     (source, window) => memoized(input, "pdArrayEngine", [source],
@@ -350,6 +343,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
   const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
   const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
+  // Setup 1/2 routing is based on the actual Extreme POI midpoint, not the
+  // latest market close. This prevents a deep-discount/premium POI from
+  // authorizing Setup 1 merely because price has since moved away from it.
+  const deepPdExtreme = extremePoi.status === "VALID_PROTECTED" && isDeepPdExtreme(
+    direction,
+    extremePoi.ob.mid,
+    canonicalRange?.protectedLevel,
+    canonicalRange?.externalRange,
+  );
   // Decisional POIs require MTF alignment with the directional HTF bias.
   // Extreme POIs use the HTF bias alone; MTF alignment is deliberately optional.
   const decisionalBlocked = !passesPoiBiasAlignment(
