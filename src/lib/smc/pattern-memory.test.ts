@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import { assessPattern, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 const signature: PatternSignature = { direction: "LONG", setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", ltfConfirmation: "CHOCH", entryPdZone: "DISCOUNT", htfPdQualified: true };
 const scope: PatternScope = { symbol: "BTCUSDT", matrix: "A", mode: "strict", source: "BACKTEST" };
