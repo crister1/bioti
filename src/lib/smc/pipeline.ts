@@ -400,7 +400,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const deepPdRouting = resolveDeepPdSetupRouting(deepPdExtreme, extS1.state);
   const extS2 = deepPdRouting.evaluateSetup2
-    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction))
+    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction, matrix.htf))
     : null;
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
   const extReady = (!deepPdExtreme && extS1.state === "AWAITING_LTF_CONFIRMATION") || extS2?.state === "AWAITING_LTF_CHOCH";
