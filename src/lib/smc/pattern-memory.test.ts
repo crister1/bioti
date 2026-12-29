@@ -31,4 +31,27 @@ describe("Pattern Memory authorization", () => {
     expect(patternFingerprint({ ...signature, direction: "SHORT" })).not.toBe(patternFingerprint(signature));
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
   });
+
+  it("trains only from resolved WIN and LOSS trades", () => {
+    const trade = (overrides: Partial<BacktestTrade>): BacktestTrade => ({
+      ts: 10, resolvedTs: 20, direction: "LONG", entry: 100, sl: 95, tp1: 110, tp: 115,
+      exit: 115, outcome: "WIN", exitReason: "TP2", tp1Touched: true, hitTP1: false,
+      timedOut: false, unfilledRunner: false, r: 3, reward: 15, rewardR: 3,
+      breakevenMoved: false, confluenceScore: 35, confluenceModules: [],
+      setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", htfPdQualified: true,
+      entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
+      htfProtectedLevel: 90, htfExternalBoundary: 130, htfEquilibrium: 110,
+      htfPdResult: "WIN", poiHigh: 102, poiLow: 98, ltfConfirmation: "CHOCH",
+      closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
+      ...overrides,
+    });
+    const evidence = buildPatternOutcomes([
+      trade({ outcome: "WIN", resolvedTs: 20 }),
+      trade({ outcome: "WIN", resolvedTs: undefined }),
+      trade({ outcome: "BREAKEVEN", resolvedTs: 21 }),
+      trade({ outcome: "LOSS", resolvedTs: 22 }),
+    ], scope);
+    expect(evidence.map((item) => item.outcome)).toEqual(["WIN", "LOSS"]);
+    expect(evidence.map((item) => item.ts)).toEqual([20, 22]);
+  });
 });
