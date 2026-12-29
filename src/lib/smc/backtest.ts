@@ -67,6 +67,10 @@ export function resolveHtfPdReportResult(
 }
 
 export interface BacktestTrade {
+  /** Stable originating setup identity; distinct from the later fill timestamp. */
+  setupId?: string;
+  /** Candle timestamp on which the setup was first created/authorized. */
+  setupCreatedTs?: number;
   ts: number;
   /** Candle timestamp at which the trade outcome became resolved. */
   resolvedTs?: number;
@@ -472,6 +476,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const r = grossR - p.friction;
     equity += r;
     const trade: BacktestTrade = {
+      setupId: [symbol, matrix.name, mode, p.setupModel, p.key].join("|"),
+      setupCreatedTs: p.createdAt,
       ts: candles[p.fillIdx].ts, resolvedTs: candles[exitIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
       tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
