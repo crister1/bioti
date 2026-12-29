@@ -73,9 +73,9 @@ export async function loadLivePatternOutcomes(scope: Omit<PatternScope, "source"
     const entryPdZone = row.entry_pd_zone;
     const outcome = row.outcome;
     if (!Number.isFinite(ts) || (direction !== "LONG" && direction !== "SHORT") ||
-      !["DECISIONAL", "EXTREME", "UNKNOWN"].includes(poiType) ||
-      !["CHOCH", "SCOB", "BOTH", "NONE"].includes(ltfConfirmation) ||
-      !["DISCOUNT", "PREMIUM", "EQUILIBRIUM", "UNAVAILABLE"].includes(entryPdZone) ||
+      !new Set<string>(["DECISIONAL", "EXTREME", "UNKNOWN"]).has(poiType) ||
+      !new Set<string>(["CHOCH", "SCOB", "BOTH", "NONE"]).has(ltfConfirmation) ||
+      !new Set<string>(["DISCOUNT", "PREMIUM", "EQUILIBRIUM", "UNAVAILABLE"]).has(entryPdZone) ||
       (outcome !== "WIN" && outcome !== "LOSS")) continue;
 
     rows.push({
