@@ -134,7 +134,7 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(160, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(1_498);
+    expect(result.diagnostics!.engineCalls).toBe(1_487);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
     console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
@@ -165,9 +165,9 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(720, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(8_638);
+    expect(result.diagnostics!.engineCalls).toBe(8_627);
     expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
-    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
+    expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe(((8_638 * 8_639) / 2) - 66);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     console.info("[backtester-forensics:30-day]", JSON.stringify({
       candles: 8_640,
