@@ -165,8 +165,10 @@ describe("Backtester performance forensics", () => {
     expect(d!.totalMs).toBeGreaterThanOrEqual(d!.engineMs);
     expect(d!.pipelineStageCalls.buildPOI).toBe(d!.engineCalls * 2);
     expect(d!.pipelineStageCalls.protectedLevels).toBe(d!.engineCalls * 2);
-    expect(d!.pipelineStageCalls.choch).toBe(d!.engineCalls);
-    expect(d!.pipelineStageCalls.latestChoch).toBe(d!.engineCalls);
+    // Flat candles never tap a valid protected POI, so the POI-gated structure
+    // detectors must not run. Keep this assertion aligned with the live pipeline.
+    expect(d!.pipelineStageCalls.choch).toBeUndefined();
+    expect(d!.pipelineStageCalls.latestChoch).toBeUndefined();
     expect(d!.pipelineStageMs.protectedLevels).toBeGreaterThanOrEqual(0);
     expect(d!.pipelineStageMs.pdArrayEngine).toBeGreaterThanOrEqual(0);
     expect(profiled.trades).toEqual(plain.trades);

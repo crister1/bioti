@@ -1,6 +1,6 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
 import { describe, expect, it } from "vitest";
-import type { Candle, Direction } from "./types";
+import type { Candle, Direction, POI } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
   candleOverlapsPoi, evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
@@ -79,9 +79,9 @@ describe("Protected High/Low validation", () => {
 
 
 describe("Actual POI tap geometry", () => {
-  const poi = {
-    ob: { high: 102, low: 100, mid: 101, direction: "SHORT" as Direction, ts: 10 },
-    status: "VALID_PROTECTED" as const,
+  const poi: POI = {
+    ob: { high: 102, low: 100, mid: 101, direction: "SHORT", ts: 10 },
+    status: "VALID_PROTECTED",
     label: "Protected High",
   };
   it("rejects a one-sided threshold crossing that never trades inside the OB", () => {
