@@ -61,11 +61,28 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
     outcome: t.outcome as "WIN" | "LOSS",
   }));
 }
-// v1 evidence used fill-time IDs and cannot be safely deduplicated by originating POI.
-// Start a clean evidence namespace rather than letting unverifiable legacy rows authorize patterns.
-const STORAGE_PREFIX = "bioti.pattern-memory.v2";
+// Pattern Memory owns a dedicated ledger. It is intentionally independent of the
+// cumulative execution/backtest trade ledger (bioti.bt.v3).
+const STORAGE_PREFIX = "bioti.pattern-memory.ledger.v1";
+const LEGACY_V2_PREFIX = "bioti.pattern-memory.v2";
+const MAX_PATTERN_EVIDENCE = 5000;
+
+interface PatternMemoryLedger {
+  schemaVersion: 1;
+  scope: PatternScope;
+  createdAt: number;
+  updatedAt: number;
+  outcomes: PatternOutcome[];
+}
+
+function scopeStorageSuffix(scope: PatternScope): string {
+  return [scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
+}
 export function patternMemoryStorageKey(scope: PatternScope): string {
-  return [STORAGE_PREFIX, scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
+  return [STORAGE_PREFIX, scopeStorageSuffix(scope)].join(":");
+}
+function legacyV2StorageKey(scope: PatternScope): string {
+  return [LEGACY_V2_PREFIX, scopeStorageSuffix(scope)].join(":");
 }
 function validOutcome(o: PatternOutcome, scope: PatternScope): boolean {
   return !!o && typeof o.id === "string" && o.id.length > 0 &&
@@ -78,20 +95,67 @@ function validOutcome(o: PatternOutcome, scope: PatternScope): boolean {
     (o.signature.htfPdQualified === null || typeof o.signature.htfPdQualified === "boolean") &&
     sameScope(o, scope);
 }
+function uniqueSortedOutcomes(scope: PatternScope, outcomes: PatternOutcome[]): PatternOutcome[] {
+  const byId = new Map<string, PatternOutcome>();
+  for (const outcome of outcomes) {
+    if (validOutcome(outcome, scope)) byId.set(outcome.id, outcome);
+  }
+  return [...byId.values()].sort((a, b) => a.ts - b.ts).slice(-MAX_PATTERN_EVIDENCE);
+}
+function parseLedger(raw: string | null, scope: PatternScope): PatternMemoryLedger | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PatternMemoryLedger;
+    if (parsed?.schemaVersion !== 1 || !sameScope(parsed.scope, scope) || !Array.isArray(parsed.outcomes)) return null;
+    return {
+      schemaVersion: 1,
+      scope,
+      createdAt: Number.isFinite(parsed.createdAt) ? parsed.createdAt : Date.now(),
+      updatedAt: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
+      outcomes: uniqueSortedOutcomes(scope, parsed.outcomes),
+    };
+  } catch { return null; }
+}
 export function loadPatternOutcomes(scope: PatternScope): PatternOutcome[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(patternMemoryStorageKey(scope));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as PatternOutcome[];
-    return Array.isArray(parsed) ? parsed.filter((o) => validOutcome(o, scope)) : [];
+    const key = patternMemoryStorageKey(scope);
+    const current = parseLedger(window.localStorage.getItem(key), scope);
+    if (current) return current.outcomes;
+
+    // Migrate only the prior POI_V2 evidence store. The older v1 fill-time evidence
+    // is deliberately never imported because its identity cannot be reconciled safely.
+    const legacyRaw = window.localStorage.getItem(legacyV2StorageKey(scope));
+    if (!legacyRaw) return [];
+    const legacy = JSON.parse(legacyRaw) as PatternOutcome[];
+    if (!Array.isArray(legacy)) return [];
+    const migrated = uniqueSortedOutcomes(scope, legacy);
+    if (migrated.length) {
+      const now = Date.now();
+      const ledger: PatternMemoryLedger = {
+        schemaVersion: 1, scope, createdAt: now, updatedAt: now, outcomes: migrated,
+      };
+      window.localStorage.setItem(key, JSON.stringify(ledger));
+    }
+    return migrated;
   } catch { return []; }
 }
 export function savePatternOutcomes(scope: PatternScope, outcomes: PatternOutcome[]): void {
   if (typeof window === "undefined") return;
-  const byId = new Map<string, PatternOutcome>();
-  for (const o of loadPatternOutcomes(scope)) byId.set(o.id, o);
-  for (const o of outcomes) if (validOutcome(o, scope)) byId.set(o.id, o);
-  try { window.localStorage.setItem(patternMemoryStorageKey(scope), JSON.stringify([...byId.values()].sort((a, b) => a.ts - b.ts).slice(-5000))); }
-  catch { /* Storage quota must never change an engine decision. */ }
+  try {
+    const key = patternMemoryStorageKey(scope);
+    const current = parseLedger(window.localStorage.getItem(key), scope);
+    // loadPatternOutcomes also performs the one-time safe migration from POI_V2 storage.
+    const existing = current?.outcomes ?? loadPatternOutcomes(scope);
+    const merged = uniqueSortedOutcomes(scope, [...existing, ...outcomes]);
+    const now = Date.now();
+    const ledger: PatternMemoryLedger = {
+      schemaVersion: 1,
+      scope,
+      createdAt: current?.createdAt ?? now,
+      updatedAt: now,
+      outcomes: merged,
+    };
+    window.localStorage.setItem(key, JSON.stringify(ledger));
+  } catch { /* Storage quota must never change an engine decision. */ }
 }
