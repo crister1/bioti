@@ -9,7 +9,8 @@ import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStr
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { loadLivePatternOutcomes } from "@/lib/smc/pattern-memory";
+import { assessPattern, loadLivePatternOutcomes, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
+import { resolveEntryFibReport } from "@/lib/smc/backtest";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
 export const CORE_SMC_MIN = 35;
@@ -427,6 +428,21 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
         if (winRate < WIN_RATE_MIN) { share(false); return; }
+
+        // Live authorization uses the same signature dimensions as historical outcomes.
+        const entryPd = resolveEntryFibReport(analysis.entryConservative, analysis.direction, analysis.extremePoiPdRange
+          ? { high: analysis.extremePoiPdRange.high, low: analysis.extremePoiPdRange.low, equilibrium: analysis.extremePoiPdRange.equilibrium } : null);
+        const patternSignature: PatternSignature = {
+          direction: analysis.direction,
+          setupModel: analysis.setupModel === "SETUP_1_INDUCED_OB" || analysis.setupModel === "SETUP_2_LIQUIDITY_RAID" ? analysis.setupModel : "UNKNOWN",
+          poiType: analysis.poiTrack === "DECISIONAL" ? "DECISIONAL" : analysis.poiTrack === "EXTREME" ? "EXTREME" : "UNKNOWN",
+          ltfConfirmation: analysis.ltfTrigger === "CHOCH" ? "CHOCH" : analysis.ltfTrigger === "SCOB" ? "SCOB" : "NONE",
+          entryPdZone: entryPd.entryPdZone,
+          htfPdQualified: analysis.htfPdQualified ?? null,
+        };
+        const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "LIVE" };
+        const patternAssessment = assessPattern(patternSignature, patternMemoryOutcomes, Date.now(), patternScope);
+        if (patternAssessment.decision !== "APPROVED") { share(false); return; }
 
         // A Stage-1 reject that reaches this point is a measured false negative:
         // the existing Core SMC and win-rate gates both accepted the candidate.
