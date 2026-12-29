@@ -406,6 +406,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       setupModel: p.setupModel, poiType: p.poiType,
       htfPdQualified: p.htfPdQualified,
       extremePoiFibPercent: p.extremePoiFibPercent,
+      extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
       closestMissPrice: p.closestMissPrice,
