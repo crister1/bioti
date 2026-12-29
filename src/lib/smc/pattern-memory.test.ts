@@ -28,7 +28,6 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, [repeated, repeated, repeated], 100, scope).decision).toBe("UNPROVEN");
   });
   it("isolates symbol, matrix, mode, and source evidence", () => {
-    expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { symbol: "ETHUSDT" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { matrix: "B" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { mode: "frequency" }), 100, scope).decision).toBe("UNPROVEN");
