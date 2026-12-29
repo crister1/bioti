@@ -360,12 +360,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
     !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
 
-  const decS1 = !deepPdExtreme && decisionalEligible
+  const deepPdSetup1Allowed = resolveDeepPdSetupRouting(deepPdExtreme, "TRACKING").evaluateSetup1;
+  const decS1 = deepPdSetup1Allowed && decisionalEligible
     ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction))
     : null;
-  const extS1 = deepPdExtreme
-    ? { state: "TRACKING" as const, detail: "Setup 1 disabled at the outer 10% HTF dealing-range extreme; evaluating Setup 2 only" }
-    : measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction));
+  const extS1 = deepPdSetup1Allowed
+    ? measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction))
+    : { state: "TRACKING" as const, detail: "Setup 1 disabled at the outer 10% HTF dealing-range extreme; evaluating Setup 2 only" };
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const extS2 = deepPdExtreme || extS1.state !== "AWAITING_LTF_CONFIRMATION"
     ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction))
