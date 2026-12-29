@@ -51,21 +51,6 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
-/** Major recent swing high/low used as the TP2 magnet. */
-function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
-  const window = candles.slice(-Math.min(candles.length, 80));
-  const { highs, lows } = findSwings(window);
-  if (direction === "LONG") {
-    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
-    if (cands.length) return Math.max(...cands);
-    const hi = Math.max(...window.map((c) => c.high));
-    return hi > entry ? hi : null;
-  }
-  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
-  if (cands.length) return Math.min(...cands);
-  const lo = Math.min(...window.map((c) => c.low));
-  return lo < entry ? lo : null;
-}
 
 /**
  * Did price actually WORK the POI?
@@ -574,12 +559,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-  // ---- Targets: Decisional → MTF swing · Extreme → HTF swing; TP1 = 60% -----
-  const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
-  const tp2 = canonicalRange?.externalRange ??
-    majorSwingTarget(tpSource.length ? tpSource : views.mtf.length ? views.mtf : ltfCandles, entryB, direction)
-    ?? (direction === "LONG" ? bsl : ssl);
-  const tp1 = entryB + (tp2 - entryB) * 0.6;
+  // TP2 is the opposing external boundary of the validated protected-level dealing range.
+  // Without that canonical range there is no valid target and no trade authorization.
+  const tp2 = canonicalRange?.externalRange ?? Number.NaN;
+  const tp1 = Number.isFinite(tp2) ? entryB + (tp2 - entryB) * 0.6 : Number.NaN;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
@@ -791,7 +774,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     stopLoss,
     tp1,
     tp2,
-    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
+    rr: risk > 0 && Number.isFinite(tp2) ? Math.abs(tp2 - entryB) / risk : 0,
   };
 
   const failureReasons: string[] = [];
