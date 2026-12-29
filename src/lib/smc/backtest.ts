@@ -611,13 +611,16 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     const chochPresent = res.choch.valid;
     const scobPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
     const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : scobPresent ? "SCOB" : "NONE";
+    const poiMidpoint = (res.poi.ob.high + res.poi.ob.low) / 2;
+    // Keep POI and execution-entry Fib values on the same captured HTF range.
+    const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
     const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
       setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
-      extremePoiFibPercent: res.extremePoiFibPercent ?? null,
+      extremePoiFibPercent: poiFibReport.entryFibPercent,
       ...entryFibReport,
       htfProtectedLevel: dir === "LONG" ? (res.protectedLow ?? null) : (res.protectedHigh ?? null),
       htfExternalBoundary: dir === "LONG" ? (res.extremePoiPdRange?.high ?? null) : (res.extremePoiPdRange?.low ?? null),
