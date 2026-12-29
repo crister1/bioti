@@ -61,6 +61,15 @@ describe("Pattern Memory authorization", () => {
     // Different fill timestamps and entries from the same originating POI
     // must resolve to one evidence identity across overlapping replay windows.
     expect(evidence[0].id).toBe(evidence[1].id);
+    expect(evidence[0].id.startsWith("POI_V2:")).toBe(true);
+    const distinctBoundary = buildPatternOutcomes([
+      trade({ ts: 12, resolvedTs: 22, poiLow: 94 }),
+    ], scope);
+    expect(distinctBoundary[0].id).not.toBe(evidence[0].id);
+    const legacy = buildPatternOutcomes([
+      trade({ ts: 13, resolvedTs: 23, poiTs: undefined }),
+    ], scope);
+    expect(legacy[0].id.startsWith("POI_V2:")).toBe(false);
     const distinctPoi = buildPatternOutcomes([
       trade({ ts: 11, resolvedTs: 21, poiTs: 8 }),
     ], scope);
