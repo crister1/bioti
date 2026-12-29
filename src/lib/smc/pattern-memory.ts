@@ -1,4 +1,5 @@
 import type { BacktestTrade, BacktestSetupModel, EntryPdZone } from "./backtest";
+import { supabase } from "@/integrations/supabase/client";
 export type PatternOutcomeSource = "BACKTEST" | "LIVE";
 export type PatternDecision = "APPROVED" | "BLOCKED" | "UNPROVEN";
 export interface PatternScope { symbol: string; matrix: string; mode: "strict" | "frequency"; source: PatternOutcomeSource; }
@@ -50,6 +51,54 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
     outcome: t.outcome as "WIN" | "LOSS",
   }));
 }
+
+/** Loads verified engine-owned LIVE outcomes. Supabase RLS scopes rows to the signed-in user. */
+export async function loadLivePatternOutcomes(scope: Omit<PatternScope, "source">): Promise<PatternOutcome[]> {
+  const { data, error } = await supabase
+    .from("live_pattern_memory_outcomes")
+    .select("id,symbol,matrix,mode,direction,setup_model,poi_type,ltf_confirmation,entry_pd_zone,htf_pd_qualified,outcome,resolved_at")
+    .eq("symbol", scope.symbol)
+    .eq("matrix", scope.matrix)
+    .eq("mode", scope.mode)
+    .order("resolved_at", { ascending: true })
+    .limit(5000);
+  if (error) throw error;
+
+  const rows: PatternOutcome[] = [];
+  for (const row of data ?? []) {
+    const ts = Date.parse(row.resolved_at);
+    const direction = row.direction;
+    const poiType = row.poi_type;
+    const ltfConfirmation = row.ltf_confirmation;
+    const entryPdZone = row.entry_pd_zone;
+    const outcome = row.outcome;
+    if (!Number.isFinite(ts) || (direction !== "LONG" && direction !== "SHORT") ||
+      !["DECISIONAL", "EXTREME", "UNKNOWN"].includes(poiType) ||
+      !["CHOCH", "SCOB", "BOTH", "NONE"].includes(ltfConfirmation) ||
+      !["DISCOUNT", "PREMIUM", "EQUILIBRIUM", "UNKNOWN"].includes(entryPdZone) ||
+      (outcome !== "WIN" && outcome !== "LOSS")) continue;
+
+    rows.push({
+      id: row.id,
+      symbol: row.symbol,
+      matrix: row.matrix,
+      mode: row.mode as "strict" | "frequency",
+      source: "LIVE",
+      ts,
+      signature: {
+        direction,
+        setupModel: row.setup_model as BacktestSetupModel,
+        poiType: poiType as PatternSignature["poiType"],
+        ltfConfirmation: ltfConfirmation as PatternSignature["ltfConfirmation"],
+        entryPdZone: entryPdZone as EntryPdZone,
+        htfPdQualified: row.htf_pd_qualified,
+      },
+      outcome,
+    });
+  }
+  return rows;
+}
+
 const STORAGE_PREFIX = "bioti.pattern-memory.v1";
 export function patternMemoryStorageKey(scope: PatternScope): string {
   return [STORAGE_PREFIX, scope.source, scope.symbol.toUpperCase(), scope.matrix, scope.mode].join(":");
