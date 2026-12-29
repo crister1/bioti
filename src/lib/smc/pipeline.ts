@@ -366,6 +366,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let setupModel: SetupModel = setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
   let setupState: SetupState = setup1.state;
   let setupDetail = setup1.detail;
+  // The completed setup event, not the older OB creation timestamp, starts LTF tracking.
+  let poiActivationTs: number | undefined = setup1.activationTs;
   let raidExtreme: number | undefined;
   // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
   if (setupModel === "NONE" && poiTrack === "EXTREME" && extS2) {
@@ -383,6 +385,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         inducementPrice: s2.protectedLevel,
       };
       poiOrigin = extremeOrigin;
+      poiActivationTs = s2.activationTs;
     }
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
   }
@@ -393,9 +396,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // POI interaction is the activation event for LTF structure. Do not let a historical
   // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
-  const poiOriginIndex = Number.isFinite(poi.ob.ts)
-    ? ltfCandles.findIndex((c) => c.ts >= poi.ob.ts)
-    : 0;
+  // Start LTF tap detection only after the setup became valid. An old OB
+  // creation timestamp must not authorize a touch from before the IDM/raid sequence.
+  const poiOriginIndex = poiActivationTs != null
+    ? ltfCandles.findIndex((c) => c.ts >= poiActivationTs!)
+    : -1;
   const poiActivationIndex = htfPoiValid && poiOriginIndex >= 0
     ? findPOITapIndex(ltfCandles, poi, poiOriginIndex)
     : null;
@@ -435,7 +440,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Dual-confirmation LTF race: classic CHoCH || 3-Bar SCOB --------------
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, Math.max(0, ltfCandles.length - 3));
+    htfPoiValid && setupReady && poiActivationIndex != null &&
+    tappedPOI(ltfCandles, poi, poiActivationIndex);
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";

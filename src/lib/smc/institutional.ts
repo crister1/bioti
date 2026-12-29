@@ -210,6 +210,7 @@ export interface Setup1Result {
   state: SetupState;
   idm?: number;
   idmTf?: string;
+  activationTs?: number;
   detail: string;
 }
 
@@ -276,7 +277,7 @@ export function evaluateSetup1(
       if (!idmSwept(idm, wick, direction, pip)) continue;
       const tapsBody = direction === "LONG" ? k.low <= poi.ob.high : k.high >= poi.ob.low;
       if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
       }
     }
     best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
@@ -289,6 +290,7 @@ export interface Setup2Result {
   /** Selected protected or engineered-liquidity level that was raided. */
   protectedLevel?: number;
   raidExtreme?: number;
+  activationTs?: number;
   detail: string;
 }
 
@@ -354,6 +356,7 @@ export function evaluateSetup2(
         detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
     return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
+      activationTs: confirmingHtf.filter((c) => direction === "LONG" ? c.close > level.price : c.close < level.price).at(-1)?.ts,
       detail: `VALID ENGINEERED-LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 
