@@ -89,7 +89,7 @@ function tappedPOI(candles: Candle[], poi: POI, fromIndex: number): boolean {
   return findPOITapIndex(candles, poi, fromIndex) != null;
 }
 /**
- * Strict outer-decile test against the canonical HTF protected-level range.
+ * Strict outer-1% test against the canonical HTF protected-level range.
  * Invalid or incomplete ranges fail closed.
  */
 export function isDeepPdExtreme(
@@ -103,7 +103,7 @@ export function isDeepPdExtreme(
   const rangeLow = Math.min(protectedLevel!, externalRange!);
   if (!(rangeHigh > rangeLow)) return false;
   const location = fibLevel(price, rangeHigh, rangeLow);
-  return direction === "LONG" ? location < 0.10 : location > 0.90;
+  return direction === "LONG" ? location < 0.01 : location > 0.99;
 }
 
 export function resolveDeepPdSetupRouting(
