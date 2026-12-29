@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
@@ -7,6 +7,27 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 });
 
 describe("backtest execution lifecycle", () => {
+  it("reports Entry Fib from the actual execution price, not the POI midpoint", () => {
+    const range = { high: 200, low:: 100, equilibrium: 150 };
+    expect(resolveEntryFibReport(125, "LONG", range)).toEqual({
+      entryFibPercent: 25, entryPdZone: "DISCOUNT", entryPdQualified: true,
+    });
+    expect(resolveEntryFibReport(175, "SHORT", range)).toEqual({
+      entryFibPercent: 75, entryPdZone: "PREMIUM", entryPdQualified: true,
+    });
+    expect(resolveEntryFibReport(150, "LONG", range)).toEqual({
+      entryFibPercent: 50, entryPdZone: "EQUILIBRIUM", entryPdQualified: false,
+    });
+    expect(resolveEntryFibReport(175, "LONG", range).entryPdQualified).toBe(false);
+  });
+
+  it("marks Entry Fib unavailable when the canonical HTF range is missing or invalid", () => {
+    expect(resolveEntryFibReport(125, "LONG", null)).toEqual({
+      entryFibPercent: null, entryPdZone: "UNAVAILABLE", entryPdQualified: null,
+    });
+    expect(resolveEntryFibReport(125, "LONG", { high: 100, low: 100, equilibrium: 100 }).entryPdQualified).toBeNull();
+  });
+
   it("reports the counterfactual HTF PD outcome for Decisional setups only", () => {
     expect(resolveHtfPdReportResult("DECISIONAL", true, "WIN")).toBe("WIN");
     expect(resolveHtfPdReportResult("DECISIONAL", true, "LOSS")).toBe("LOSS");
