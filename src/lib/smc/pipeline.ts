@@ -74,20 +74,21 @@ function majorSwingTarget(candles: Candle[], entry: number, direction: Direction
  * handful of LTF candles), which silently killed every CHoCH confirmation. We therefore
  * test whether ANY candle in the confirmation window traded through the zone.
  */
-function findPOITapIndex(candles: Candle[], poi: POI, tolerance: number, fromIndex = 0): number | null {
-  if (poi.ob.high <= 0 && poi.ob.low <= 0) return null;
-  const lo = poi.ob.low - tolerance;
-  const hi = poi.ob.high + tolerance;
+function findPOITapIndex(candles: Candle[], poi: POI, fromIndex = 0): number | null {
+  // A POI tap requires an actual wick overlap with the OB. ATR padding can
+  // falsely activate structure while price is still outside the POI.
+  if (!Number.isFinite(poi.ob.high) || !Number.isFinite(poi.ob.low) ||
+      poi.ob.high <= 0 || poi.ob.low <= 0 || poi.ob.high < poi.ob.low) return null;
   const start = Math.max(0, Math.min(fromIndex, candles.length));
   for (let i = start; i < candles.length; i++) {
     const c = candles[i];
-    if (c.high >= lo && c.low <= hi) return i;
+    if (c.high >= poi.ob.low && c.low <= poi.ob.high) return i;
   }
   return null;
 }
 
-function tappedPOI(candles: Candle[], poi: POI, tolerance: number, fromIndex: number): boolean {
-  return findPOITapIndex(candles, poi, tolerance, fromIndex) != null;
+function tappedPOI(candles: Candle[], poi: POI, fromIndex: number): boolean {
+  return findPOITapIndex(candles, poi, fromIndex) != null;
 }
 export interface PipelineProfileDiagnostics {
   stageMs: Record<string, number>;
@@ -392,21 +393,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // POI interaction is the activation event for LTF structure. Do not let a historical
   // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
   const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
-  const poiTolerance = atr14 * 0.5;
   const poiOriginIndex = Number.isFinite(poi.ob.ts)
     ? ltfCandles.findIndex((c) => c.ts >= poi.ob.ts)
     : 0;
   const poiActivationIndex = htfPoiValid && poiOriginIndex >= 0
-    ? findPOITapIndex(ltfCandles, poi, poiTolerance, poiOriginIndex)
+    ? findPOITapIndex(ltfCandles, poi, poiOriginIndex)
     : null;
   const postPoiCandles = poiActivationIndex == null ? [] : ltfCandles.slice(poiActivationIndex);
-  const postPoiChoch = measure("choch", () => detectCHoCH(postPoiCandles, direction, mode));
+  // Do not run a structure detector before POI activation. In particular, an
+  // untouched POI must never surface as "Insufficient candles" or expose HL/LH.
+  const waitingForPoiTap = poiActivationIndex == null;
+  const postPoiChoch = waitingForPoiTap
+    ? { valid: false, validationType: "NONE" as const, message: htfPoiValid ? "Waiting for price to tap the POI" : "No valid protected POI" }
+    : measure("choch", () => detectCHoCH(postPoiCandles, direction, mode));
   const choch = postPoiChoch.valid && postPoiChoch.index != null
     ? { ...postPoiChoch, index: postPoiChoch.index + poiActivationIndex!, ts: ltfCandles[postPoiChoch.index + poiActivationIndex!]?.ts }
     : postPoiChoch;
-  // Opposing structure is evaluated from the same POI activation boundary. Pre-POI
-  // historical structure cannot cancel or authorize the current POI reaction.
-  const postPoiLatest = measure("latestChoch", () => detectLatestCHoCH(postPoiCandles, mode));
+  // Opposing structure is evaluated only after the actual POI tap.
+  const postPoiLatest = waitingForPoiTap
+    ? { valid: false, validationType: "NONE" as const, message: "Waiting for price to tap the POI" }
+    : measure("latestChoch", () => detectLatestCHoCH(postPoiCandles, mode));
   const latestChoch = postPoiLatest.valid && postPoiLatest.index != null
     ? { ...postPoiLatest, index: postPoiLatest.index + poiActivationIndex!, ts: ltfCandles[postPoiLatest.index + poiActivationIndex!]?.ts }
     : postPoiLatest;
@@ -429,7 +435,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Dual-confirmation LTF race: classic CHoCH || 3-Bar SCOB --------------
   const scob = evaluateScob(ltfCandles, direction, input.formingCandle);
   const scobAtPoi =
-    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, poiTolerance, Math.max(0, ltfCandles.length - 3));
+    htfPoiValid && setupReady && tappedPOI(ltfCandles, poi, Math.max(0, ltfCandles.length - 3));
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
   const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
   const ltfConfirmed = ltfTrigger !== "NONE";
