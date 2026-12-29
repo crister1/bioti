@@ -436,7 +436,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           direction: analysis.direction,
           setupModel: analysis.setupModel === "SETUP_1_INDUCED_OB" || analysis.setupModel === "SETUP_2_LIQUIDITY_RAID" ? analysis.setupModel : "UNKNOWN",
           poiType: analysis.poiTrack === "DECISIONAL" ? "DECISIONAL" : analysis.poiTrack === "EXTREME" ? "EXTREME" : "UNKNOWN",
-          ltfConfirmation: analysis.ltfTrigger === "CHOCH" ? "CHOCH" : analysis.ltfTrigger === "SCOB" ? "SCOB" : "NONE",
+          ltfConfirmation: analysis.choch?.valid && (analysis.scob?.phase === "PRE_ENTRY" || analysis.scob?.phase === "TRIGGERED") ? "BOTH" : analysis.choch?.valid ? "CHOCH" : analysis.scob?.phase === "PRE_ENTRY" || analysis.scob?.phase === "TRIGGERED" ? "SCOB" : "NONE",
           entryPdZone: entryPd.entryPdZone,
           htfPdQualified: analysis.htfPdQualified ?? null,
         };
