@@ -140,7 +140,7 @@ function ChartPage() {
         upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
         wickUpColor: "#10b981", wickDownColor: "#ef4444",
       });
-      series.setData(candles.slice(-600).map((k) => ({
+      series.setData(candles.map((k) => ({
         time: Math.floor(k.ts / 1000) as never,
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));

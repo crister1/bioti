@@ -110,7 +110,7 @@ export function applyTwoTierBtcConfluence(btc: BTCMacroState, sig: AltcoinSignal
 // ---------------- BTC state builder + global cache ----------------
 
 function vectorOf(candles: Candle[]): DirectionalVector {
-  const r = candles.length >= 30 ? runPDArrayEngine(candles) : null;
+  const r = candles.length ? runPDArrayEngine(candles) : null;
   const ev = r?.lastStructureEvent;
   return ev ? (ev.direction === "bull" ? 1 : -1) : 0;
 }
@@ -119,7 +119,7 @@ export function buildBTCMacroState(
   hierarchy: HierarchyType,
   c: { macro: Candle[]; inter: Candle[]; micro: Candle[] },
 ): BTCMacroState | null {
-  const pd = c.macro.length >= 30 ? runPDArrayEngine(c.macro.slice(-500)) : null;
+  const pd = c.macro.length ? runPDArrayEngine(c.macro) : null;
   const last = c.micro[c.micro.length - 1] ?? c.macro[c.macro.length - 1];
   if (!pd || !last) return null;
   return {
@@ -127,9 +127,9 @@ export function buildBTCMacroState(
     dealingRangeHigh: pd.state.highestHigh,
     dealingRangeLow: pd.state.lowestLow,
     currentPrice: last.close,
-    macroVector: vectorOf(c.macro.slice(-500)),
-    interVector: vectorOf(c.inter.slice(-500)),
-    microVector: vectorOf(c.micro.slice(-500)),
+    macroVector: vectorOf(c.macro),
+    interVector: vectorOf(c.inter),
+    microVector: vectorOf(c.micro),
   };
 }
 

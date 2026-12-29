@@ -194,7 +194,7 @@ export async function fetchDerivCandles(symbol: string, timeframe: string, limit
   const id = derivSymbolId(symbol);
   const granularity = DERIV_GRANULARITY[timeframe];
   if (!id || !granularity) return [];
-  const target = Math.min(Math.max(Math.floor(limit), 1), 50_000);
+  const target = Math.max(Math.floor(limit), 1);
   const normalize = (rows: DerivRawCandle[]) => rows.map(normalizeDerivCandle).sort((a,b)=>a.ts-b.ts);
   const byTs = new Map<number,DerivCandle>();
   let end: number | "latest" = "latest", previousOldest = Infinity;

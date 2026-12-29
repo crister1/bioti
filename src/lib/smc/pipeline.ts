@@ -201,9 +201,9 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   if (!btc) return res;
   const hierarchy = HIERARCHY_BY_MATRIX[input.matrix.name];
   const state = buildBTCMacroState(hierarchy, {
-    macro: btc.macro.slice(-500),
-    inter: btc.inter.slice(-300),
-    micro: btc.micro.slice(-300),
+    macro: btc.macro,
+    inter: btc.inter,
+    micro: btc.micro,
   });
   if (!state) return res;
   const out = applyTwoTierBtcConfluence(state, {
@@ -239,8 +239,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     try { return fn(); }
     finally { diagnostics.stageMs[name] = (diagnostics.stageMs[name] ?? 0) + performance.now() - started; }
   };
-  const hasNativeMtf = (input.mtfCandles?.length ?? 0) >= 30;
-  const hasNativeHtf = (input.htfCandles?.length ?? 0) >= 30;
+  const hasNativeMtf = (input.mtfCandles?.length ?? 0) > 0;
+  const hasNativeHtf = (input.htfCandles?.length ?? 0) > 0;
   // Do not build unused aggregate views when both real provider timeframes are available.
   // This avoids rescanning the expanding LTF history on every backtest evaluation.
   const aggregated = !hasNativeMtf || !hasNativeHtf
@@ -292,7 +292,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       () => canonicalRange ? runPDArrayEngine(window, { dealingRange: canonicalRange }) : null),
   ));
   const extRange = (c?: Candle[]) => {
-    if (!c || c.length < 30) return undefined;
+    if (!c?.length) return undefined;
     const r = measure("pdArrayEngine", () => memoized(input, "pdArrayEngine", [c], "full-history", () => runPDArrayEngine(c)));
     return r ? { high: r.state.highestHigh, low: r.state.lowestLow } : undefined;
   };
@@ -300,7 +300,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const checklistTf = getChecklistTargetTimeframe(matrix.name, last.close, { htfRange: extRange(views.htf) });
   const ckRaw = tfMap[checklistTf];
   // Fallback keeps the previous LTF behaviour when the native TF buffer is too thin.
-  const ck = ckRaw && ckRaw.length >= 30 ? ckRaw : ltfCandles;
+  const ck = ckRaw?.length ? ckRaw : ltfCandles;
   const ckAtr = atr(ck, 14);
 
   const pools = measure("liquidityPools", () => memoized(input, "liquidityPools", [ck], "", () => buildLiquidityPools(ck)));
@@ -471,7 +471,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Targets: Decisional → MTF swing · Extreme → HTF swing; TP1 = 60% -----
   const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
   const tp2 = canonicalRange?.externalRange ??
-    majorSwingTarget(tpSource.length >= 30 ? tpSource : views.mtf.length >= 30 ? views.mtf : ltfCandles, entryB, direction)
+    majorSwingTarget(tpSource.length ? tpSource : views.mtf.length ? views.mtf : ltfCandles, entryB, direction)
     ?? (direction === "LONG" ? bsl : ssl);
   const tp1 = entryB + (tp2 - entryB) * 0.6;
 

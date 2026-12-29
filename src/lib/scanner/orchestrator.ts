@@ -6,7 +6,7 @@
  * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
+import { historyLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
@@ -17,7 +17,7 @@ export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 10;
 export const SCAN_PAIR_COMPLETION_GAP_MS = 500;
 export const STAGE1_DEFAULT_MODE: "shadow" | "filter" = "shadow";
-export const STAGE1_MIN_HTF_BARS = 30;
+export const STAGE1_MIN_HTF_BARS = 1;
 export const STAGE1_ATR_MULTIPLIER = 1.5;
 
 const timeframeTtlMs = (timeframe: string, symbol?: string) => {
@@ -344,9 +344,9 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           // Shadow mode must not add a serial network round-trip. Fetch all three
           // streams concurrently, as the scanner did before Stage 1 was introduced.
           [ltf, mtf, htf] = await Promise.all([
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: scanHistoryLimit(matrix.ltf) } })),
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: scanHistoryLimit(matrix.mtf) } })),
-            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: scanHistoryLimit(matrix.htf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } })),
+            withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
           ]);
           now = Date.now();
         } else {

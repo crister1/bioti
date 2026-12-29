@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { Candle } from "@/lib/smc/types";
 import { TRADFI_CATALOG } from "./tradfi-catalog";
 import { findOandaAsset, OANDA_CATALOG } from "./oanda-catalog";
+import { historyLimit } from "./history";
 
 /** Live OANDA midpoints for a list of display symbols (polled; edge runtime can't hold streams). */
 export const getOandaPrices = createServerFn({ method: "GET" })
@@ -42,7 +43,7 @@ const TF_MS: Record<TF, number> = {
  */
 async function fetchMexc(symbol: string, tf: TF, limit: number): Promise<Candle[]> {
   const s = normalizeCryptoSymbol(symbol);
-  const target = Math.min(Math.max(1, Math.floor(limit)), 50_000);
+  const target = Math.max(1, Math.floor(limit));
   const byTs = new Map<number, Candle>();
   const span = TF_MS[tf] * 500;
   let endTime: number | undefined;
@@ -269,7 +270,7 @@ export const getOhlcv = createServerFn({ method: "GET" })
     return {
       symbol: d.symbol,
       timeframe: d.timeframe,
-      limit: d.limit ?? 500,
+      limit: d.limit ?? historyLimit(d.timeframe),
       assetType: d.assetType ?? "crypto",
       pythSymbol: d.pythSymbol,
     };

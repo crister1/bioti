@@ -523,7 +523,7 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
         const macro = closeAtCutoff(opts.btc!.macro, cutoff);
         const inter = closeAtCutoff(opts.btc!.inter, cutoff);
         const micro = closeAtCutoff(opts.btc!.micro, cutoff);
-        return macro && micro && macro.length >= 30 && micro.length >= 30
+        return macro?.length && micro?.length
           ? { macro, inter: inter ?? [], micro } : undefined;
       })() : undefined,
       requirePoiReach: true, assetType: opts.assetType,
