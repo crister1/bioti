@@ -52,7 +52,9 @@ export function buildPatternOutcomes(trades: BacktestTrade[], scope: PatternScop
     (t.outcome === "WIN" || t.outcome === "LOSS") &&
     Number.isFinite(t.ts) && Number.isFinite(t.resolvedTs) && t.resolvedTs! >= t.ts)
     .sort((a, b) => (a.resolvedTs ?? 0) - (b.resolvedTs ?? 0)).map((t) => ({
-    ...scope, id: [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
+    ...scope, id: Number.isFinite(t.poiTs)
+      ? [scope.source, scope.symbol, scope.matrix, scope.mode, t.direction, t.poiTs, t.poiHigh, t.poiLow].join(":")
+      : [scope.source, scope.symbol, scope.matrix, scope.mode, t.ts, t.direction, t.entry, t.setupModel].join(":"),
     ts: t.resolvedTs!,
     signature: { direction: t.direction, setupModel: t.setupModel, poiType: t.poiType, ltfConfirmation: t.ltfConfirmation,
       entryPdZone: t.entryPdZone, htfPdQualified: t.htfPdQualified },
