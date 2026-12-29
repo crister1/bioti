@@ -1,4 +1,4 @@
-import type { BacktestReport, BacktestResult, BacktestTrade } from "./backtest";
+import { summarizeTp2BeforeEntry, type BacktestReport, type BacktestResult, type BacktestTrade } from "./backtest";
 
 /**
  * Persistent backtest ledger.
@@ -87,7 +87,8 @@ export function statsFromTrades(
     filteredSetups: extras.filteredSetups,
     noFillSetups: extras.noFillSetups,
     slBeforeEntry: extras.slBeforeEntry ?? 0,
-    tp2BeforeEntry: extras.tp2BeforeEntry ?? 0,
+    tp2BeforeEntry: extras.tp2BeforeEntry ?? extras.reports?.filter((r) => r.status === "NO_FILL" && r.noFillReason === "TP2_BEFORE_ENTRY").length ?? 0,
+    tp2BeforeEntryAnalysis: summarizeTp2BeforeEntry(extras.reports ?? []),
     slHits: sorted.filter((t) => t.exitReason === "SL").length,
     tp1Hits: sorted.filter((t) => t.exitReason === "TP1").length,
     tp1Touches: sorted.filter((t) => t.tp1Touched).length,
