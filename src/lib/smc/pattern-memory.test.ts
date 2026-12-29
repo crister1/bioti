@@ -23,8 +23,8 @@ describe("Pattern Memory authorization", () => {
     expect(assessPattern(signature, history, 3, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, history, 4, scope).decision).toBe("APPROVED");
   });
-  it("combines BACKTEST and LIVE evidence while isolating symbol, matrix, and mode", () => {
-    expect(assessPattern(signature, outcomes(3, 0, { source: "LIVE" }), 100, scope).decision).toBe("APPROVED");
+  it("uses only backtest evidence while isolating symbol, matrix, and mode", () => {
+    expect(assessPattern(signature, outcomes(3, 0), 100, scope).decision).toBe("APPROVED");
     expect(assessPattern(signature, outcomes(3, 0, { symbol: "ETHUSDT" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { matrix: "B" }), 100, scope).decision).toBe("UNPROVEN");
     expect(assessPattern(signature, outcomes(3, 0, { mode: "frequency" }), 100, scope).decision).toBe("UNPROVEN");
@@ -32,22 +32,11 @@ describe("Pattern Memory authorization", () => {
     expect(patternFingerprint({ ...signature, ltfConfirmation: "SCOB" })).not.toBe(patternFingerprint(signature));
   });
 
-  it("combines distinct BACKTEST and LIVE rows without double-counting duplicate IDs", () => {
-    const backtest = outcomes(2, 0);
-    const live: PatternOutcome = {
-      ...scope, source: "LIVE", id: "live-3", ts: 3, signature, outcome: "WIN",
-    };
-    expect(assessPattern(signature, [...backtest, live], 100, scope)).toMatchObject({
+  it("deduplicates repeated backtest outcomes by stable ID", () => {
+    const evidence = outcomes(2, 0);
+    const third: PatternOutcome = { ...scope, id: "backtest-3", ts: 3, signature, outcome: "WIN" };
+    expect(assessPattern(signature, [...evidence, third, third], 100, scope)).toMatchObject({
       decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
-    });
-    expect(assessPattern(signature, [...backtest, { ...live, source: "BACKTEST" }], 100, scope)).toMatchObject({
-      decision: "UNPROVEN", wins: 2, losses: 0, resolved: 2,
-    });
-    expect(assessPattern(signature, [...backtest, live, { ...live, source: "BACKTEST" }], 100, scope)).toMatchObject({
-      decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
-    });
-    expect(assessPattern(signature, [...backtest, { ...live, ts: 101 }], 100, scope)).toMatchObject({
-      decision: "UNPROVEN", wins: 2, losses: 0, resolved: 2,
     });
   });
 
