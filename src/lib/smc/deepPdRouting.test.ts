@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { isDeepPdExtreme, resolveDeepPdSetupRouting } from "./pipeline";
 
 describe("deep HTF premium/discount extreme routing", () => {
-  it("routes LONG at 9.9% to Setup 2 only", () => {
-    expect(isDeepPdExtreme("LONG", 109.9, 100, 200)).toBe(true);
+  it("routes LONG at 0.9% to Setup 2 only", () => {
+    expect(isDeepPdExtreme("LONG", 100.9, 100, 200)).toBe(true);
     expect(resolveDeepPdSetupRouting(true, "AWAITING_LTF_CONFIRMATION")).toEqual({
       evaluateSetup1: false,
       evaluateSetup2: true,
@@ -11,12 +11,12 @@ describe("deep HTF premium/discount extreme routing", () => {
     });
   });
 
-  it("does not activate the LONG route at exactly 10%", () => {
-    expect(isDeepPdExtreme("LONG", 110, 100, 200)).toBe(false);
+  it("does not activate the LONG route at exactly 1%", () => {
+    expect(isDeepPdExtreme("LONG", 101, 100, 200)).toBe(false);
   });
 
-  it("routes SHORT at 90.1% to Setup 2 only", () => {
-    expect(isDeepPdExtreme("SHORT", 190.1, 100, 200)).toBe(true);
+  it("routes SHORT at 99.1% to Setup 2 only", () => {
+    expect(isDeepPdExtreme("SHORT", 199.1, 100, 200)).toBe(true);
     expect(resolveDeepPdSetupRouting(true, "AWAITING_LTF_CONFIRMATION")).toEqual({
       evaluateSetup1: false,
       evaluateSetup2: true,
@@ -24,8 +24,8 @@ describe("deep HTF premium/discount extreme routing", () => {
     });
   });
 
-  it("does not activate the SHORT route at exactly 90%", () => {
-    expect(isDeepPdExtreme("SHORT", 190, 100, 200)).toBe(false);
+  it("does not activate the SHORT route at exactly 99%", () => {
+    expect(isDeepPdExtreme("SHORT", 199, 100, 200)).toBe(false);
   });
 
   it.each([
