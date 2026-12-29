@@ -45,7 +45,8 @@ describe("counterfactual execution research", () => {
     expect(result.models.NEXT_CANDLE_MARKET.outcome).toBe("TP2");
     expect(result.models.NEXT_CANDLE_MARKET.entry).toBe(117.5);
   });
-\n  it("uses the next candle open for market entry, not its later low or high", () => {
+
+  it("uses the next candle open for market entry, not its later low or high", () => {
     const result = compareCounterfactualExecution(report(), [
       bar(1, 104, 105, 103), bar(2, 102, 106, 101), bar(3, 110, 146, 109),
     ], false, lowCosts);
