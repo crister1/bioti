@@ -17,7 +17,7 @@ import {
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
-import { savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -160,7 +160,9 @@ async function monitor(onlyPreEntry = false) {
       const btc = btcMacro?.length && btcMicro?.length
         ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
         : undefined;
+      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const analysis = processSMCStream({
+        patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
         btc,
         symbol: s.symbol,
         matrix,
@@ -212,7 +214,6 @@ async function monitor(onlyPreEntry = false) {
       const deepBtc = deepBtcMacro?.length && deepBtcMicro?.length
         ? { macro: deepBtcMacro, inter: deepBtcInter ?? [], micro: deepBtcMicro }
         : undefined;
-      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const bt = await runBacktestInWorker({ symbol: s.symbol, matrix, mode: s.mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: s.assetType });
       savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
