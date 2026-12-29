@@ -28,18 +28,32 @@ export function detectLiquiditySweep(candles: Candle[], direction: Direction): S
   const anchors = direction === "SHORT" ? highs : lows;
   if (anchors.length === 0) return { swept: false, message: "No liquidity boundary mapped yet" };
 
-  // Walk anchors newest-first; the most recent raid wins.
-  for (let a = anchors.length - 1; a >= 0; a--) {
-    const anchorIdx = anchors[a];
-    const level = direction === "SHORT" ? candles[anchorIdx].high : candles[anchorIdx].low;
-    for (let i = anchorIdx + 1; i < candles.length; i++) {
-      const c = candles[i];
-      const raided = direction === "SHORT" ? c.high > level && c.close <= level : c.low < level && c.close >= level;
+  // Search raid candles newest-first. For the same candle, prefer the newest
+  // qualifying anchor. This makes "most recent raid wins" chronological rather
+  // than accidentally prioritizing the newest anchor's older historical raid.
+  const opposite = direction === "SHORT" ? lows : highs;
+  for (let i = candles.length - 1; i >= 0; i--) {
+    const c = candles[i];
+    for (let a = anchors.length - 1; a >= 0; a--) {
+      const anchorIdx = anchors[a];
+      if (anchorIdx >= i) continue;
+      const level = direction === "SHORT" ? candles[anchorIdx].high : candles[anchorIdx].low;
+      const raided = direction === "SHORT"
+        ? c.high > level && c.close <= level
+        : c.low < level && c.close >= level;
       if (!raided) continue;
-      // The exact minor swing that immediately preceded and led to the raid.
-      const opposite = direction === "SHORT" ? lows : highs;
-      const minorIdx = opposite.filter((o) => o < i).at(-1);
-      const preRaidMinor = minorIdx == null ? undefined : direction === "SHORT" ? candles[minorIdx].low : candles[minorIdx].high;
+
+      // Exact minor swing immediately preceding this raid.
+      let lo = 0;
+      let hi = opposite.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (opposite[mid] < i) lo = mid + 1;
+        else hi = mid;
+      }
+      const minorIdx = lo > 0 ? opposite[lo - 1] : -1;
+      const preRaidMinor = minorIdx < 0 ? undefined
+        : direction === "SHORT" ? candles[minorIdx].low : candles[minorIdx].high;
       return {
         swept: true,
         price: direction === "SHORT" ? c.high : c.low,
