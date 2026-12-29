@@ -205,8 +205,12 @@ export function evaluateHTFMacroScreen(candles: Candle[]): { pass: boolean; atr:
     return { pass: false, atr: 0, nearestSwingDistance: Number.POSITIVE_INFINITY };
   }
   const ranges = candles.slice(-15).map((c, offset, recent) => {
-    const previous = offset === 0 ? candles[candles.length - 16] : recent[offset - 1];
-    return Math.max(c.high - c.low, Math.abs(c.high - previous.close), Math.abs(c.low - previous.close));
+    const previousClose = offset === 0 ? candles[candles.length - 16]?.close : recent[offset - 1].close;
+    // With fewer than 16 native bars, the first available candle has no prior
+    // close in this sample; use its own range instead of dereferencing undefined.
+    return previousClose == null
+      ? c.high - c.low
+      : Math.max(c.high - c.low, Math.abs(c.high - previousClose), Math.abs(c.low - previousClose));
   });
   const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
   if (!Number.isFinite(atr) || atr <= 0) {
