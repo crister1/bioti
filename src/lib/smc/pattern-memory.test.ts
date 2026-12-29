@@ -1,11 +1,54 @@
-import { describe, expect, it } from "vitest";
-import { assessPattern, buildPatternOutcomes, patternFingerprint, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assessPattern, buildPatternOutcomes, loadPatternOutcomes, patternFingerprint, patternMemoryStorageKey, savePatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 import type { BacktestTrade } from "./backtest";
 const signature: PatternSignature = { direction: "LONG", setupModel: "SETUP_1_INDUCED_OB", poiType: "DECISIONAL", ltfConfirmation: "CHOCH", entryPdZone: "DISCOUNT", htfPdQualified: true };
 const scope: PatternScope = { symbol: "BTCUSDT", matrix: "A", mode: "strict", source: "BACKTEST" };
 const outcomes = (wins: number, losses: number, overrides: Partial<PatternScope> = {}): PatternOutcome[] =>
   Array.from({ length: wins + losses }, (_, i) => ({ ...scope, ...overrides, id: String(i), ts: i + 1, signature, outcome: i < wins ? "WIN" : "LOSS" }));
 describe("Pattern Memory authorization", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("persists resolved outcomes across loads and merges repeated backtest runs", () => {
+    const store = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    };
+    vi.stubGlobal("window", { localStorage });
+
+    const firstRun = outcomes(2, 0);
+    savePatternOutcomes(scope, firstRun);
+    expect(loadPatternOutcomes(scope)).toEqual(firstRun);
+
+    const secondRun: PatternOutcome[] = [
+      { ...firstRun[0] },
+      { ...scope, id: "later-win", ts: 3, signature, outcome: "WIN" },
+    ];
+    savePatternOutcomes(scope, secondRun);
+    const loaded = loadPatternOutcomes(scope);
+    expect(loaded).toHaveLength(3);
+    expect(assessPattern(signature, loaded, 100, scope)).toMatchObject({
+      decision: "APPROVED", wins: 3, losses: 0, resolved: 3,
+    });
+    expect(patternMemoryStorageKey(scope)).not.toBe(patternMemoryStorageKey({ ...scope, matrix: "B" }));
+  });
+
+  it("keeps symbol, matrix and mode histories isolated in storage", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value); },
+      },
+    });
+    savePatternOutcomes(scope, outcomes(3, 0));
+    expect(loadPatternOutcomes({ ...scope, symbol: "ETHUSDT" })).toEqual([]);
+    expect(loadPatternOutcomes({ ...scope, matrix: "B" })).toEqual([]);
+    expect(loadPatternOutcomes({ ...scope, mode: "frequency" })).toEqual([]);
+  });
+
   it("approves only >=3 wins at >=3:1", () => {
     expect(assessPattern(signature, outcomes(3, 0), 100, scope).decision).toBe("APPROVED");
     expect(assessPattern(signature, outcomes(3, 1), 100, scope).decision).toBe("APPROVED");
