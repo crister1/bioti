@@ -35,6 +35,33 @@ describe("Pattern Memory authorization", () => {
     expect(patternMemoryStorageKey(scope)).not.toBe(patternMemoryStorageKey({ ...scope, matrix: "B" }));
   });
 
+  it("keeps the first resolved outcome when an overlapping replay conflicts", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value); },
+      },
+    });
+    const original: PatternOutcome = { ...scope, id: "same-setup", ts: 50, signature, outcome: "WIN" };
+    const conflictingReplay: PatternOutcome = { ...original, ts: 55, outcome: "LOSS" };
+
+    savePatternOutcomes(scope, [original]);
+    savePatternOutcomes(scope, [conflictingReplay]);
+
+    expect(loadPatternOutcomes(scope)).toEqual([original]);
+  });
+
+  it("rejects non-BACKTEST evidence even when passed directly to assessment", () => {
+    const invalidSource = outcomes(3, 0).map((item) => ({
+      ...item,
+      source: "LIVE" as PatternOutcome["source"],
+    }));
+    expect(assessPattern(signature, invalidSource, 100, scope)).toMatchObject({
+      decision: "UNPROVEN", wins: 0, losses: 0, resolved: 0,
+    });
+  });
+
   it("keeps symbol, matrix and mode histories isolated in storage", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("window", {
