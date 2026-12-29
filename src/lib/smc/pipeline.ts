@@ -495,8 +495,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const ltfConfirmed = ltfTrigger !== "NONE";
 
   const scobEntry = ltfTrigger === "SCOB" ? scob.entry! : undefined;
-  const entryA = scobEntry ?? poi.fvg?.mid ?? poi.ob.mid;
-  const entryB = scobEntry ?? poi.ob.mid;
+  // The primary POI above is the HTF/MTF protected-level anchor. The execution
+  // OB must be a distinct, newly formed LTF block built only from candles after
+  // the primary POI tap; never reuse the primary POI midpoint as its own entry.
+  const executionPoi = !waitingForPoiTap && postPoiCandles.length >= 12
+    ? measure("executionPOI", () => buildPOI(postPoiCandles, direction))
+    : null;
+  const executionObValid = executionPoi?.status === "VALID_PROTECTED";
+  const entryA = scobEntry ?? (executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.fvg?.mid ?? poi.ob.mid);
+  const entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -569,6 +576,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiFibVal = fibRangeValid ? fibLevel(poi.ob.mid, swingHigh, swingLow) : 0.5;
   const entryZone = fibZone(entryFibVal);
   const fibValid = fibRangeValid &&
+    executionObValid &&
     validFibEntry(entryB, swingHigh, swingLow, direction) &&
     validEntryFibRelativeToPoi(entryB, poi.ob.mid, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
@@ -642,7 +650,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
       passed: fibValid,
-      detail: `Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${direction === "LONG" ? "LONG requires Entry > POI" : "SHORT requires Entry < POI"} · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · POI Fib ${(poiFibVal * 100).toFixed(2)}% · ${direction === "LONG" ? "LONG requires Entry > POI" : "SHORT requires Entry < POI"} · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
@@ -753,9 +761,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!fibValid) failureReasons.push(direction === "LONG"
-    ? "Invalid LONG Fib positioning: entry must be in discount and deeper than the POI midpoint (Entry Fib > POI Fib)"
-    : "Invalid SHORT Fib positioning: entry must be in premium and deeper than the POI midpoint (Entry Fib < POI Fib)");
+  if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
+  else if (!fibValid) failureReasons.push(direction === "LONG"
+    ? "Invalid LONG Fib positioning: execution OB mean entry must be in discount and above the primary POI midpoint (Entry Fib > POI Fib)"
+    : "Invalid SHORT Fib positioning: execution OB mean entry must be in premium and below the primary POI midpoint (Entry Fib < POI Fib)");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
