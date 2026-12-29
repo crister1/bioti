@@ -1,6 +1,7 @@
 import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
+import { assessPattern, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -403,6 +404,10 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
+  const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+  // Evidence is appended only when a trade resolves during this chronological run.
+  // A candidate can therefore never learn from its own outcome or a future trade.
+  const patternOutcomes: PatternOutcome[] = [];
   const reports: BacktestReport[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
@@ -490,6 +495,22 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
       closestMissTs: p.closestMissTs,
     };
     trades.push(trade);
+    if (trade.outcome === "WIN" || trade.outcome === "LOSS") {
+      patternOutcomes.push({
+        ...patternScope,
+        id: [symbol, matrix.name, mode, trade.ts, trade.direction, trade.entry, trade.setupModel].join(":"),
+        ts: trade.resolvedTs!,
+        signature: {
+          direction: trade.direction,
+          setupModel: trade.setupModel,
+          poiType: trade.poiType,
+          ltfConfirmation: trade.ltfConfirmation,
+          entryPdZone: trade.entryPdZone,
+          htfPdQualified: trade.htfPdQualified,
+        },
+        outcome: trade.outcome,
+      });
+    }
     reports.push({ status: "FILLED", trade });
     equityCurve.push({ ts: candles[exitIdx].ts, equity });
   };
@@ -643,6 +664,21 @@ export function runBacktest(opts: BacktestOptions): BacktestResult {
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
     const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);
+    const patternSignature: PatternSignature = {
+      direction: dir,
+      setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
+      poiType: res.poiTrack ?? "UNKNOWN",
+      ltfConfirmation,
+      entryPdZone: entryFibReport.entryPdZone,
+      htfPdQualified: res.htfPdQualified ?? null,
+    };
+    const patternAssessment = assessPattern(patternSignature, patternOutcomes, candle.ts, patternScope);
+    // Pattern Memory is a veto for repeatedly losing fingerprints only.
+    // APPROVED never bypasses any institutional, geometry, RR, or execution gate.
+    if (patternAssessment.decision === "BLOCKED") {
+      filtered++;
+      continue;
+    }
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
