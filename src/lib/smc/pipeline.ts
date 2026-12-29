@@ -114,7 +114,7 @@ function memoized<T>(
   const cache = input.optimizationCache;
   // Only provider-owned prefix arrays are stable and append-only. Aggregated fallback views
   // are rebuilt per evaluation and are deliberately not retained in this cache.
-  if (!cache || !feeds.every((feed) => feed === input.mtfCandles || feed === input.htfCandles)) return compute();
+  if (!cache) return compute();
   const ids = feeds.map((feed) => {
     let id = cache.feedIds.get(feed);
     if (id == null) { id = cache.nextFeedId++; cache.feedIds.set(feed, id); }
@@ -198,11 +198,15 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
   const btc = input.btc;
   if (!btc) return res;
   const hierarchy = HIERARCHY_BY_MATRIX[input.matrix.name];
-  const state = buildBTCMacroState(hierarchy, {
-    macro: btc.macro,
-    inter: btc.inter,
-    micro: btc.micro,
-  });
+  // BTC feeds are append-only closed-prefix arrays in the backtester. Reuse the
+  // expensive PD/vector state while those exact prefixes remain unchanged.
+  const state = memoized(input, "btcMacroState", [btc.macro, btc.inter, btc.micro], hierarchy, () =>
+    buildBTCMacroState(hierarchy, {
+      macro: btc.macro,
+      inter: btc.inter,
+      micro: btc.micro,
+    }),
+  );
   if (!state) return res;
   const out = applyTwoTierBtcConfluence(state, {
     pair: input.symbol,
@@ -224,7 +228,9 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
   const res = runPipeline(input);
-  return input.btc ? applyBtcModifier(res, input) : res;
+  // BTC confluence only adjusts the score of an already-triggered setup; it never
+  // changes the trigger decision. Avoid the full BTC PD calculation for rejected bars.
+  return input.btc && res.confluence.triggered ? applyBtcModifier(res, input) : res;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {

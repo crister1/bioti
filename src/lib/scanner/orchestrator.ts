@@ -6,7 +6,7 @@
  * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
-import { historyLimit } from "@/lib/market/history";
+import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
