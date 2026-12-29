@@ -378,7 +378,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     : "missing-protected-anchor";
   const extremePoi = measure("buildPOI", () => memoized(
     input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(extremeSrc, direction, canonicalProtected, extremeSrc === views.htf),
+    () => buildPOI(extremeSrc, direction, canonicalProtected),
   ));
   // The MTF Decisional POI is a local decision zone, not an HTF protected-price
   // container. Keep the canonical HTF anchor on the Extreme POI only; the shared
@@ -528,8 +528,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The POI must be touched first, then a new confirmed LTF structure/CHoCH must form.
   const tapFrom = poiActivationIndex ?? ltfCandles.length;
   const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
-  // Executable reach: price must still be within striking distance of the limit entry,
-  // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
   // A valid POI tap and post-tap LTF confirmation authorize a setup regardless
   // of current ATR distance. The backtester manages the actual limit fill and
   // records unfilled orders; a 3x-ATR proximity test must not pre-empt that logic.
