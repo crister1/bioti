@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
+import { validEntryFibRelativeToPoi } from "./fib";
 
 const candle = (ts: number, low: number, high: number): Candle => ({
   ts, open: 100, high, low, close: 100, volume: 1,
 });
 
 describe("backtest execution lifecycle", () => {
+  it("enforces directional Entry Fib positioning relative to the POI midpoint", () => {
+    const range = { high: 200, low: 100 };
+    // SHORT: entry must be below the POI midpoint in Fib coordinates.
+    expect(validEntryFibRelativeToPoi(176, 180, range.high, range.low, "SHORT")).toBe(true);
+    expect(validEntryFibRelativeToPoi(184, 180, range.high, range.low, "SHORT")).toBe(false);
+    // LONG: entry must be above the POI midpoint in Fib coordinates.
+    expect(validEntryFibRelativeToPoi(124, 120, range.high, range.low, "LONG")).toBe(true);
+    expect(validEntryFibRelativeToPoi(116, 120, range.high, range.low, "LONG")).toBe(false);
+    // Equality is not valid, and incomplete ranges fail closed.
+    expect(validEntryFibRelativeToPoi(180, 180, range.high, range.low, "SHORT")).toBe(false);
+    expect(validEntryFibRelativeToPoi(124, 120, 100, 100, "LONG")).toBe(false);
+  });
+
   it("reports Entry Fib from the actual execution price, not the POI midpoint", () => {
     const range = { high: 200, low: 100, equilibrium: 150 };
     expect(resolveEntryFibReport(125, "LONG", range)).toEqual({
