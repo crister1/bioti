@@ -485,9 +485,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
   // Evaluate SCOB only on the post-POI stream. A pre-POI 3-bar pattern must
   // never qualify as the execution trigger for this setup.
-  const scob = waitingForPoiTap
-    ? { phase: "NONE" as const, reason: "Waiting for POI tap" }
-    : evaluateScob(postPoiCandles, direction, input.formingCandle);
+  const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction, input.formingCandle);
   const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
   // SCOB is an execution trigger, not a substitute for directional structure.
   const scobLtfAligned = latestChoch.valid && latestChoch.direction === direction;
