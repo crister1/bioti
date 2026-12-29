@@ -52,6 +52,8 @@ describe("Pattern Memory authorization", () => {
       trade({ ts: 5, resolvedTs: 15, outcome: "WIN" }),
       trade({ ts: 40, resolvedTs: undefined }),
       trade({ ts: 45, resolvedTs: 60, outcome: "BREAKEVEN" }),
+      trade({ ts: 70, resolvedTs: 65 }),
+      trade({ ts: Number.NaN, resolvedTs: 80 }),
     ], scope);
     expect(evidence.map((item) => [item.ts, item.outcome])).toEqual([[15, "WIN"], [50, "LOSS"]]);
     expect(evidence.every((item) => item.source === "BACKTEST" && item.symbol === "BTCUSDT")).toBe(true);
