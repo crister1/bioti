@@ -302,14 +302,14 @@ export interface Setup2Result {
 }
 
 /**
- * Setup 2 — Engineered Liquidity Reversal.
- * Accepts either the validated HTF protected level or an intact internal engineered-liquidity
- * swing on the same side. A raid must occur after the level formed. The corresponding HTF
- * candle must close back inside the level; a body close through it invalidates that candidate.
- * LTF CHoCH is required downstream before the setup can be authorized.
+ * Setup 2 — Protected-Level Liquidity Reversal.
+ * Only the validated HTF protected level on the trade side is eligible:
+ * protected low for LONG, protected high for SHORT. Internal engineered-liquidity
+ * swings are deliberately excluded. A raid must occur after the protected level formed.
+ * The corresponding HTF candle must reject back inside the level; a body close through
+ * the level invalidates the setup. LTF CHoCH is required downstream.
  *
- * The legacy `zone` argument is retained for API compatibility; Setup 2 is no longer gated
- * by an unrelated/latest OB being closed through.
+ * The legacy `zone` argument is retained for API compatibility.
  */
 export function evaluateSetup2(
   ltf: Candle[],
@@ -318,19 +318,17 @@ export function evaluateSetup2(
   levels: ProtectedLevels,
   direction: Direction,
 ): Setup2Result {
-  const side = direction === "LONG" ? "LOW" : "HIGH";
   const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  const candidates = [
-    ...(protectedCandidate ? [protectedCandidate] : []),
-    ...levels.engineered.filter((level) => level.side === side),
-  ].sort((a, b) => a.index - b.index);
+  // Setup 2 is exclusively a protected-level raid. Never fall back to internal
+  // engineered-liquidity/IDM swings, even when the protected level is unavailable.
+  if (!protectedCandidate) {
+    return { state: "TRACKING", detail: direction === "LONG"
+      ? "waiting for validated protected-low liquidity sweep"
+      : "waiting for validated protected-high liquidity sweep" };
+  }
 
-  if (!candidates.length) return { state: "TRACKING", detail: "no protected or engineered liquidity level" };
-
-  // Evaluate each level independently in chronological order. The first valid rejected raid
-  // is retained; a later body-close-through invalidates only that level, not other candidates.
   let invalidated = false;
-  for (const level of candidates) {
+  for (const level of [protectedCandidate]) {
     let raidExtreme: number | undefined;
     let raidTs: number | undefined;
     for (const c of ltf) {
@@ -364,12 +362,12 @@ export function evaluateSetup2(
     }
     return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
       activationTs: confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price)?.ts,
-      detail: `VALID ENGINEERED-LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
+      detail: `VALID PROTECTED-LEVEL LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 
   return invalidated
     ? { state: "INVALIDATED", detail: "HTF body closed beyond raided liquidity level" }
-    : { state: "TRACKING", detail: "waiting for protected or engineered liquidity sweep" };
+    : { state: "TRACKING", detail: direction === "LONG" ? "waiting for protected-low liquidity sweep" : "waiting for protected-high liquidity sweep" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
