@@ -137,13 +137,11 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
     // Phase 1 — bearish continuation: a confirmed LL pivot whose BODY CLOSE
     // breaks below the prior confirmed swing-low body-close level.
     let llIndex = -1;
-    let priorLowIndex = -1;
     for (let i = lows.length - 1; i > 0; i--) {
       const candidate = lows[i];
       const previous = lows[i - 1];
       if (bodyBreaks(candles[candidate], candles[previous].close, "SHORT")) {
         llIndex = candidate;
-        priorLowIndex = previous;
         break;
       }
     }
@@ -199,13 +197,11 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   // HH body close above prior swing-high body level → confirmed HL →
   // bearish body close below the HL body-close level.
   let hhIndex = -1;
-  let priorHighIndex = -1;
   for (let i = highs.length - 1; i > 0; i--) {
     const candidate = highs[i];
     const previous = highs[i - 1];
     if (bodyBreaks(candles[candidate], candles[previous].close, "LONG")) {
       hhIndex = candidate;
-      priorHighIndex = previous;
       break;
     }
   }
