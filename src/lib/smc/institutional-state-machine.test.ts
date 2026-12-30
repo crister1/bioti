@@ -91,7 +91,7 @@ describe("external dealing-range liquidity", () => {
       { index: 12, price: 115, side: "HIGH" as const },
       { index: 15, price: 118, side: "HIGH" as const },
     ];
-    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 130, 130, 130, 130, 130, 130, 130], 5, 100, "LONG")?.price).toBe(120);
+    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 110, 110, 110, 110, 110, 110, 110], 5, 100, "LONG")?.price).toBe(120);
   });
 
   it("selects the farthest confirmed low beyond a bearish protected high, not the newest low", () => {
@@ -100,11 +100,11 @@ describe("external dealing-range liquidity", () => {
       { index: 12, price: 85, side: "LOW" as const },
       { index: 15, price: 82, side: "LOW" as const },
     ];
-    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 130, 130, 130, 130, 130, 130, 130], 5, 100, "SHORT")?.price).toBe(80);
+    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 90, 90, 90, 90, 90, 90, 90], [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 130, 130, 130, 130, 130, 130, 130], 5, 100, "SHORT")?.price).toBe(80);
   });
 
   it("does not use opposing pivots that formed before the protected swing", () => {
     const pivots = [{ index: 4, price: 120, side: "HIGH" as const }];
-    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 130, 130, 130, 130, 130, 130, 130], 5, 100, "LONG")).toBeUndefined();
+    expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 110, 110, 110, 110, 110, 110, 110], 5, 100, "LONG")).toBeUndefined();
   });
 });
