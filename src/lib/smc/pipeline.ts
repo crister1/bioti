@@ -598,7 +598,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB));
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB, matrix.htf));
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
