@@ -201,7 +201,6 @@ export function evaluateInstitutionalEngine(
     });
   }
 
-  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (obHigh + obLow) / 2;
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
   const stopLoss = direction === "LONG" ? protectedPivot.price - buffer : protectedPivot.price + buffer;
   const tp2 = external.price;
