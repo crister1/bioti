@@ -256,58 +256,49 @@ export function evaluateSetup1(
   direction: Direction,
 ): Setup1Result {
   if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
-  let best: Setup1Result = { state: "TRACKING", detail: "waiting for POI reaction" };
+  const idm = poi.inducementPrice;
+  const availableTs = poi.inducementAvailableTs;
+  if (!Number.isFinite(idm) || !Number.isFinite(availableTs)) {
+    return { state: "TRACKING", detail: "waiting for a confirmed post-BOS IDM on the protective side of the POI" };
+  }
+
+  let best: Setup1Result = {
+    state: "TRACKING",
+    idm,
+    detail: `IDM @ ${idm} confirmed after BOS · awaiting liquidity sweep`,
+  };
   for (const feed of idmFeeds) {
     const c = feed.candles;
-    if (c.length < 10) continue;
-    const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
+    if (c.length < 2) continue;
     const pip = pipSize(c[c.length - 1].close);
-    // Candle feeds are chronological: binary-search the first bar at/after the POI.
-    let startLo = 0;
-    let startHi = c.length;
-    while (startLo < startHi) {
-      const mid = (startLo + startHi) >>> 1;
-      if (c[mid].ts < poi.ob.ts) startLo = mid + 1;
-      else startHi = mid;
-    }
-    const startIdx = startLo;
-    if (startIdx >= c.length) continue;
-    // 1. First touch of the zone boundary after the zone formed.
-    let touch = -1;
-    for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
-      // A directional threshold crossing is not a POI tap: price must trade
-      // inside the actual OB interval, not merely pass its near edge.
-      if (candleOverlapsPoi(c[i], poi)) { touch = i; break; }
-    }
-    if (touch < 0) continue;
-    // Reaction pivot: lowest low (LONG) / highest high (SHORT) of the reaction, confirmed by two
-    // following bars that do not exceed it.
-    let pivotIdx = -1;
-    for (let i = touch; i < c.length - 2; i++) {
-      const ok = direction === "LONG"
-        ? c[i].low <= c[i + 1].low && c[i].low <= c[i + 2].low && (i === touch || c[i].low <= c[i - 1].low)
-        : c[i].high >= c[i + 1].high && c[i].high >= c[i + 2].high && (i === touch || c[i].high >= c[i - 1].high);
-      if (ok) { pivotIdx = i; break; }
-    }
-    if (pivotIdx < 0) { best = { state: "TRACKING", detail: `${feed.tf} reaction forming at POI` }; continue; }
-    const idm = direction === "LONG" ? c[pivotIdx].low : c[pivotIdx].high;
-    // 2. Clean displacement away from the IDM.
-    let disp = -1;
-    for (let i = pivotIdx + 1; i < c.length; i++) {
-      if (direction === "LONG" ? c[i].high - idm >= a : idm - c[i].low >= a) { disp = i; break; }
-    }
-    if (disp < 0) { best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · awaiting displacement` }; continue; }
-    // 3. Return, strict ≥0.1-pip sweep of the IDM, and a tap into the parent block body.
-    for (let i = disp + 1; i < c.length; i++) {
-      const k = c[i];
-      const wick = direction === "LONG" ? k.low : k.high;
-      if (!idmSwept(idm, wick, direction, pip)) continue;
-      const tapsBody = candleOverlapsPoi(k, poi);
-      if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts + timeframeDurationMs(feed.tf), detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+    let sweepIndex = -1;
+    for (let i = 0; i < c.length; i++) {
+      // Do not use an IDM until both right-hand pivot-confirmation candles close.
+      if (c[i].ts < availableTs!) continue;
+      if (sweepIndex < 0) {
+        const wick = direction === "LONG" ? c[i].low : c[i].high;
+        if (idmSwept(idm!, wick, direction, pip)) {
+          sweepIndex = i;
+          continue;
+        }
+      } else if (i > sweepIndex && candleOverlapsPoi(c[i], poi)) {
+        return {
+          state: "AWAITING_LTF_CONFIRMATION",
+          idm,
+          idmTf: feed.tf,
+          activationTs: c[i].ts + timeframeDurationMs(feed.tf),
+          detail: `${feed.tf} post-BOS IDM ${idm} swept · subsequent primary POI body tap confirmed`,
+        };
       }
     }
-    best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
+    best = {
+      state: "TRACKING",
+      idm,
+      idmTf: feed.tf,
+      detail: sweepIndex >= 0
+        ? `${feed.tf} IDM ${idm} swept · awaiting a subsequent POI tap`
+        : `${feed.tf} IDM ${idm} confirmed · awaiting liquidity sweep`,
+    };
   }
   return best;
 }
