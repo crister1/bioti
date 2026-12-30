@@ -342,7 +342,7 @@ export function evaluateInstitutionalEngine(
   const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
   const tp2 = external.price;
   const tp1 = entry + (tp2 - entry) * 0.5;
-  const risk = Math.abs(entry - stopLoss);
+  const risk = stopLoss != null ? Math.abs(entry - stopLoss) : 0;
   const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
   const reasons: string[] = [];
   if (pd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Entry is not in the required premium/discount array.");
