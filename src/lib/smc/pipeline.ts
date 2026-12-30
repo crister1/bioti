@@ -875,6 +875,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
+    institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
+      ? { high: institutional.obHigh, low: institutional.obLow, mid: (institutional.obHigh + institutional.obLow) / 2, direction, ts: institutional.obTs }
+      : null,
     poiTrack,
     htfPdQualified,
     extremePoiFibPercent,
