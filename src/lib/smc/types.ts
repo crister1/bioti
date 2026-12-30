@@ -54,6 +54,11 @@ export interface POI {
   status: POIStatus;
   label: "Protected Low" | "Protected High" | "Inducement";
   inducementPrice?: number;
+  /** Candle-open time at which the selected post-BOS IDM pivot became confirmed. */
+  inducementAvailableTs?: number;
+  inducementIndex?: number;
+  inducementIsEqual?: boolean;
+  inducementDistanceToPoiPercent?: number;
 }
 
 export interface CHoCHResult {
