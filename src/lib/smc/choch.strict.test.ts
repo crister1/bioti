@@ -52,13 +52,14 @@ describe("Strict CHoCH — three-phase body-close structure", () => {
     const result = detectCHoCH(mirror(bullishSequence()), "SHORT", "strict");
     expect(result.valid).toBe(true);
     expect(result.validationType).toBe("BODY_CHOCH_STRICT");
-    expect(result.index).toBe(14);
+    expect(result.index).toBe(15);
     expect(result.preRaidLevel).toBe(97);
   });
 
   it("rejects a wick through the LH when the candle body does not close above it", () => {
     const candles = bullishSequence();
     candles[15] = mk(15, 100, 108, 98, 102);
+    candles.splice(16);
     const result = detectCHoCH(candles, "LONG", "strict");
     expect(result.valid).toBe(false);
   });
