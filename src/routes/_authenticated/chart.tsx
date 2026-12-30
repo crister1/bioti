@@ -439,7 +439,7 @@ function ChartPage() {
                           <span className="text-muted-foreground">Closest miss distance (% / R)</span>
                           <span className="text-right font-mono">{item.closestMissDistancePct == null ? "—" : `${item.closestMissDistancePct.toFixed(3)}% / ${item.closestMissDistanceR?.toFixed(3) ?? "—"}R`}</span>
                           <span className="text-muted-foreground">Approach side</span>
-                          <span className="text-right font-medium">{item.closestMissApproach.replace("_", " ")}</span>
+                          <span className="text-right font-medium">{typeof item.closestMissApproach === "string" && item.closestMissApproach.length > 0 ? item.closestMissApproach.replaceAll("_", " ") : "N/A"}</span>
                           <span className="text-muted-foreground">Closest approach time</span>
                           <span className="text-right">{item.closestMissTs == null ? "—" : new Date(item.closestMissTs).toLocaleString()}</span>
                           {filled ? (
