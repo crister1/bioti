@@ -341,17 +341,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // the full HTF history on every backtest candle.
   const canonicalSwings = measure("canonicalSwings", () =>
     memoized(input, "canonicalSwings", [views.htf], "confirmed-htf", () => findSwings(views.htf)));
-  const canonicalOpposing = direction === "LONG"
-    ? canonicalSwings.highs
-        .filter((i) => i > (canonicalProtected?.index ?? Infinity))
-        .map((i) => views.htf[i].high)
-        .filter((v) => Number.isFinite(v) && v > (canonicalProtected?.price ?? Infinity))
-        .reduce((a, b) => Math.max(a, b), -Infinity)
-    : canonicalSwings.lows
-        .filter((i) => i > (canonicalProtected?.index ?? Infinity))
-        .map((i) => views.htf[i].low)
-        .filter((v) => Number.isFinite(v) && v < (canonicalProtected?.price ?? -Infinity))
-        .reduce((a, b) => Math.min(a, b), Infinity);
+  const canonicalOpposing = measure("canonicalExternalBoundary", () =>
+    memoized(
+      input,
+      "canonicalExternalBoundary",
+      [views.htf],
+      `${direction}|${canonicalProtected?.index ?? "missing"}|${canonicalProtected?.price ?? "missing"}`,
+      () => direction === "LONG"
+        ? canonicalSwings.highs
+            .filter((i) => i > (canonicalProtected?.index ?? Infinity))
+            .map((i) => views.htf[i].high)
+            .filter((v) => Number.isFinite(v) && v > (canonicalProtected?.price ?? Infinity))
+            .reduce((a, b) => Math.max(a, b), -Infinity)
+        : canonicalSwings.lows
+            .filter((i) => i > (canonicalProtected?.index ?? Infinity))
+            .map((i) => views.htf[i].low)
+            .filter((v) => Number.isFinite(v) && v < (canonicalProtected?.price ?? -Infinity))
+            .reduce((a, b) => Math.min(a, b), Infinity),
+    ),
+  );
   const canonicalRange = canonicalProtected && Number.isFinite(canonicalOpposing)
     ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
     : undefined;
