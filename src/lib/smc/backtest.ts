@@ -9,15 +9,17 @@ export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 /**
  * Stable identity for one originating POI. Confirmation method (CHoCH/SCOB) is
  * deliberately excluded: both confirmations of the same POI belong to one setup.
- * Full numeric boundaries are retained so nearby, distinct zones never collide.
+ * The originating OB candle timestamp is the stable POI identity. Bounds can
+ * drift slightly between recalculations as the available HTF history expands;
+ * including them would allow the same originating POI to be traded twice.
  */
 export function backtestPoiIdentity(
   direction: "LONG" | "SHORT",
   poiTs: number,
-  poiHigh: number,
-  poiLow: number,
+  _poiHigh: number,
+  _poiLow: number,
 ): string {
-  return [direction, poiTs, poiHigh, poiLow].join("|");
+  return [direction, poiTs].join("|");
 }
 
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
@@ -538,8 +540,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   const pipelineCache = createPipelineOptimizationCache();
   const loopStarted = clock();
 
-  // Each candle advances every pending order and every open position independently.
-  // There is no one-position lock, no pending-order expiry, and no holding-time expiry.
+  // Each candle advances the single active pending order or open position.
+  // A new setup is not evaluated while an earlier order or position is active.
   for (let i = window ?? 1; i < candles.length - 1; i += step) {
     const candle = candles[i];
     if (profiling) profile.loopIterations++;
@@ -622,6 +624,13 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // When native provider feeds were supplied, wait for their first closed bars
     // rather than silently synthesizing MTF/HTF candles from the LTF stream.
     if ((opts.mtfCandles && !closedMtf?.length) || (opts.htfCandles && !closedHtf?.length)) continue;
+
+    // Enforce the UI's one-position-at-a-time execution contract. This also
+    // prevents stacking duplicate pending limits while an earlier POI is live.
+    if (pending.length > 0 || positions.length > 0) {
+      if (profiling) profile.busySkips++;
+      continue;
+    }
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
