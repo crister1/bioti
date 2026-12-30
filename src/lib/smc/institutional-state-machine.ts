@@ -11,6 +11,7 @@ export interface InstitutionalEngineResult {
   premiumDiscount: "DISCOUNT" | "PREMIUM" | "EQUILIBRIUM" | "UNAVAILABLE";
   obHigh: number | null;
   obLow: number | null;
+  obTs: number | null;
   idmLevel: number | null;
   idmSwept: boolean;
   obTapped: boolean;
@@ -252,7 +253,7 @@ export function evaluateInstitutionalEngine(
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
-    premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, idmLevel: null,
+    premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
     idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
@@ -434,7 +435,7 @@ export function evaluateInstitutionalEngine(
   const validStructure = true;
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
-    equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
+    equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
