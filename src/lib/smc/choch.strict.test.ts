@@ -22,12 +22,12 @@ const bullishSequence = (): Candle[] => [
   mk(11, 104, 105, 95, 103), // confirmed LH, lower wick high and lower body close
   mk(12, 102, 103, 96, 101),
   mk(13, 101, 104, 97, 102),
-  mk(14, 104, 108, 102, 106), // bullish body close above LH body level
-  mk(15, 106, 110.5, 104, 109),
-  mk(16, 109, 109.5, 105, 108),
-  mk(17, 108, 108.5, 106, 107),
-  mk(18, 107, 109, 107, 108),
-  mk(19, 108, 110, 108, 109),
+  mk(14, 88, 90, 82, 84), // bearish body close below the LL swing low
+  mk(15, 100, 108, 98, 106), // bullish body close above the LH body level
+  mk(16, 106, 110.5, 104, 109),
+  mk(17, 109, 109.5, 105, 108),
+  mk(18, 108, 108.5, 106, 107),
+  mk(19, 107, 109, 107, 108),
 ];
 
 const mirror = (candles: Candle[]): Candle[] => candles.map((c) => ({
@@ -44,7 +44,7 @@ describe("Strict CHoCH — three-phase body-close structure", () => {
     const result = detectCHoCH(bullishSequence(), "LONG", "strict");
     expect(result.valid).toBe(true);
     expect(result.validationType).toBe("BODY_CHOCH_STRICT");
-    expect(result.index).toBe(14);
+    expect(result.index).toBe(15);
     expect(result.preRaidLevel).toBe(103);
   });
 
@@ -58,7 +58,7 @@ describe("Strict CHoCH — three-phase body-close structure", () => {
 
   it("rejects a wick through the LH when the candle body does not close above it", () => {
     const candles = bullishSequence();
-    candles[14] = mk(14, 104, 108, 102, 102);
+    candles[15] = mk(15, 100, 108, 98, 102);
     const result = detectCHoCH(candles, "LONG", "strict");
     expect(result.valid).toBe(false);
   });
