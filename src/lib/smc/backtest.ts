@@ -1,5 +1,6 @@
 import type { Candle, ConfluenceModule, Mode, Timeframe, TimeframeMatrix } from "./types";
-import { timeframeDurationMs } from "./matrix";
+import { barInterval, closedLtfCandleCutoff, closedUpTo, timeframeDurationMs } from "./matrix";
+export { barInterval, closedLtfCandleCutoff, closedUpTo } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 import { buildPatternOutcomes, type PatternOutcome, type PatternScope } from "./pattern-memory";
@@ -268,51 +269,6 @@ export interface BacktestOptions {
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
   profile?: boolean;
-}
-
-/** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
-const intervalCache = new WeakMap<Candle[], number>();
-
-/** Close boundary of a known-closed LTF candle; its ts is the bar OPEN. */
-export function closedLtfCandleCutoff(candle: Candle, timeframe: Timeframe): number {
-  return candle.ts + timeframeDurationMs(timeframe);
-}
-
-export function barInterval(candles: Candle[], timeframe?: Timeframe): number {
-  const cached = intervalCache.get(candles);
-  if (cached !== undefined) return cached;
-  const fallback = timeframe ? timeframeDurationMs(timeframe) : 0;
-  // One or two bars cannot establish a median interval. Use the known provider
-  // timeframe when available so a still-forming final bar is never treated as closed.
-  if (candles.length < 3) return fallback;
-  const diffs: number[] = [];
-  for (let i = 1; i < Math.min(candles.length, 50); i++) diffs.push(candles[i].ts - candles[i - 1].ts);
-  diffs.sort((a, b) => a - b);
-  const measured = diffs[diffs.length >> 1] ?? 0;
-  if (measured > 0) {
-    intervalCache.set(candles, measured);
-    return measured;
-  }
-  return fallback;
-}
-
-/**
- * Higher-timeframe candles that had fully CLOSED at `cutoff`.
- * Timestamp-only filtering leaked the still-forming bar (a 1D bar opened this morning) into
- * the historical bias — that is look-ahead. Binary search keeps this O(log n) per step.
- */
-export function closedUpTo(candles: Candle[] | undefined, cutoff: number, timeframe?: Timeframe): Candle[] | undefined {
-  if (!candles?.length) return undefined;
-  const interval = barInterval(candles, timeframe);
-  let lo = 0;
-  let hi = candles.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    // A bar is usable only once its close time (open + interval) is at or before the cutoff.
-    if (candles[mid].ts + interval <= cutoff + 1) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo > 0 ? candles.slice(0, lo) : undefined;
 }
 
 /**
