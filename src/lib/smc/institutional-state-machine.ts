@@ -1,4 +1,5 @@
-import type { Candle, Direction } from "./types";
+import type { Candle, Direction, Timeframe } from "./types";
+import { timeframeDurationMs } from "./matrix";
 
 export interface InstitutionalEngineResult {
   validStructure: boolean;
@@ -53,6 +54,7 @@ export function evaluateInstitutionalEngine(
   ltf: Candle[],
   direction: Direction,
   entryHint?: number,
+  htfTimeframe: Timeframe = "1H",
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -144,7 +146,7 @@ export function evaluateInstitutionalEngine(
   if (invalidated) return fail("The primary order block was invalidated by a candle-body close.");
 
   const equilibrium = protectedPivot.price + 0.5 * (external.price - protectedPivot.price);
-  const price = ltf[ltf.length - 1].close;
+  // Classify the proposed execution price, not the latest market close. The pipeline\n  // reports current-price PD separately; authorization must match the actual entry.\n  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (obHigh + obLow) / 2;\n  const price = entry;
   const pd = direction === "LONG"
     ? price < equilibrium ? "DISCOUNT" : price > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
     : price > equilibrium ? "PREMIUM" : price < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
@@ -159,12 +161,12 @@ export function evaluateInstitutionalEngine(
   const idmLevel = internal?.price ?? null;
   // A pivot is not knowable until its two right-hand confirmation candles have closed.
   // Do not allow an LTF sweep or OB tap that predates that confirmation timestamp.
-  const idmAvailableTs = internal ? htf[Math.min(htf.length - 1, internal.index + 2)].ts : Infinity;
+  const idmAvailableTs = internal\n    ? htf[internal.index + 2].ts + timeframeDurationMs(htfTimeframe)\n    : Infinity;
   let tapIndex = -1;
   let sweepIndex = -1;
   if (idmLevel != null) {
     for (let i = 0; i < ltf.length; i++) {
-      if (ltf[i].ts <= idmAvailableTs) continue;
+      // LTF timestamps are bar-open times. The bar opening exactly when the\n      // second right-hand HTF confirmation candle closes is the first eligible bar.\n      if (ltf[i].ts < idmAvailableTs) continue;
       if (sweepIndex < 0 && (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel)) {
         sweepIndex = i;
         continue;
