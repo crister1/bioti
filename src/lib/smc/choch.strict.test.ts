@@ -60,8 +60,8 @@ describe("Strict CHoCH — three-phase body-close structure", () => {
 
   it("does not count a break during the two candles needed to confirm the LH pivot", () => {
     const candles = bullishSequence();
-    candles[12] = mk(12, 102, 103, 96, 104);
-    candles[13] = mk(13, 101, 104, 97, 104.5);
+    candles[12] = mk(12, 102, 104.5, 96, 104);
+    candles[13] = mk(13, 102, 104.8, 97, 104.5);
     candles[14] = mk(14, 104.5, 105, 101, 102);
     const result = detectCHoCH(candles, "LONG", "strict");
     expect(result.valid).toBe(false);
