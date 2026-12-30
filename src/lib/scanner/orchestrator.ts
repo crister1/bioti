@@ -5,7 +5,11 @@
  * batch (or the universe) to finish. Existing engine logic (matrices, modes, backtester,
  * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
-import { ALL_MATRICES, closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES } from "@/lib/smc/matrix";
+import { closedUpTo } from "@/lib/smc/backtest";
+import { loadBtcCandles, needsBtcFilter } from "@/lib/smc/btc-context";
+import { processSMCStream } from "@/lib/smc/pipeline";
+import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
