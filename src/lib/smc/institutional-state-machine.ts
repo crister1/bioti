@@ -37,7 +37,9 @@ export function findFirstConfirmedBreakIndex(
   suffixMinClose: number[],
   suffixMaxClose: number[],
 ): number {
-  for (let j = candidateIndex + 1; j < candles.length; j++) {
+  // A 2-right pivot is only confirmed after candidateIndex + 2 closes.
+  // The first candle that can confirm BOS without same-bar ordering ambiguity is +3.
+  for (let j = candidateIndex + 3; j < candles.length; j++) {
     const close = candles[j].close;
     const originViolated = direction === "LONG" ? close < protectedPrice : close > protectedPrice;
     if (originViolated) return -1;
@@ -144,7 +146,9 @@ export function evaluateInstitutionalEngine(
     let breakPivot: Pivot | undefined;
     for (let k = opposing.length - 1; k >= 0; k--) {
       const p = opposing[k];
-      if (p.index < candidate.index && p.index > previousPool.index) {
+      // The opposing break level must already have been confirmed before the
+      // candidate sweep begins; its two right-hand bars cannot overlap the sweep.
+      if (p.index + 2 < candidate.index && p.index > previousPool.index) {
         breakPivot = p;
         break;
       }
