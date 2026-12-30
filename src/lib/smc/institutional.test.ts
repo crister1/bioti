@@ -1,18 +1,18 @@
 // Bióti institutional upgrade — behavioural tests (no copy/styling assertions).
 import { describe, expect, it } from "vitest";
-import type { Candle, Direction, POI } from "./types";
+import type { Candle, Direction } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes } from "./matrix";
 import {
-  candleOverlapsPoi, evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  evaluateScob, estimatedSpread, idmSwept, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
-import { backtestPoiIdentity, runBacktest } from "./backtest";
+import { runBacktest } from "./backtest";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
 describe("Model 1 + Matrix D hierarchy", () => {
   it("matches the four institutional matrices", () => {
     expect(ALL_MATRICES.map((m) => `${m.ltf}/${m.mtf}/${m.htf}`)).toEqual([
-      "M5/M15/M30", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
+      "M1/M5/M15", "M5/M15/1H", "M15/1H/4H", "M15/4H/1D",
     ]);
   });
   it("routes IDM scans per POI track", () => {
@@ -52,51 +52,6 @@ describe("Protected High/Low validation", () => {
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
-  });
-  it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
-    const c: Candle[] = [
-      mk(0, 105, 108, 103, 106),
-      mk(1, 106, 109, 102, 104),
-      mk(2, 103, 105, 100, 102), // prior low pivot
-      mk(3, 102, 108, 101, 106),
-      mk(4, 106, 115, 104, 112),
-      mk(5, 112, 120, 105, 115), // older high: BOS below 100 follows
-      mk(6, 110, 116, 103, 108),
-      mk(7, 100, 104, 95, 99),   // first bearish BOS + later low pivot
-      mk(8, 99, 105, 98, 101),
-      mk(9, 101, 106, 97, 100),
-      mk(10, 100, 110, 98, 105), // more recent high: no prior-high sweep
-      mk(11, 104, 108, 96, 99),
-      mk(12, 98, 100, 90, 94),   // second bearish BOS below 95
-      mk(13, 94, 99, 92, 96),
-      mk(14, 96, 98, 93, 95),
-    ];
-    const lv = validateProtectedLevels(c);
-    expect(lv.protectedHigh?.price).toBe(110);
-    expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
-  });
-});
-
-
-describe("Actual POI tap geometry", () => {
-  const poi: POI = {
-    ob: { high: 102, low: 100, mid: 101, direction: "SHORT", ts: 10 },
-    status: "VALID_PROTECTED",
-    label: "Protected High",
-  };
-  it("rejects a one-sided threshold crossing that never trades inside the OB", () => {
-    expect(candleOverlapsPoi(mk(11, 105, 106, 103, 104), poi)).toBe(false);
-    expect(candleOverlapsPoi(mk(12, 98, 99, 97, 98.5), poi)).toBe(false);
-  });
-  it("accepts a wick that actually overlaps the OB interval", () => {
-    expect(candleOverlapsPoi(mk(13, 104, 105, 101.5, 103), poi)).toBe(true);
-    expect(candleOverlapsPoi(mk(14, 99, 100.5, 98, 100), poi)).toBe(true);
-  });
-  it("rejects malformed POI and candle ranges", () => {
-    expect(candleOverlapsPoi(mk(15, 100, 99, 101, 100), poi)).toBe(false);
-    expect(candleOverlapsPoi(mk(16, 100, 101, 99, 100), {
-      ...poi, ob: { ...poi.ob, high: 99, low: 100 },
-    })).toBe(false);
   });
 });
 
@@ -139,21 +94,6 @@ describe("Timeframe-adaptive risk routing", () => {
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
-  });
-});
-
-describe("Backtest POI identity / duplicate protection", () => {
-  it("treats CHoCH and SCOB confirmations from the same POI as one originating setup", () => {
-    const chochPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    const scobPoi = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(scobPoi).toBe(chochPoi);
-  });
-
-  it("keeps different POIs and opposite directions distinct", () => {
-    const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
   });
 });
 

@@ -1,7 +1,8 @@
-import type { Candle, ConfluenceModule, Mode, TimeframeMatrix } from "./types";
+import type { Candle, ConfluenceModule, Mode, Timeframe, TimeframeMatrix } from "./types";
+import { timeframeDurationMs } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
-import { assessPattern, buildPatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "./pattern-memory";
+import { buildPatternOutcomes, type PatternOutcome, type PatternScope } from "./pattern-memory";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -214,9 +215,9 @@ export interface BacktestResult {
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
   filteredSetups: number;
-  /** Setups rejected because historical backtest evidence did not approve their pattern. */
+  /** Always zero: Pattern Memory is not an execution filter. */
   patternMemoryRejected: number;
-  /** Resolved baseline BACKTEST evidence produced by the causal first pass. */
+  /** Resolved BACKTEST evidence produced after the Core SMC replay completes. */
   patternMemoryEvidence?: PatternOutcome[];
   /** Qualified setups whose OB limit entry was never traded through. */
   noFillSetups: number;
@@ -253,25 +254,32 @@ export interface BacktestOptions {
   assetType?: string;
   /** Collect non-invasive runtime/call-count diagnostics for forensic profiling. */
   profile?: boolean;
-  /** Run a causal two-pass replay; only matching, prior resolved BACKTEST outcomes can authorize. */
-  patternMemoryGate?: boolean;
-  /** Optional pre-existing BACKTEST evidence for this exact symbol/matrix/mode scope. */
-  patternMemoryOutcomes?: PatternOutcome[];
 }
 
 /** Median bar interval of a series, used to know when a higher-timeframe bar has CLOSED. */
 const intervalCache = new WeakMap<Candle[], number>();
 
-export function barInterval(candles: Candle[]): number {
+/** Close boundary of a known-closed LTF candle; its ts is the bar OPEN. */
+export function closedLtfCandleCutoff(candle: Candle, timeframe: Timeframe): number {
+  return candle.ts + timeframeDurationMs(timeframe);
+}
+
+export function barInterval(candles: Candle[], timeframe?: Timeframe): number {
   const cached = intervalCache.get(candles);
   if (cached !== undefined) return cached;
-  if (candles.length < 3) return 0;
+  const fallback = timeframe ? timeframeDurationMs(timeframe) : 0;
+  // One or two bars cannot establish a median interval. Use the known provider
+  // timeframe when available so a still-forming final bar is never treated as closed.
+  if (candles.length < 3) return fallback;
   const diffs: number[] = [];
   for (let i = 1; i < Math.min(candles.length, 50); i++) diffs.push(candles[i].ts - candles[i - 1].ts);
   diffs.sort((a, b) => a - b);
-  const interval = diffs[diffs.length >> 1] ?? 0;
-  intervalCache.set(candles, interval);
-  return interval;
+  const measured = diffs[diffs.length >> 1] ?? 0;
+  if (measured > 0) {
+    intervalCache.set(candles, measured);
+    return measured;
+  }
+  return fallback;
 }
 
 /**
@@ -279,9 +287,9 @@ export function barInterval(candles: Candle[]): number {
  * Timestamp-only filtering leaked the still-forming bar (a 1D bar opened this morning) into
  * the historical bias — that is look-ahead. Binary search keeps this O(log n) per step.
  */
-export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candle[] | undefined {
+export function closedUpTo(candles: Candle[] | undefined, cutoff: number, timeframe?: Timeframe): Candle[] | undefined {
   if (!candles?.length) return undefined;
-  const interval = barInterval(candles);
+  const interval = barInterval(candles, timeframe);
   let lo = 0;
   let hi = candles.length;
   while (lo < hi) {
@@ -299,8 +307,8 @@ export function closedUpTo(candles: Candle[] | undefined, cutoff: number): Candl
  * only newly closed provider candles and reuses the same prefix array between evaluations.
  * The returned prefix is read-only by convention; pipeline helpers must not mutate inputs.
  */
-export function createClosedFeedCursor(candles: Candle[]) {
-  const interval = barInterval(candles);
+export function createClosedFeedCursor(candles: Candle[], timeframe?: Timeframe) {
+  const interval = barInterval(candles, timeframe);
   const prefix: Candle[] = [];
   let next = 0;
   let lastCutoff = Number.NEGATIVE_INFINITY;
@@ -409,7 +417,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     fillCandlesScanned: 0, tradeCandlesScanned: 0, closedUpToCalls: 0, closedFeedCandlesReturned: 0,
     pipelineStageMs: {}, pipelineStageCalls: {}, pipelineCacheHits: 0, pipelineCacheMisses: 0,
   };
-  const candles = closedUpTo(opts.candles, Date.now()) ?? opts.candles;
+  const candles = closedUpTo(opts.candles, Date.now(), matrix.ltf) ?? [];
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
@@ -506,10 +514,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   };
 
   const closedFeedCursors = new WeakMap<Candle[], (cutoff: number) => Candle[] | undefined>();
-  const closeAtCutoff = (feed: Candle[] | undefined, cutoff: number) => {
+  const closeAtCutoff = (feed: Candle[] | undefined, cutoff: number, timeframe: Timeframe) => {
     if (!feed?.length) return undefined;
     let cursor = closedFeedCursors.get(feed);
-    if (!cursor) { cursor = createClosedFeedCursor(feed); closedFeedCursors.set(feed, cursor); }
+    if (!cursor) { cursor = createClosedFeedCursor(feed, timeframe); closedFeedCursors.set(feed, cursor); }
     if (profiling) profile.closedUpToCalls++;
     const started = clock();
     const closed = cursor(cutoff);
@@ -602,22 +610,27 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.totalLtfCandlesEvaluated += slice.length;
       profile.maxLtfWindow = Math.max(profile.maxLtfWindow, slice.length);
     }
-    const cutoff = slice[slice.length - 1].ts;
+    const cutoff = closedLtfCandleCutoff(slice[slice.length - 1], matrix.ltf);
+    const closedMtf = closeAtCutoff(opts.mtfCandles, cutoff, matrix.mtf);
+    const closedHtf = closeAtCutoff(opts.htfCandles, cutoff, matrix.htf);
+    // When native provider feeds were supplied, wait for their first closed bars
+    // rather than silently synthesizing MTF/HTF candles from the LTF stream.
+    if ((opts.mtfCandles && !closedMtf?.length) || (opts.htfCandles && !closedHtf?.length)) continue;
     scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
       symbol, matrix, mode, ltfCandles: slice,
-      mtfCandles: closeAtCutoff(opts.mtfCandles, cutoff),
-      htfCandles: closeAtCutoff(opts.htfCandles, cutoff),
+      mtfCandles: closedMtf,
+      htfCandles: closedHtf,
       btc: opts.btc ? (() => {
-        const macro = closeAtCutoff(opts.btc!.macro, cutoff);
-        const inter = closeAtCutoff(opts.btc!.inter, cutoff);
-        const micro = closeAtCutoff(opts.btc!.micro, cutoff);
+        const macro = closeAtCutoff(opts.btc!.macro, cutoff, matrix.htf);
+        const inter = closeAtCutoff(opts.btc!.inter, cutoff, matrix.mtf);
+        const micro = closeAtCutoff(opts.btc!.micro, cutoff, matrix.ltf);
         return macro?.length && micro?.length
           ? { macro, inter: inter ?? [], micro } : undefined;
       })() : undefined,
-      requirePoiReach: true, assetType: opts.assetType,
+      assetType: opts.assetType,
       profileDiagnostics: profiling ? { stageMs: profile.pipelineStageMs, stageCalls: profile.pipelineStageCalls } : undefined,
       optimizationCache: pipelineCache,
     });
@@ -667,12 +680,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
     };
-    if (opts.patternMemoryGate) {
-      const scope: PatternScope = { symbol, matrix: matrix.name, mode: mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
-      const signature: PatternSignature = { direction: setup.direction, setupModel: setup.setupModel, poiType: setup.poiType, ltfConfirmation: setup.ltfConfirmation, entryPdZone: setup.entryPdZone, htfPdQualified: setup.htfPdQualified };
-      const assessment = assessPattern(signature, opts.patternMemoryOutcomes ?? [], setup.createdAt, scope);
-      if (assessment.decision !== "APPROVED") { patternMemoryRejected++; filtered++; continue; }
-    }
+    // Pattern Memory is deliberately absent from setup authorization and execution.
+    // Every setup accepted by Core SMC proceeds through the normal fill/outcome rules.
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
     const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
@@ -755,16 +764,19 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
 }
 
 
-/** Causal two-pass Pattern Memory replay; only prior resolved same-scope backtest trades authorize. */
+/**
+ * Run the Core SMC backtester exactly once, then derive Pattern Memory evidence
+ * from its resolved trades. Historical evidence is learning data only: it never
+ * gates, rewrites, or replays setup execution.
+ */
 export function runBacktest(opts: BacktestOptions): BacktestResult {
-  if (!opts.patternMemoryGate) return runBacktestPass(opts);
-  const baseline = runBacktestPass({ ...opts, patternMemoryGate: false, patternMemoryOutcomes: undefined });
-  const scope: PatternScope = { symbol: opts.symbol, matrix: opts.matrix.name, mode: opts.mode === "strict" ? "strict" : "frequency", source: "BACKTEST" };
-  const outcomes = [
-    ...(opts.patternMemoryOutcomes ?? []).filter((outcome) => outcome.source === "BACKTEST"),
-    ...buildPatternOutcomes(baseline.trades, scope),
-  ];
-  const gated = runBacktestPass({ ...opts, patternMemoryOutcomes: outcomes });
-  return { ...gated, patternMemoryEvidence: outcomes };
-
+  const result = runBacktestPass(opts);
+  const scope: PatternScope = {
+    symbol: opts.symbol,
+    matrix: opts.matrix.name,
+    mode: opts.mode === "strict" ? "strict" : "frequency",
+    source: "BACKTEST",
+  };
+  const evidence = buildPatternOutcomes(result.trades, scope);
+  return { ...result, patternMemoryRejected: 0, patternMemoryEvidence: evidence };
 }

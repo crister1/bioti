@@ -30,7 +30,7 @@ export function idmSwept(pivot: number, wickExtreme: number, direction: Directio
 // Protected High / Protected Low validation
 // ---------------------------------------------------------------------------------------
 
-export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "SECONDARY_PROTECTED_LOW" | "SECONDARY_PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
+export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
 export interface StructuralLevel {
   price: number;
   index: number;
@@ -55,9 +55,9 @@ export interface ProtectedLevels {
  *  2. Entry origin: the swing's wick tip.
  *  3. Displacement: a later candle BODY CLOSE beyond the nearest prior opposite swing (BOS),
  *     before the origin is violated.
- *  4. Swept+BOS → strong PROTECTED_*. If no strong candidate remains intact, the most recent
- *     intact BOS-origin swing is retained as SECONDARY_PROTECTED_*; it is not promoted to the
- *     same confidence class as a swept+BOS level. Non-BOS swings remain ENGINEERED_LIQUIDITY.
+ *  4. Swept+BOS → PROTECTED_*. Ordered candidate retention: if the latest protected level is
+ *     closed through, fall back to the previous intact one, then to the external dealing-range
+ *     anchor (the most extreme BOS-origin swing still intact). Everything else is ENGINEERED_LIQUIDITY.
  */
 const REJECT_BARS = 3;
 export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
@@ -66,64 +66,23 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const { highs, lows } = findSwings(candles);
   const pip = pipSize(candles[candles.length - 1].close);
   const tol = 0.1 * pip;
-  // Binary-search the previous opposite swing instead of rescanning the pivot list.
   const prevBefore = (arr: number[], idx: number) => {
-    let lo = 0;
-    let hi = arr.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (arr[mid] < idx) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo > 0 ? arr[lo - 1] : -1;
+    let r = -1;
+    for (const i of arr) { if (i < idx) r = i; else break; }
+    return r;
   };
-
-  // Suffix extrema make the "was this protected level closed through?" check O(1).
-  const suffixMinClose = new Float64Array(candles.length + 1);
-  const suffixMaxClose = new Float64Array(candles.length + 1);
-  suffixMinClose[candles.length] = Infinity;
-  suffixMaxClose[candles.length] = -Infinity;
-  for (let i = candles.length - 1; i >= 0; i--) {
-    suffixMinClose[i] = Math.min(candles[i].close, suffixMinClose[i + 1]);
-    suffixMaxClose[i] = Math.max(candles[i].close, suffixMaxClose[i + 1]);
-  }
 
   const evalSide = (side: "LOW" | "HIGH") => {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
     const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
-
-    // Segment-tree range extrema answer whether any candle swept a prior pool in O(log n),
-    // replacing the old full candle scan inside every (prior pivot, current pivot) pair.
-    const size = 1 << Math.ceil(Math.log2(candles.length));
-    const tree = new Float64Array(size * 2);
-    const isLow = side === "LOW";
-    tree.fill(isLow ? Infinity : -Infinity);
-    for (let i = 0; i < candles.length; i++) tree[size + i] = ext(candles[i]);
-    for (let i = size - 1; i > 0; i--) {
-      tree[i] = isLow ? Math.min(tree[i * 2], tree[i * 2 + 1]) : Math.max(tree[i * 2], tree[i * 2 + 1]);
-    }
-    const rangeExtreme = (from: number, to: number): number => {
-      let left = from + size;
-      let right = to + size;
-      let result = isLow ? Infinity : -Infinity;
-      while (left < right) {
-        if (left & 1) {
-          result = isLow ? Math.min(result, tree[left]) : Math.max(result, tree[left]);
-          left++;
-        }
-        if (right & 1) {
-          --right;
-          result = isLow ? Math.min(result, tree[right]) : Math.max(result, tree[right]);
-        }
-        left >>= 1;
-        right >>= 1;
+    const closedThrough = (from: number, price: number) => {
+      for (let j = from; j < candles.length; j++) {
+        if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
       }
-      return result;
+      return false;
     };
-    const closedThrough = (from: number, price: number) =>
-      isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
     for (const pi of pivots) {
@@ -134,8 +93,9 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
         if (!beyond(tip, pool)) continue;
-        const priorExtreme = rangeExtreme(qi + 1, pi);
-        if (beyond(priorExtreme, pool)) continue;
+        let alreadyTaken = false;
+        for (let k = qi + 1; k < pi; k++) if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
+        if (alreadyTaken) continue;
         // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
@@ -162,21 +122,15 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
     }
-    // 4. Retention: latest intact strong level first. If none survives, retain the most recent
-    // intact BOS-origin swing as a secondary structural level. Do not resurrect the most
-    // extreme historical swing: recency is the fallback tie-break, not price extremity.
+    // 4. Retention: latest intact protected level, else external BOS-origin anchor.
     for (let i = protectedC.length - 1; i >= 0; i--) {
       if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
     }
     const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
     if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (b.index > a.index ? b : a));
+    const anchor = intact.reduce((a, b) => (side === "LOW" ? (b.price < a.price ? b : a) : (b.price > a.price ? b : a)));
     out.engineered = out.engineered.filter((e) => e !== anchor);
-    return {
-      ...anchor,
-      tag: side === "LOW" ? "SECONDARY_PROTECTED_LOW" : "SECONDARY_PROTECTED_HIGH",
-      idmTarget: false,
-    } as StructuralLevel;
+    return { ...anchor, tag: side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH", idmTarget: false } as StructuralLevel;
   };
 
   out.protectedLow = evalSide("LOW");
@@ -206,19 +160,10 @@ export function pushedThrough(candles: Candle[], high: number, low: number, dire
   return false;
 }
 
-/** True only when a candle's traded high-low range intersects the actual OB price interval. */
-export function candleOverlapsPoi(candle: Candle, poi: POI): boolean {
-  const { high, low } = poi.ob;
-  return Number.isFinite(high) && Number.isFinite(low) && high > 0 && low > 0 && high >= low &&
-    Number.isFinite(candle.high) && Number.isFinite(candle.low) && candle.high >= candle.low &&
-    candle.high >= low && candle.low <= high;
-}
-
 export interface Setup1Result {
   state: SetupState;
   idm?: number;
   idmTf?: string;
-  activationTs?: number;
   detail: string;
 }
 
@@ -236,28 +181,21 @@ export function evaluateSetup1(
   direction: Direction,
 ): Setup1Result {
   if (poi.status !== "VALID_PROTECTED") return { state: "TRACKING", detail: "no valid POI" };
+  const touchLevel = direction === "LONG"
+    ? Math.max(poi.fvg?.high ?? -Infinity, poi.ob.high)
+    : Math.min(poi.fvg?.low ?? Infinity, poi.ob.low);
   let best: Setup1Result = { state: "TRACKING", detail: "waiting for POI reaction" };
   for (const feed of idmFeeds) {
     const c = feed.candles;
     if (c.length < 10) continue;
     const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
     const pip = pipSize(c[c.length - 1].close);
-    // Candle feeds are chronological: binary-search the first bar at/after the POI.
-    let startLo = 0;
-    let startHi = c.length;
-    while (startLo < startHi) {
-      const mid = (startLo + startHi) >>> 1;
-      if (c[mid].ts < poi.ob.ts) startLo = mid + 1;
-      else startHi = mid;
-    }
-    const startIdx = startLo;
-    if (startIdx >= c.length) continue;
+    const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
+    if (startIdx < 0) continue;
     // 1. First touch of the zone boundary after the zone formed.
     let touch = -1;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
-      // A directional threshold crossing is not a POI tap: price must trade
-      // inside the actual OB interval, not merely pass its near edge.
-      if (candleOverlapsPoi(c[i], poi)) { touch = i; break; }
+      if (direction === "LONG" ? c[i].low <= touchLevel : c[i].high >= touchLevel) { touch = i; break; }
     }
     if (touch < 0) continue;
     // Reaction pivot: lowest low (LONG) / highest high (SHORT) of the reaction, confirmed by two
@@ -282,9 +220,9 @@ export function evaluateSetup1(
       const k = c[i];
       const wick = direction === "LONG" ? k.low : k.high;
       if (!idmSwept(idm, wick, direction, pip)) continue;
-      const tapsBody = candleOverlapsPoi(k, poi);
+      const tapsBody = direction === "LONG" ? k.low <= poi.ob.high : k.high >= poi.ob.low;
       if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
       }
     }
     best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
@@ -294,80 +232,44 @@ export function evaluateSetup1(
 
 export interface Setup2Result {
   state: SetupState;
-  /** Selected protected or engineered-liquidity level that was raided. */
   protectedLevel?: number;
   raidExtreme?: number;
-  activationTs?: number;
   detail: string;
 }
 
 /**
- * Setup 2 — Protected-Level Liquidity Reversal.
- * Only the validated HTF protected level on the trade side is eligible:
- * protected low for LONG, protected high for SHORT. Internal engineered-liquidity
- * swings are deliberately excluded. A raid must occur after the protected level formed.
- * The corresponding HTF candle must reject back inside the level; a body close through
- * the level invalidates the setup. LTF CHoCH is required downstream.
- *
- * The legacy `zone` argument is retained for API compatibility.
+ * Setup 2 — Liquidity Raid / Failed OB.
+ *  1. Price closes completely through the Extreme OB.
+ *  2. Price extends to test the PROTECTED_LOW / PROTECTED_HIGH.
+ *  3. HTF candle lock: only the matrix HTF CLOSE matters. Wick-only breach with the HTF close
+ *     strictly inside → VALID_LIQUIDITY_RAID → AWAITING_LTF_CHOCH. HTF body close outside →
+ *     INVALIDATED (dealing range reset).
  */
 export function evaluateSetup2(
   ltf: Candle[],
   htf: Candle[],
-  _zone: SMCZone | null,
+  zone: SMCZone | null,
   levels: ProtectedLevels,
   direction: Direction,
 ): Setup2Result {
-  const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
-  // Setup 2 is exclusively a protected-level raid. Never fall back to internal
-  // engineered-liquidity/IDM swings, even when the protected level is unavailable.
-  if (!protectedCandidate) {
-    return { state: "TRACKING", detail: direction === "LONG"
-      ? "waiting for validated protected-low liquidity sweep"
-      : "waiting for validated protected-high liquidity sweep" };
-  }
-
-  let invalidated = false;
-  for (const level of [protectedCandidate]) {
-    let raidExtreme: number | undefined;
-    let raidTs: number | undefined;
-    for (const c of ltf) {
-      if (c.ts <= level.ts) continue;
-      const raided = direction === "LONG" ? c.low < level.price : c.high > level.price;
-      if (!raided) continue;
-      raidTs = c.ts;
-      raidExtreme = direction === "LONG" ? c.low : c.high;
-      // Continue collecting the deepest excursion while the same raid remains unresolved.
-      for (const later of ltf) {
-        if (later.ts <= c.ts) continue;
-        const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
-        if (stillBeyond) raidExtreme = direction === "LONG"
-          ? Math.min(raidExtreme, later.low) : Math.max(raidExtreme, later.high);
-      }
-      break;
+  if (!zone) return { state: "TRACKING", detail: "no extreme OB" };
+  const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
+  if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
+  const breachTs = ltf.find((c) => c.ts > zone.ts && (direction === "LONG" ? c.close < zone.low : c.close > zone.high))?.ts;
+  if (breachTs == null) return { state: "TRACKING", protectedLevel: prot, detail: "extreme OB holding" };
+  let raidExtreme: number | undefined;
+  for (const c of ltf) {
+    if (c.ts < breachTs) continue;
+    if (direction === "LONG" ? c.low <= prot : c.high >= prot) {
+      raidExtreme = raidExtreme == null ? (direction === "LONG" ? c.low : c.high)
+        : direction === "LONG" ? Math.min(raidExtreme, c.low) : Math.max(raidExtreme, c.high);
     }
-    if (raidTs == null || raidExtreme == null) continue;
-
-    const confirmingHtf = htf.filter((c) => c.ts >= raidTs!);
-    const invalid = confirmingHtf.some((c) => direction === "LONG"
-      ? c.close < level.price : c.close > level.price);
-    if (invalid) { invalidated = true; continue; }
-
-    // Require an HTF candle at/after the raid to have closed back on the protected side.
-    const rejected = confirmingHtf.some((c) => direction === "LONG"
-      ? c.close > level.price : c.close < level.price);
-    if (!rejected) {
-      return { state: "VALID_LIQUIDITY_RAID", protectedLevel: level.price, raidExtreme,
-        detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
-    }
-    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
-      activationTs: confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price)?.ts,
-      detail: `VALID PROTECTED-LEVEL LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
-
-  return invalidated
-    ? { state: "INVALIDATED", detail: "HTF body closed beyond raided liquidity level" }
-    : { state: "TRACKING", detail: direction === "LONG" ? "waiting for protected-low liquidity sweep" : "waiting for protected-high liquidity sweep" };
+  if (raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: "OB breached · extending toward protected level" };
+  // HTF candle lock — LTF/MTF body closes during the HTF bar never invalidate.
+  const htfBreak = htf.some((c) => c.ts >= breachTs - 1 && (direction === "LONG" ? c.close < prot : c.close > prot));
+  if (htfBreak) return { state: "INVALIDATED", protectedLevel: prot, raidExtreme, detail: "HTF body closed beyond protected level · dealing range reset" };
+  return { state: "AWAITING_LTF_CHOCH", protectedLevel: prot, raidExtreme, detail: "VALID_LIQUIDITY_RAID · HTF close held inside protected level" };
 }
 
 /** Most recent directional zone INCLUDING mitigated ones (Setup 2 needs the broken OB). */
