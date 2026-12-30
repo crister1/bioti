@@ -438,8 +438,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid
     ? fibLevel(decisionalPoi.ob.mid, extremePdHigh, extremePdLow) * 100
     : null;
-  const extremePoiPdQualified = extremePoiFibPercent != null &&
-    (direction === "LONG" ? extremePoiFibPercent < 50 : extremePoiFibPercent > 50);
+  const extremePoiPdQualified = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid &&
+    validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction);
   const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
     !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
 
