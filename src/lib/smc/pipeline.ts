@@ -567,7 +567,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // SCOB is an independent alternative; it must be directional and post-POI,
   // but does not require a separate CHoCH to be present.
   const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  const ltfTrigger: "CHOCH" | "SCOB" | undefined = chochQualified ? "CHOCH" : scobFired ? "SCOB" : undefined;
+  // Legacy post-POI detectors remain available for execution-OB construction and diagnostics.
+  // Final trade confirmation is assigned from the institutional state machine below.
+  let ltfTrigger: "CHOCH" | "SCOB" | undefined = chochQualified ? "CHOCH" : scobFired ? "SCOB" : undefined;
   const ltfConfirmed = ltfTrigger != null;
 
   // CHoCH pathway: bind the execution OB to a directional zone whose
@@ -624,6 +626,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const institutional = measure("institutionalStateMachine", () =>
     evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB, matrix.htf));
   const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
+  // The institutional engine is the single authority for setup confirmation. The
+  // legacy setup1/setup2 POI path can be unset even after the state machine has
+  // confirmed IDM sweep → primary OB tap → post-tap LTF structure. Do not let
+  // that parallel detector veto an already-authorized institutional setup.
+  ltfTrigger = institutional.authorized ? (institutional.ltfConfirmation ?? undefined) : undefined;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
