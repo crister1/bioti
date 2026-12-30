@@ -12,7 +12,6 @@ import { processSMCStream } from "@/lib/smc/pipeline";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
-import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedRequest } from "./ohlcv-rate-safe";
 
@@ -446,6 +445,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
         phaseTimings.deepHistoryMs += Date.now() - deepHistoryStartedAt;
         const backtestStartedAt = Date.now();
         phaseTimings.backtestCandidates++;
+        const { runBacktestInWorker } = await import("@/lib/smc/backtest-worker-client");
         const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
         savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
