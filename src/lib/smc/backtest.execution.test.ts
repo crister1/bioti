@@ -38,6 +38,10 @@ describe("backtest execution lifecycle", () => {
     expect(resolveClosestMissMetrics("SHORT", 100, 10, 98)).toEqual({ distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE" });
     expect(resolveClosestMissMetrics("LONG", 100, 10, 98).approach).toBe("OPPOSITE_SIDE");
     expect(resolveClosestMissMetrics("SHORT", 100, 10, null).approach).toBe("UNAVAILABLE");
+    // The same captured metrics are used by filled and no-fill trade-report rows.
+    expect(resolveClosestMissMetrics("LONG", 200, 20, 204)).toEqual({
+      distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE",
+    });
   });
 
   it("reports Entry Fib from the actual execution price, not the POI midpoint", () => {
