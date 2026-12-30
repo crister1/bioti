@@ -53,7 +53,7 @@ describe("three-candle displacement FVG", () => {
       candle(1, 10.2, 10.5, 10),
       candle(2, 10.4, 10.8, 10.1),
       candle(3, 10.6, 10.9, 10.2),
-      candle(4, 11.2, 11.5, 10.2),
+      candle(4, 11.2, 11.5, 11),
     ];
     expect(findDisplacementFvgIndex(candles, 3, "LONG")).toBe(4);
   });
