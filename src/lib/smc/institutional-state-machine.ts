@@ -87,7 +87,7 @@ export function evaluateInstitutionalEngine(
       const originViolated = direction === "LONG"
         ? htf[j].close < candidate.price : htf[j].close > candidate.price;
       if (originViolated) break;
-      if (closedBreak) { protectedPivot = candidate; displacementIndex = j; }
+      if (closedBreak && !htf.slice(j + 1).some(c => direction === "LONG" ? c.close < candidate.price : c.close > candidate.price)) { protectedPivot = candidate; displacementIndex = j; }
     }
   }
   if (!protectedPivot || displacementIndex < 0) return fail("No swept swing followed by a confirmed body-close structure break.");
@@ -132,12 +132,19 @@ export function evaluateInstitutionalEngine(
   const internal = idmPivot ?? pivots.find(p => p.index > obIndex && p.side === side &&
     (direction === "LONG" ? p.price > obHigh : p.price < obLow));
   const idmLevel = internal?.price ?? null;
-  const tapIndex = ltf.findIndex(c => c.high >= obLow && c.low <= obHigh);
+  // A pivot is not knowable until its two right-hand confirmation candles have closed.
+  // Do not allow an LTF sweep or OB tap that predates that confirmation timestamp.
+  const idmAvailableTs = internal ? htf[Math.min(htf.length - 1, internal.index + 2)].ts : Infinity;
+  let tapIndex = -1;
   let sweepIndex = -1;
   if (idmLevel != null) {
-    const limit = tapIndex < 0 ? ltf.length : tapIndex;
-    for (let i = 0; i < limit; i++) {
-      if (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel) { sweepIndex = i; break; }
+    for (let i = 0; i < ltf.length; i++) {
+      if (ltf[i].ts <= idmAvailableTs) continue;
+      if (sweepIndex < 0 && (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel)) {
+        sweepIndex = i;
+        continue;
+      }
+      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
     }
   }
   const idmSwept = sweepIndex >= 0;
@@ -149,7 +156,7 @@ export function evaluateInstitutionalEngine(
   if (obTapped) {
     const postTap = ltf.slice(tapIndex + 1);
     const ltfPivots = confirmedPivots(ltf.slice(0, Math.max(0, ltf.length - 0)));
-    const ref = ltfPivots.filter(p => p.side === opposite && p.index <= tapIndex).at(-1);
+    const ref = ltfPivots.filter(p => p.side === opposite && p.index + 2 <= tapIndex).at(-1);
     ltfConfirmed = postTap.some(c => {
       const bodyBreak = ref && (direction === "LONG" ? c.close > ref.price : c.close < ref.price);
       const prior = ltf[ltf.indexOf(c) - 1];
