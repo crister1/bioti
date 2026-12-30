@@ -28,7 +28,11 @@ export function backtestPoiIdentity(
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "UNKNOWN";
 export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE";
 
-/** A usable primary OB must have real positive bounds and a consistent midpoint. */
+/** A usable primary OB must have real positive bounds and a consistent midpoint field. */
+export function institutionalObEntryPrice(ob: OrderBlock, direction: "LONG" | "SHORT"): number {
+  return direction === "LONG" ? ob.high : ob.low;
+}
+
 export function isValidInstitutionalOb(
   ob: OrderBlock | null | undefined,
   direction: "LONG" | "SHORT",
@@ -91,7 +95,7 @@ export interface BacktestTrade {
   /** Candle timestamp at which the trade outcome became resolved. */
   resolvedTs?: number;
   direction: "LONG" | "SHORT";
-  /** Always the order-block mean threshold — the engine never fills anywhere else. */
+  /** Directional primary-OB boundary: LONG at OB High, SHORT at OB Low. */
   entry: number;
   sl: number;
   tp1: number;
@@ -124,7 +128,7 @@ export interface BacktestTrade {
   poiType: "DECISIONAL" | "EXTREME" | "UNKNOWN";
   htfPdQualified: boolean | null;
   extremePoiFibPercent?: number | null;
-  /** Fib position of the actual OB-mean limit entry, captured at setup creation. */
+  /** Fib position of the directional OB-boundary limit entry, captured at setup creation. */
   entryFibPercent: number | null;
   entryPdZone: EntryPdZone;
   entryPdQualified: boolean | null;
@@ -673,11 +677,11 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
       continue;
     }
-    const primaryObMid = (primaryOb.high + primaryOb.low) / 2;
-    const midpointTolerance = Math.max(1e-10, Math.abs(primaryObMid) * 1e-10);
-    if (!Number.isFinite(entry) || Math.abs(entry - primaryObMid) > midpointTolerance) {
+    const primaryObEntry = institutionalObEntryPrice(primaryOb, res.direction);
+    const entryTolerance = Math.max(1e-10, Math.abs(primaryObEntry) * 1e-10);
+    if (!Number.isFinite(entry) || Math.abs(entry - primaryObEntry) > entryTolerance) {
       filtered++;
-      const reason = "Institutional entry does not match the validated primary OB midpoint.";
+      const reason = "Institutional entry does not match the directional primary OB boundary.";
       institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
       institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
       continue;
@@ -699,7 +703,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // res.ltfTrigger is sourced from the institutional state machine and is the
     // authoritative post-tap confirmation; do not re-derive it from legacy detectors.
     const ltfConfirmation = res.ltfTrigger;
-    const poiMidpoint = primaryObMid;
+    const poiMidpoint = (primaryOb.high + primaryOb.low) / 2;
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
     const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);
