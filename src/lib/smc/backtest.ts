@@ -656,10 +656,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    const chochPresent = res.ltfTrigger === "CHOCH" && res.choch.valid;
-    const scobPatternPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
-    const scobPresent = scobPatternPresent && (res.ltfTrigger === "SCOB" || res.ltfTrigger === "CHOCH");
-    const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : "SCOB";
+    // res.ltfTrigger is sourced from the institutional state machine and is the
+    // authoritative post-tap confirmation; do not re-derive it from legacy detectors.
+    const ltfConfirmation = res.ltfTrigger;
     const poiMidpoint = (res.poi.ob.high + res.poi.ob.low) / 2;
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
