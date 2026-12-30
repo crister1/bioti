@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -15,6 +15,31 @@ function suffixExtremes(candles: Candle[]) {
   }
   return { min, max };
 }
+
+
+describe("ordered checklist lifecycle projection", () => {
+  it("keeps the canonical protected sweep separate from the later IDM sweep", () => {
+    const lifecycle = deriveChecklistLifecycle(false, { idmSwept: true, obTapped: true, ltfConfirmed: true });
+    expect(lifecycle.canonicalSweep).toBe(false);
+    expect(lifecycle.idmSweep).toBe(true);
+    expect(lifecycle.primaryObTapped).toBe(true);
+    expect(lifecycle.ltfConfirmed).toBe(true);
+  });
+
+  it("does not allow an OB tap or LTF confirmation to pass before the IDM sweep", () => {
+    const lifecycle = deriveChecklistLifecycle(true, { idmSwept: false, obTapped: true, ltfConfirmed: true });
+    expect(lifecycle.canonicalSweep).toBe(true);
+    expect(lifecycle.idmSweep).toBe(false);
+    expect(lifecycle.primaryObTapped).toBe(false);
+    expect(lifecycle.ltfConfirmed).toBe(false);
+  });
+
+  it("requires the primary OB tap before the LTF confirmation stage can pass", () => {
+    const lifecycle = deriveChecklistLifecycle(true, { idmSwept: true, obTapped: false, ltfConfirmed: true });
+    expect(lifecycle.primaryObTapped).toBe(false);
+    expect(lifecycle.ltfConfirmed).toBe(false);
+  });
+});
 
 describe("institutional displacement chronology", () => {
   it("waits for protected-pivot confirmation, then anchors BOS to the first qualifying close", () => {
