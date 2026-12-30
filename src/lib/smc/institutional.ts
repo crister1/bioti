@@ -278,7 +278,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
 // ---------------------------------------------------------------------------------------
 
 export type POITrack = "DECISIONAL" | "EXTREME";
-export type SetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
+export type SetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "NONE";
 export type SetupState =
   | "AWAITING_LTF_CONFIRMATION"
   | "AWAITING_LTF_CHOCH"
