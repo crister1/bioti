@@ -354,7 +354,8 @@ function ChartPage() {
               </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥35 on a valid POI →{" "}
-                {backtest.filteredSetups} post-qualification filtered → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
+                {backtest.filteredSetups} post-qualification filtered → {backtest.duplicateSetupsSkipped ?? 0} duplicate POI signals suppressed →{" "}
+                {backtest.busySkips ?? 0} skipped while an order/position was active → {backtest.noFillSetups} never filled → {backtest.totalTrades} traded.
               </p>
               <p className="mt-1 text-[10px] text-muted-foreground">
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
