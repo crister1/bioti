@@ -926,7 +926,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     extremePoiPdRange: extremePdRangeValid && extremePd
       ? { high: extremePdHigh, low: extremePdLow, equilibrium: extremePd.state.equilibrium }
       : null,
-    setupModel,
+    // Setup 1 and Setup 2 are paused as authorization models. The institutional state machine is Setup 3 and the sole authorization source.
+    setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
     ltfTrigger,
     scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
