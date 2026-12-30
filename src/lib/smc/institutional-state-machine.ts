@@ -24,6 +24,24 @@ export interface InstitutionalEngineResult {
   reasons: string[];
 }
 
+/**
+ * Canonical checklist lifecycle projection. Each stage is monotonic and depends
+ * on its predecessor; a later-stage flag cannot make an earlier stage pass.
+ */
+export function deriveChecklistLifecycle(
+  canonicalProtectedSweep: boolean,
+  engine: Pick<InstitutionalEngineResult, "idmSwept" | "obTapped" | "ltfConfirmed">,
+): { canonicalSweep: boolean; idmSweep: boolean; primaryObTapped: boolean; ltfConfirmed: boolean } {
+  const idmSweep = engine.idmSwept;
+  const primaryObTapped = idmSweep && engine.obTapped;
+  return {
+    canonicalSweep: canonicalProtectedSweep,
+    idmSweep,
+    primaryObTapped,
+    ltfConfirmed: primaryObTapped && engine.ltfConfirmed,
+  };
+}
+
 interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
 
 /**
