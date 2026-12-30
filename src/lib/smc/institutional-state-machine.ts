@@ -136,7 +136,9 @@ export function evaluateInstitutionalEngine(
     let previousPool: Pivot | undefined;
     for (let k = sweeps.length - 1; k >= 0; k--) {
       const p = sweeps[k];
-      if (p.index < candidate.index && (direction === "LONG"
+      // The raided reference pool must itself have been confirmed before
+      // the candidate swing forms; otherwise the sweep is not knowable in real time.
+      if (p.index + 2 < candidate.index && (direction === "LONG"
         ? candidate.price < p.price : candidate.price > p.price)) {
         previousPool = p;
         break;
