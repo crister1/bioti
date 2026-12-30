@@ -6,7 +6,7 @@
  * independent Core SMC 35/35 gate) is consumed as-is and never modified here.
  */
 import { ALL_MATRICES } from "@/lib/smc/matrix";
-import { closedUpTo } from "@/lib/smc/backtest";
+import { closedUpTo } from "@/lib/smc/matrix";
 import { loadBtcCandles, needsBtcFilter } from "@/lib/smc/btc-context";
 import { processSMCStream } from "@/lib/smc/pipeline";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
