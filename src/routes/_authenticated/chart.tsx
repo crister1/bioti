@@ -400,16 +400,6 @@ function ChartPage() {
                           <span className="text-muted-foreground">{new Date(reportTs).toLocaleString()}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                          <span className="text-muted-foreground">Confluence score</span>
-                          <span className="text-right font-semibold tabular-nums">{item.confluenceScore ?? "N/A"}/100</span>
-                          <span className="col-span-2 mt-1 text-muted-foreground">Confluence breakdown</span>
-                          <div className="col-span-2 flex flex-wrap gap-x-3 gap-y-1">
-                            {(item.confluenceModules ?? []).map((module) => (
-                              <span key={module.key} className={module.passed ? "text-emerald-400" : "text-muted-foreground"}>
-                                {module.key.replaceAll("_", " ")} {module.points}/{module.max}
-                              </span>
-                            ))}
-                          </div>
                           <span className="text-muted-foreground">OB setup used</span>
                           <span className="text-right font-medium">{item.setupModel === "SETUP_3_INSTITUTIONAL" ? "Setup 3 · Institutional" : item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB (paused)" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid (paused)" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
@@ -424,9 +414,7 @@ function ChartPage() {
                           <span className="text-right font-mono">{item.extremePoiPdRange ? `${item.extremePoiPdRange.low.toPrecision(8)} – ${item.extremePoiPdRange.high.toPrecision(8)}` : "N/A"}</span>
                           <span className="text-muted-foreground">HTF reference range equilibrium (50%)</span>
                           <span className="text-right font-mono">{item.extremePoiPdRange ? item.extremePoiPdRange.equilibrium.toPrecision(8) : "N/A"}</span>
-                          <span className="text-muted-foreground">Extreme POI PD result</span>
-                          <span className={`text-right font-semibold ${item.htfPdResult === "WIN" ? "text-emerald-400" : item.htfPdResult === "LOSS" || item.htfPdResult === "NOT QUALIFIED" ? "text-red-400" : "text-muted-foreground"}`}>{item.htfPdResult ?? "N/A"}</span>
-                          <span className="text-muted-foreground">POI zone (high / low)</span>
+                          <span className="text-muted-foreground">OB (high / low)</span>
                           <span className="text-right font-mono">{item.poiHigh.toPrecision(8)} / {item.poiLow.toPrecision(8)}</span>
                           <span className="text-muted-foreground">LTF confirmation</span>
                           <span className="text-right font-medium">{item.ltfConfirmation}</span>
@@ -436,22 +424,15 @@ function ChartPage() {
                           <span className="text-right font-mono">{item.closestMissPrice == null ? "Not recorded" : item.closestMissPrice.toPrecision(8)}</span>
                           <span className="text-muted-foreground">Distance from OB entry</span>
                           <span className="text-right font-mono">{item.closestMissDistance == null ? "—" : item.closestMissDistance.toPrecision(8)}</span>
-                          {report.status === "NO_FILL" && (
-                            <>
-                              <span className="text-muted-foreground">Closest miss distance (% / R)</span>
-                              <span className="text-right font-mono">{report.closestMissDistancePct == null ? "—" : `${report.closestMissDistancePct.toFixed(3)}% / ${report.closestMissDistanceR?.toFixed(3) ?? "—"}R`}</span>
-                              <span className="text-muted-foreground">Approach side</span>
-                              <span className="text-right font-medium">{report.closestMissApproach.replace("_", " ")}</span>
-                            </>
-                          )}
+                          <span className="text-muted-foreground">Closest miss distance (% / R)</span>
+                          <span className="text-right font-mono">{item.closestMissDistancePct == null ? "—" : `${item.closestMissDistancePct.toFixed(3)}% / ${item.closestMissDistanceR?.toFixed(3) ?? "—"}R`}</span>
+                          <span className="text-muted-foreground">Approach side</span>
+                          <span className="text-right font-medium">{item.closestMissApproach.replace("_", " ")}</span>
                           <span className="text-muted-foreground">Closest approach time</span>
                           <span className="text-right">{item.closestMissTs == null ? "—" : new Date(item.closestMissTs).toLocaleString()}</span>
-                          {filled ? (
-                            <>
-                              <span className="text-muted-foreground">Exit / reason / net R</span>
-                              <span className="text-right font-mono">{report.status === "FILLED" ? `${report.trade.exit.toPrecision(8)} · ${report.trade.exitReason} · ${report.trade.r.toFixed(2)}R` : ""}</span>
-                            </>
-                          ) : (
+                          <span className="text-muted-foreground">Stop loss</span>
+                          <span className="text-right font-mono">{item.sl.toPrecision(8)}</span>
+                          {!filled && (
                             <>
                               <span className="text-muted-foreground">No-fill reason</span>
                               <span className="text-right font-medium">{report.status === "NO_FILL" ? report.noFillReason : ""}</span>
