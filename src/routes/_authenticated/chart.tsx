@@ -455,12 +455,6 @@ function ChartPage() {
                           )}
                           <span className="text-muted-foreground">Stop loss</span>
                           <span className="text-right font-mono">{item.sl.toPrecision(8)}</span>
-                          {!filled && (
-                            <>
-                              <span className="text-muted-foreground">No-fill reason</span>
-                              <span className="text-right font-medium">{report.status === "NO_FILL" ? report.noFillReason : ""}</span>
-                            </>
-                          )}
                         </div>
                       </article>
                     );
