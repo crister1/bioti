@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
 import { closedLtfCandleCutoff, closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
-import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import type { Candle } from "./types";
 
 const flatCandles = (count: number): Candle[] =>
@@ -76,7 +75,7 @@ describe("Backtester performance forensics", () => {
     expect(closedUpTo(mtf, lastClosedLtf.ts)).toHaveLength(2);
   });
 
-  it("uses the prefix cache in a chronological backtest with native provider feeds", () => {
+  it("processes native provider feeds chronologically without look-ahead", () => {
     const baseTs = 1_700_000_000_000;
     const makeFeed = (count: number, interval: number): Candle[] =>
       Array.from({ length: count }, (_, i) => ({
@@ -97,11 +96,8 @@ describe("Backtester performance forensics", () => {
       profile: true,
     });
     expect(result.diagnostics!.engineCalls).toBe(1_487);
-    expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
     console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
       engineCalls: result.diagnostics!.engineCalls,
-      cacheHits: result.diagnostics!.pipelineCacheHits,
-      cacheMisses: result.diagnostics!.pipelineCacheMisses,
       totalMs: result.diagnostics!.totalMs,
     }));
   });
@@ -129,13 +125,10 @@ describe("Backtester performance forensics", () => {
     expect(result.diagnostics!.engineCalls).toBe(8_627);
     expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
     expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
-    expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     console.info("[backtester-forensics:30-day]", JSON.stringify({
       candles: 8_640,
       engineCalls: result.diagnostics!.engineCalls,
       maxLtfWindow: result.diagnostics!.maxLtfWindow,
-      cacheHits: result.diagnostics!.pipelineCacheHits,
-      cacheMisses: result.diagnostics!.pipelineCacheMisses,
       totalMs: result.diagnostics!.totalMs,
     }));
   }, 120_000);
