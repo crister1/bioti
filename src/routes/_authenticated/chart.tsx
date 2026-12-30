@@ -406,7 +406,7 @@ function ChartPage() {
                           <div className="col-span-2 flex flex-wrap gap-x-3 gap-y-1">
                             {(item.confluenceModules ?? []).map((module) => (
                               <span key={module.key} className={module.passed ? "text-emerald-400" : "text-muted-foreground"}>
-                                {module.key.replaceAll("_", " ")} {module.points}/{module.max}
+                                {typeof module.key === "string" ? module.key.replaceAll("_", " ") : "Unknown module"} {module.points ?? 0}/{module.max ?? 0}
                               </span>
                             ))}
                           </div>
