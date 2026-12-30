@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -106,5 +106,27 @@ describe("external dealing-range liquidity", () => {
   it("does not use opposing pivots that formed before the protected swing", () => {
     const pivots = [{ index: 4, price: 120, side: "HIGH" as const }];
     expect(selectExternalLiquidityPivot(pivots, [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 0, 0, 0, 0, 0, 0, 0], [Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, Infinity, 110, 110, 110, 110, 110, 110, 110], 5, 100, "LONG")).toBeUndefined();
+  });
+});
+
+describe("protected stop-loss geometry", () => {
+  it("places a LONG stop below both the protected low and primary OB low", () => {
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 102, 99, 1)).toBe(97);
+  });
+
+  it("places a SHORT stop above both the protected high and primary OB high", () => {
+    expect(deriveProtectedStopLoss("SHORT", 100, 102, 101, 98, 1)).toBe(103);
+  });
+
+  it("rejects a LONG stop that cannot be placed below entry", () => {
+    expect(deriveProtectedStopLoss("LONG", 98, 99, 100, 99, 1)).toBeNull();
+  });
+
+  it("rejects a SHORT stop that cannot be placed above entry", () => {
+    expect(deriveProtectedStopLoss("SHORT", 102, 101, 103, 100, 1)).toBeNull();
+  });
+
+  it("rejects invalid or inverted order-block bounds", () => {
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 99, 101, 1)).toBeNull();
   });
 });
