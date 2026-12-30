@@ -411,7 +411,7 @@ function ChartPage() {
                             ))}
                           </div>
                           <span className="text-muted-foreground">OB setup used</span>
-                          <span className="text-right font-medium">{item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid" : "Unknown (legacy report)"}</span>
+                          <span className="text-right font-medium">{item.setupModel === "SETUP_3_INSTITUTIONAL" ? "Setup 3 · Institutional" : item.setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB (paused)" : item.setupModel === "SETUP_2_LIQUIDITY_RAID" ? "Setup 2 · Liquidity Raid (paused)" : "Unknown (legacy report)"}</span>
                           <span className="text-muted-foreground">POI type</span>
                           <span className="text-right font-medium">{item.poiType}</span>
                                         <span className="text-muted-foreground">POI Fib position (POI midpoint in HTF range)</span>
