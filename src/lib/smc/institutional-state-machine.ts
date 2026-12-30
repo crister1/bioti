@@ -136,7 +136,6 @@ export function evaluateInstitutionalEngine(
   // fully-qualified structure.
   let external: Pivot | undefined;
   let obIndex = -1;
-  let fvgIndex = -1;
   let candidateFailure: string | undefined;
 
   for (const candidate of [...sweeps].reverse()) {
@@ -211,7 +210,6 @@ export function evaluateInstitutionalEngine(
     displacementIndex = firstBreakIndex;
     external = candidateExternal;
     obIndex = candidateObIndex;
-    fvgIndex = candidateFvgIndex;
     break;
   }
 
