@@ -26,6 +26,11 @@ describe("backtest execution lifecycle", () => {
     expect(validFibEntry(184, range.high, range.low, "SHORT")).toBe(true);
     expect(validFibEntry(150, range.high, range.low, "LONG")).toBe(false);
     expect(validFibEntry(150, range.high, range.low, "SHORT")).toBe(false);
+    // Directional-zone membership must also remain inside the actual dealing range.
+    expect(validFibEntry(201, range.high, range.low, "SHORT")).toBe(false);
+    expect(validFibEntry(99, range.high, range.low, "LONG")).toBe(false);
+    expect(validFibEntry(100, range.high, range.low, "LONG")).toBe(true);
+    expect(validFibEntry(200, range.high, range.low, "SHORT")).toBe(true);
   });
 
   it("measures closest non-fill distance in percent and R with approach-side classification", () => {
