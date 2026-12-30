@@ -587,6 +587,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
     evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode));
+  // Capture the exact protected→external range used by the authoritative
+  // institutional engine. Reporting must not substitute the parallel legacy
+  // POI detector's range, which can be different or unavailable.
+  const institutionalPdRange =
+    Number.isFinite(institutional.protectedLevel) &&
+    Number.isFinite(institutional.externalLiquidity) &&
+    Number.isFinite(institutional.equilibrium) &&
+    institutional.protectedLevel! > 0 &&
+    institutional.externalLiquidity! > 0
+      ? {
+          high: Math.max(institutional.protectedLevel!, institutional.externalLiquidity!),
+          low: Math.min(institutional.protectedLevel!, institutional.externalLiquidity!),
+          equilibrium: institutional.equilibrium!,
+        }
+      : null;
+  const validInstitutionalPdRange = !!institutionalPdRange &&
+    institutionalPdRange.high > institutionalPdRange.low &&
+    institutionalPdRange.equilibrium >= institutionalPdRange.low &&
+    institutionalPdRange.equilibrium <= institutionalPdRange.high;
   // Setup 3 owns the canonical entry: midpoint of its qualified primary HTF OB.
   // Legacy execution-OB calculations remain supplementary diagnostics only.
   if (institutional.obHigh != null && institutional.obLow != null) {
@@ -877,12 +896,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : null,
     poiTrack,
     htfPdQualified,
-    extremePoiFibPercent: institutional.obHigh != null && institutional.obLow != null && extremePdRangeValid
-      ? fibLevel((institutional.obHigh + institutional.obLow) / 2, extremePdHigh, extremePdLow) * 100
+    extremePoiFibPercent: institutional.obHigh != null && institutional.obLow != null && validInstitutionalPdRange
+      ? fibLevel((institutional.obHigh + institutional.obLow) / 2, institutionalPdRange!.high, institutionalPdRange!.low) * 100
       : null,
-    extremePoiPdRange: extremePdRangeValid && extremePd
-      ? { high: extremePdHigh, low: extremePdLow, equilibrium: extremePd.state.equilibrium }
-      : null,
+    extremePoiPdRange: validInstitutionalPdRange ? institutionalPdRange : null,
     // Setup 1 and Setup 2 are paused as authorization models. The institutional state machine is Setup 3 and the sole authorization source.
     setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
