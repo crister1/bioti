@@ -16,10 +16,10 @@ export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 export function backtestPoiIdentity(
   direction: "LONG" | "SHORT",
   poiTs: number,
-  _poiHigh: number,
-  _poiLow: number,
+  poiHigh: number,
+  poiLow: number,
 ): string {
-  return [direction, poiTs].join("|");
+  return [direction, poiTs, poiHigh, poiLow].join("|");
 }
 
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
