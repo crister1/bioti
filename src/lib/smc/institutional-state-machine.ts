@@ -175,24 +175,63 @@ export function selectExternalLiquidityPivot(
 
 export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
 
+/**
+ * Strict four-stage CHoCH. All swing points are 2-left/2-right confirmed,
+ * and each pivot is only usable after its two right-hand candles have closed.
+ * LONG: LL -> LH -> body close below LL -> bullish body close above LH.
+ * SHORT: HH -> HL -> body close above HH -> bearish body close below HL.
+ */
+export function hasStrictFourStageChoch(
+  candles: Candle[], tapIndex: number, direction: Direction,
+): boolean {
+  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
+  const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
+  const lows = pivots.filter(p => p.side === "LOW");
+  const highs = pivots.filter(p => p.side === "HIGH");
+
+  if (direction === "LONG") {
+    for (let a = 0; a < lows.length; a++) {
+      const ll = lows[a];
+      // A confirmed lower low must follow a prior confirmed low.
+      const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
+      if (!priorLow || !(ll.price < priorLow.price)) continue;
+      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
+      if (!lh) continue;
+      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
+      if (breakdown < 0) continue;
+      if (candles.some((c, i) => i > breakdown && c.close > lh.price && c.close > c.open)) return true;
+    }
+    return false;
+  }
+
+  for (let a = 0; a < highs.length; a++) {
+    const hh = highs[a];
+    const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
+    if (!priorHigh || !(hh.price > priorHigh.price)) continue;
+    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
+    if (!hl) continue;
+    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
+    if (breakout < 0) continue;
+    if (candles.some((c, i) => i > breakout && c.close < hl.price && c.close < c.open)) return true;
+  }
+  return false;
+}
+
 /** Only a confirmed directional CHoCH or SCOB formed strictly after the POI tap qualifies. */
 export function detectPostTapLtfConfirmation(
-  candles: Candle[], tapIndex: number, direction: Direction,
+  candles: Candle[], tapIndex: number, direction: Direction, strictMode = false,
 ): InstitutionalLtfConfirmation | null {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
-  const opposite = direction === "LONG" ? "HIGH" : "LOW";
-  // Keep the post-tap confirmation scan linear. The previous implementation
-  // rebuilt every growing prefix and re-filtered all pivots on each candle,
-  // producing quadratic copying/scanning inside every historical backtest step.
-  const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
-  let pivotCursor = 0;
+  if (strictMode ? hasStrictFourStageChoch(candles, tapIndex, direction) : (() => {
+    const opposite = direction === "LONG" ? "HIGH" : "LOW";
+    const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
+    for (let i = tapIndex + 1; i < candles.length; i++) {
+      const ref = pivots.filter(p => p.index + 2 < i).at(-1);
+      if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return true;
+    }
+    return false;
+  })()) return "CHOCH";
   for (let i = tapIndex + 1; i < candles.length; i++) {
-    while (pivotCursor < pivots.length && pivots[pivotCursor].index + 2 < i) pivotCursor++;
-    const ref = pivotCursor > 0 ? pivots[pivotCursor - 1] : undefined;
-    if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return "CHOCH";
-    // evaluateScob only examines the last two or three closed candles. Passing
-    // that bounded tail preserves its exact decision while avoiding a growing
-    // post-tap slice on every iteration.
     const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
     if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
   }
@@ -209,6 +248,7 @@ export function evaluateInstitutionalEngine(
   direction: Direction,
   entryHint?: number,
   htfTimeframe: Timeframe = "1H",
+  mode: "strict" | "frequency" = "strict",
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -373,7 +413,7 @@ export function evaluateInstitutionalEngine(
   const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex < tapIndex;
 
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
-  const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction) : null;
+  const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
   const ltfConfirmed = ltfConfirmation != null;
 
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
