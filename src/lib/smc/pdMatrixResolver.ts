@@ -59,7 +59,6 @@ export function resolveMatrixPD(
   matrix: MatrixType,
   currentPrice: number,
   tfCandles: Record<string, Candle[] | undefined>,
-  resolvePD?: (source: Candle[], window: Candle[]) => PDEngineResult | null,
 ): { resolution: MatrixResolution; pd: PDEngineResult } | null {
   const results: Record<string, PDEngineResult | null> = {};
   const swings: Record<string, SwingPoints | undefined> = {};
@@ -67,7 +66,7 @@ export function resolveMatrixPD(
   for (const tf of [base, override]) {
     const c = tfCandles[tf];
     if (!c || c.length < 30) continue;
-    const r = resolvePD ? resolvePD(c, c.slice(-500)) : runPDArrayEngine(c.slice(-500));
+    const r = runPDArrayEngine(c.slice(-500));
     results[tf] = r;
     if (r) swings[tf] = { high: r.state.highestHigh, low: r.state.lowestLow };
   }
