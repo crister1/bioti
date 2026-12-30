@@ -39,7 +39,7 @@ export function findBestInducementForPOI(
   ) return null;
 
   const candidateSwings: { price: number; index: number }[] = [];
-  for (let i = bosIndex + lookback + 1; i < candles.length - lookback; i++) {
+  for (let i = bosIndex + lookback; i < candles.length - lookback; i++) {
     const price = direction === "LONG" ? candles[i].low : candles[i].high;
     const sitsOnCorrectSide = direction === "LONG" ? price > poi.top : price < poi.bottom;
     if (!sitsOnCorrectSide) continue;
