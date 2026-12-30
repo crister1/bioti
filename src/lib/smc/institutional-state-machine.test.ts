@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { findDisplacementFvgIndex, findFirstConfirmedBreakIndex } from "./institutional-state-machine";
+import { findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -80,5 +80,31 @@ describe("three-candle displacement FVG", () => {
       candle(3, 8.5, 8.9, 8),
     ];
     expect(findDisplacementFvgIndex(candles, 3, "SHORT")).toBe(3);
+  });
+});
+
+
+describe("external dealing-range liquidity", () => {
+  it("selects the farthest confirmed high beyond a bullish protected low, not the newest high", () => {
+    const pivots = [
+      { index: 8, price: 120, side: "HIGH" as const },
+      { index: 12, price: 115, side: "HIGH" as const },
+      { index: 15, price: 118, side: "HIGH" as const },
+    ];
+    expect(selectExternalLiquidityPivot(pivots, 5, 100, "LONG")?.price).toBe(120);
+  });
+
+  it("selects the farthest confirmed low beyond a bearish protected high, not the newest low", () => {
+    const pivots = [
+      { index: 8, price: 80, side: "LOW" as const },
+      { index: 12, price: 85, side: "LOW" as const },
+      { index: 15, price: 82, side: "LOW" as const },
+    ];
+    expect(selectExternalLiquidityPivot(pivots, 5, 100, "SHORT")?.price).toBe(80);
+  });
+
+  it("does not use opposing pivots that formed before the protected swing", () => {
+    const pivots = [{ index: 4, price: 120, side: "HIGH" as const }];
+    expect(selectExternalLiquidityPivot(pivots, 5, 100, "LONG")).toBeUndefined();
   });
 });
