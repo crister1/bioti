@@ -155,6 +155,8 @@ export interface AnalysisResult {
   tradeStatus: TradeStatus;
   choch: CHoCHResult;
   poi: POI;
+  /** Primary HTF order block selected and validated by the institutional state machine. */
+  institutionalOb?: OrderBlock | null;
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Extreme POI premium/discount eligibility of the MTF Decisional POI, evaluated on closed native Extreme-hierarchy candles at this setup cutoff. */
