@@ -95,6 +95,30 @@ function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
 }
 
 /**
+ * External dealing-range liquidity is the farthest confirmed opposing swing
+ * beyond the protected level, not simply the most recently formed swing.
+ */
+export function selectExternalLiquidityPivot(
+  pivots: Pivot[],
+  protectedIndex: number,
+  protectedPrice: number,
+  direction: Direction,
+): Pivot | undefined {
+  let selected: Pivot | undefined;
+  for (const pivot of pivots) {
+    if (pivot.index <= protectedIndex) continue;
+    const beyondProtected = direction === "LONG"
+      ? pivot.price > protectedPrice
+      : pivot.price < protectedPrice;
+    if (!beyondProtected) continue;
+    if (!selected || (direction === "LONG"
+      ? pivot.price > selected.price
+      : pivot.price < selected.price)) selected = pivot;
+  }
+  return selected;
+}
+
+/**
  * Closed-candle SMC state machine. It deliberately has no indicator dependencies.
  * Sweeps use wicks; BOS/CHoCH and invalidation use candle closes.
  */
@@ -170,10 +194,9 @@ export function evaluateInstitutionalEngine(
     );
     if (firstBreakIndex < 0) continue;
 
-    const candidateExternal = opposing
-      .filter(p => p.index > candidate.index &&
-        (direction === "LONG" ? p.price > candidate.price : p.price < candidate.price))
-      .sort((a, b) => b.index - a.index)[0];
+    const candidateExternal = selectExternalLiquidityPivot(
+      opposing, candidate.index, candidate.price, direction,
+    );
     if (!candidateExternal) {
       candidateFailure ??= "No confirmed opposing external liquidity target.";
       continue;
@@ -199,8 +222,9 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
-    const candidateObInvalidated = htf.slice(candidateObIndex + 1).some(c =>
-      direction === "LONG" ? c.close < candidateOb.low : c.close > candidateOb.high);
+    const candidateObInvalidated = direction === "LONG"
+      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
+      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
@@ -264,17 +288,17 @@ export function evaluateInstitutionalEngine(
   // pivot, or a directionally-engulfing candle. No forming candle participates.
   let ltfConfirmed = false;
   if (obTapped) {
-    const postTap = ltf.slice(tapIndex + 1);
-    const ltfPivots = confirmedPivots(ltf.slice(0, Math.max(0, ltf.length - 0)));
+    const ltfPivots = confirmedPivots(ltf);
     const ref = ltfPivots.filter(p => p.side === opposite && p.index + 2 <= tapIndex).at(-1);
-    ltfConfirmed = postTap.some(c => {
+    for (let i = tapIndex + 1; i < ltf.length; i++) {
+      const c = ltf[i];
       const bodyBreak = ref && (direction === "LONG" ? c.close > ref.price : c.close < ref.price);
-      const prior = ltf[ltf.indexOf(c) - 1];
+      const prior = ltf[i - 1];
       const engulf = prior && (direction === "LONG"
         ? c.close > c.open && prior.close < prior.open && c.close > prior.open && c.open <= prior.close
         : c.close < c.open && prior.close > prior.open && c.close < prior.open && c.open >= prior.close);
-      return !!bodyBreak || !!engulf;
-    });
+      if (bodyBreak || engulf) { ltfConfirmed = true; break; }
+    }
   }
 
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
