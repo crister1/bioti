@@ -123,7 +123,7 @@ describe("protected stop-loss geometry", () => {
   });
 
   it("rejects a SHORT stop that cannot be placed above entry", () => {
-    expect(deriveProtectedStopLoss("SHORT", 102, 101, 103, 100, 1)).toBeNull();
+    expect(deriveProtectedStopLoss("SHORT", 105, 101, 103, 100, 1)).toBeNull();
   });
 
   it("rejects invalid or inverted order-block bounds", () => {
