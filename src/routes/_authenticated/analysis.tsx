@@ -10,7 +10,6 @@ import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
-import { loadPatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import {
   ALL_MATRICES,
@@ -124,20 +123,11 @@ function AnalysisPage() {
     if (!candles.length) return null;
     // Only CLOSED bars may inform structure — the forming bar is look-ahead, LTF included.
     const now = Date.now();
-    const ltfClosed = closedUpTo(candles, now, matrix.ltf) ?? [];
-    const mtfClosed = closedUpTo(mtfCandles, now, matrix.mtf) ?? [];
-    const htfClosed = closedUpTo(htfCandles, now, matrix.htf) ?? [];
-    if (!ltfClosed.length || !mtfClosed.length || !htfClosed.length) return null;
-    const btcMacro = btcCtx ? closedUpTo(btcCtx.macro, now, matrix.htf) : undefined;
-    const btcInter = btcCtx ? closedUpTo(btcCtx.inter, now, matrix.mtf) : undefined;
-    const btcMicro = btcCtx ? closedUpTo(btcCtx.micro, now, matrix.ltf) : undefined;
-    const btc = btcMacro?.length && btcMicro?.length
-      ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
-      : undefined;
-    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+    const ltfClosed = closedUpTo(candles, now) ?? candles;
+    const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
+    const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     return processSMCStream({
-      patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
-      btc,
+      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
     });
   }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
@@ -270,8 +260,8 @@ function AnalysisPage() {
           <Row label="Entry B · Conservative (OB 0.5)"><span className="tabular-nums text-bull">{fmt(analysis.entryConservative)}</span></Row>
           <Row label="Stop Loss (1.8× ATR buffered)"><span className="tabular-nums text-bear">{fmt(analysis.stopLoss)}</span></Row>
           <Row label="Inducement (IDM)"><span className="tabular-nums">{fmt(analysis.inducement.price)} · {analysis.inducement.state}</span></Row>
-          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{Number.isFinite(analysis.tp1) ? fmt(analysis.tp1) : "Unavailable · valid dealing range required"}</span></Row>
-          <Row label="Take Profit 2 (external range)"><span className="tabular-nums">{Number.isFinite(analysis.tp2) ? fmt(analysis.tp2) : "Unavailable · valid dealing range required"}</span></Row>
+          <Row label="Take Profit 1 (60% of TP2)"><span className="tabular-nums">{fmt(analysis.tp1)}</span></Row>
+          <Row label="Take Profit 2 (major swing)"><span className="tabular-nums">{fmt(analysis.tp2)}</span></Row>
           <Row label="Realised R:R"><span className="tabular-nums">1:{analysis.rr.rr.toFixed(2)}</span></Row>
           <Row label="Current Live Price"><span className="tabular-nums">{fmt(analysis.currentPrice)}</span></Row>
           <Row label="ATR (14)"><span className="tabular-nums">{analysis.atr14.toFixed(4)}</span></Row>

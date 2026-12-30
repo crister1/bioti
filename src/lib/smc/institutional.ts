@@ -4,8 +4,7 @@
  * Pure, headless helpers consumed by pipeline.ts. Every function only reads CLOSED candles,
  * except the SCOB evaluator, which may additionally receive the forming LTF bar (Candle 3).
  */
-import type { Candle, Direction, POI, Timeframe, TimeframeMatrix } from "./types";
-import { timeframeDurationMs } from "./matrix";
+import type { Candle, Direction, POI, TimeframeMatrix } from "./types";
 import { atr } from "./atr";
 import { findSwings } from "./liquidity";
 import { detectSMCZones, type SMCZone } from "./zones";
@@ -40,25 +39,12 @@ export interface StructuralLevel {
   tag: StructuralTag;
   /** Every non-protected swing is an IDM target usable by Setup 1. */
   idmTarget: boolean;
-  /** Prior same-side liquidity pool swept by the wick that formed this protected pivot. */
-  sweptLevel?: number;
-  /** Candle index of the protected-pivot raid; the protected level is only canonical when this exists. */
-  sweepIndex?: number;
 }
 
 export interface ProtectedLevels {
   protectedLow?: StructuralLevel;
   protectedHigh?: StructuralLevel;
   engineered: StructuralLevel[];
-}
-
-/** True only for the sweep event that created the canonical strong protected swing. */
-export function isCanonicalProtectedSweep(level: StructuralLevel | undefined, direction: Direction): boolean {
-  return !!level &&
-    level.tag === (direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH") &&
-    level.side === (direction === "LONG" ? "LOW" : "HIGH") &&
-    level.sweptLevel != null &&
-    level.sweepIndex != null;
 }
 
 /**
@@ -144,7 +130,6 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       const tip = ext(candles[pi]);
       // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
       let swept = false;
-      let sweptLevel: number | undefined;
       for (const qi of pivots) {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
@@ -154,11 +139,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) {
-            swept = true;
-            sweptLevel = pool;
-            break;
-          }
+          if (side === "LOW" ? cl > pool : cl < pool) { swept = true; break; }
         }
         if (swept) break;
       }
@@ -177,7 +158,6 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         price: tip, index: pi, ts: candles[pi].ts, side,
         tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
         idmTarget: !prot,
-        ...(prot && sweptLevel != null ? { sweptLevel, sweepIndex: pi } : {}),
       };
       if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
       if (bos) bosOrigins.push(lvl);
@@ -251,7 +231,7 @@ export interface Setup1Result {
  *  → AWAITING_LTF_CONFIRMATION.
  */
 export function evaluateSetup1(
-  idmFeeds: { tf: Timeframe; candles: Candle[] }[],
+  idmFeeds: { tf: string; candles: Candle[] }[],
   poi: POI,
   direction: Direction,
 ): Setup1Result {
@@ -304,7 +284,7 @@ export function evaluateSetup1(
       if (!idmSwept(idm, wick, direction, pip)) continue;
       const tapsBody = candleOverlapsPoi(k, poi);
       if (tapsBody) {
-        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts + timeframeDurationMs(feed.tf), detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
+        return { state: "AWAITING_LTF_CONFIRMATION", idm, idmTf: feed.tf, activationTs: k.ts, detail: `${feed.tf} IDM ${idm} swept ≥0.1 pip · POI body tapped` };
       }
     }
     best = { state: "TRACKING", idm, idmTf: feed.tf, detail: `${feed.tf} IDM @ ${idm} · not swept yet` };
@@ -337,7 +317,6 @@ export function evaluateSetup2(
   _zone: SMCZone | null,
   levels: ProtectedLevels,
   direction: Direction,
-  htfTimeframe: Timeframe,
 ): Setup2Result {
   const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   // Setup 2 is exclusively a protected-level raid. Never fall back to internal
@@ -358,39 +337,31 @@ export function evaluateSetup2(
       if (!raided) continue;
       raidTs = c.ts;
       raidExtreme = direction === "LONG" ? c.low : c.high;
+      // Continue collecting the deepest excursion while the same raid remains unresolved.
+      for (const later of ltf) {
+        if (later.ts <= c.ts) continue;
+        const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
+        if (stillBeyond) raidExtreme = direction === "LONG"
+          ? Math.min(raidExtreme, later.low) : Math.max(raidExtreme, later.high);
+      }
       break;
     }
     if (raidTs == null || raidExtreme == null) continue;
 
-    // Include the HTF candle that CONTAINS the LTF raid. Candle timestamps are opens,
-    // so comparing open timestamps alone incorrectly drops an in-progress containing bar.
-    // The exclusive close boundary also prevents using a bar that closed exactly at raid time.
-    const confirmingHtf = htf.filter((c) => c.ts + timeframeDurationMs(htfTimeframe) > raidTs!);
+    const confirmingHtf = htf.filter((c) => c.ts >= raidTs!);
     const invalid = confirmingHtf.some((c) => direction === "LONG"
       ? c.close < level.price : c.close > level.price);
     if (invalid) { invalidated = true; continue; }
 
     // Require an HTF candle at/after the raid to have closed back on the protected side.
-    const confirmation = confirmingHtf.find((c) => direction === "LONG"
+    const rejected = confirmingHtf.some((c) => direction === "LONG"
       ? c.close > level.price : c.close < level.price);
-    const activationTs = confirmation ? confirmation.ts + timeframeDurationMs(htfTimeframe) : undefined;
-    const rejected = confirmation != null;
-
-    // The raid remains unresolved only until the confirming HTF candle closes.
-    // Do not let a later, separate raid widen the original setup's stop anchor.
-    for (const later of ltf) {
-      if (later.ts < raidTs!) continue;
-      if (activationTs != null && later.ts >= activationTs) break;
-      const stillBeyond = direction === "LONG" ? later.low < level.price : later.high > level.price;
-      if (stillBeyond) raidExtreme = direction === "LONG"
-        ? Math.min(raidExtreme!, later.low) : Math.max(raidExtreme!, later.high);
-    }
-
     if (!rejected) {
       return { state: "VALID_LIQUIDITY_RAID", protectedLevel: level.price, raidExtreme,
         detail: `liquidity swept · awaiting HTF close back inside (${level.tag})` };
     }
-    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme, activationTs,
+    return { state: "AWAITING_LTF_CHOCH", protectedLevel: level.price, raidExtreme,
+      activationTs: confirmingHtf.find((c) => direction === "LONG" ? c.close > level.price : c.close < level.price)?.ts,
       detail: `VALID PROTECTED-LEVEL LIQUIDITY RAID · HTF rejection confirmed (${level.tag})` };
   }
 

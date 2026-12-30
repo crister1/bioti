@@ -111,20 +111,11 @@ function ChartPage() {
     if (!candles.length) return null;
     const now = Date.now();
     // LTF too: the still-forming bar must never feed CHoCH / structure.
-    const ltfClosed = closedUpTo(candles, now, matrix.ltf) ?? [];
-    const mtfClosed = closedUpTo(mtfCandles, now, matrix.mtf) ?? [];
-    const htfClosed = closedUpTo(htfCandles, now, matrix.htf) ?? [];
-    if (!ltfClosed.length || !mtfClosed.length || !htfClosed.length) return null;
-    const btcMacro = btcCtx ? closedUpTo(btcCtx.macro, now, matrix.htf) : undefined;
-    const btcInter = btcCtx ? closedUpTo(btcCtx.inter, now, matrix.mtf) : undefined;
-    const btcMicro = btcCtx ? closedUpTo(btcCtx.micro, now, matrix.ltf) : undefined;
-    const btc = btcMacro?.length && btcMicro?.length
-      ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
-      : undefined;
-    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+    const ltfClosed = closedUpTo(candles, now) ?? candles;
+    const mtfClosed = closedUpTo(mtfCandles, now) ?? mtfCandles;
+    const htfClosed = closedUpTo(htfCandles, now) ?? htfCandles;
     return processSMCStream({
-      patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
-      btc,
+      btc: btcCtx ? { macro: closedUpTo(btcCtx.macro, now) ?? btcCtx.macro, inter: closedUpTo(btcCtx.inter, now) ?? btcCtx.inter, micro: closedUpTo(btcCtx.micro, now) ?? btcCtx.micro } : undefined,
       symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
       assetType: asset.type,
     });
@@ -159,8 +150,8 @@ function ChartPage() {
         series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: "Entry B" });
         series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
         series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-        if (Number.isFinite(analysis.tp1)) series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-        if (Number.isFinite(analysis.tp2)) series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
+        series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
+        series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
         if (analysis.inducement.price) {
           series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
         }
@@ -208,13 +199,13 @@ function ChartPage() {
       btc: btcCtx,
     };
     const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+    const patternMemoryOutcomes = loadPatternOutcomes(patternScope);
     try {
       // Only the selected mode is evaluated. The full candle chronology runs in a Web Worker,
       // leaving scrolling, chart gestures, and the rest of the app responsive.
       const controller = new AbortController();
       btAbortRef.current = controller;
-      // Pattern Memory learns from completed Core SMC results; it is never sent as a backtest gate.
-      const result = await runBacktestInWorker(snapshot, controller.signal);
+      const result = await runBacktestInWorker({ ...snapshot, patternMemoryGate: true, patternMemoryOutcomes }, controller.signal);
       savePatternOutcomes(patternScope, result.patternMemoryEvidence ?? []);
       if (runId !== btRunId.current) return;
       setBtResult(result);

@@ -205,12 +205,8 @@ export function evaluateHTFMacroScreen(candles: Candle[]): { pass: boolean; atr:
     return { pass: false, atr: 0, nearestSwingDistance: Number.POSITIVE_INFINITY };
   }
   const ranges = candles.slice(-15).map((c, offset, recent) => {
-    const previousClose = offset === 0 ? candles[candles.length - 16]?.close : recent[offset - 1].close;
-    // With fewer than 16 native bars, the first available candle has no prior
-    // close in this sample; use its own range instead of dereferencing undefined.
-    return previousClose == null
-      ? c.high - c.low
-      : Math.max(c.high - c.low, Math.abs(c.high - previousClose), Math.abs(c.low - previousClose));
+    const previous = offset === 0 ? candles[candles.length - 16] : recent[offset - 1];
+    return Math.max(c.high - c.low, Math.abs(c.high - previous.close), Math.abs(c.low - previous.close));
   });
   const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
   if (!Number.isFinite(atr) || atr <= 0) {
@@ -363,8 +359,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           now = Date.now();
         }
 
-        const h = (closedUpTo(htf.candles, now, matrix.htf) ?? []) as Candle[];
-        if (!h.length) { share(false); return; }
+        const h = (closedUpTo(htf.candles, now) ?? htf.candles) as Candle[];
         const stage1 = evaluateHTFMacroScreen(h);
         metrics.stage1Evaluated++;
         if (stage1.pass) metrics.stage1Passed++;
@@ -386,26 +381,17 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
 
         // Filter mode assigns LTF/MTF only after Stage 1 passes.
         if (!ltf || !mtf) { share(false); return; }
-        const l = (closedUpTo(ltf.candles, now, matrix.ltf) ?? []) as Candle[];
+        const l = (closedUpTo(ltf.candles, now) ?? ltf.candles) as Candle[];
         if (!l.length) { share(false); return; }
-        const m = (closedUpTo(mtf.candles, now, matrix.mtf) ?? []) as Candle[];
-        if (!m.length) { share(false); return; }
+        const m = (closedUpTo(mtf.candles, now) ?? mtf.candles) as Candle[];
         // Still-forming LTF bar = Candle 3 live ticks for the SCOB race.
         const rawLast = ltf.candles.at(-1);
         const formingCandle = rawLast && rawLast.ts > (l.at(-1)?.ts ?? Infinity) ? rawLast : undefined;
 
-        const btcRaw = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
-        const btcMacro = btcRaw ? closedUpTo(btcRaw.macro, now, matrix.htf) : undefined;
-        const btcInter = btcRaw ? closedUpTo(btcRaw.inter, now, matrix.mtf) : undefined;
-        const btcMicro = btcRaw ? closedUpTo(btcRaw.micro, now, matrix.ltf) : undefined;
-        const btc = btcMacro?.length && btcMicro?.length
-          ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
-          : undefined;
+        const btc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv, { micro: scanHistoryLimit(matrix.ltf), inter: scanHistoryLimit(matrix.mtf), macro: scanHistoryLimit(matrix.htf) }).catch(() => undefined) : undefined;
         if (!stage1.pass) metrics.stage1RejectedEvaluated++;
         const analysisStartedAt = Date.now();
-        const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "BACKTEST" };
         const analysis = processSMCStream({
-          patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
           btc,
           symbol: asset.symbol,
           matrix,
@@ -428,21 +414,16 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           withRetry(() => fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } })),
         ]);
         const deepNow = Date.now();
-        const deepL = (closedUpTo(deepLtf.candles, deepNow, matrix.ltf) ?? []) as Candle[];
-        const deepM = (closedUpTo(deepMtf.candles, deepNow, matrix.mtf) ?? []) as Candle[];
-        const deepH = (closedUpTo(deepHtf.candles, deepNow, matrix.htf) ?? []) as Candle[];
+        const deepL = (closedUpTo(deepLtf.candles, deepNow) ?? deepLtf.candles) as Candle[];
+        const deepM = (closedUpTo(deepMtf.candles, deepNow) ?? deepMtf.candles) as Candle[];
+        const deepH = (closedUpTo(deepHtf.candles, deepNow) ?? deepHtf.candles) as Candle[];
         if (!deepL.length || !deepM.length || !deepH.length) { share(false); return; }
-        const deepBtcRaw = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
-        const deepBtcMacro = deepBtcRaw ? closedUpTo(deepBtcRaw.macro, deepNow, matrix.htf) : undefined;
-        const deepBtcInter = deepBtcRaw ? closedUpTo(deepBtcRaw.inter, deepNow, matrix.mtf) : undefined;
-        const deepBtcMicro = deepBtcRaw ? closedUpTo(deepBtcRaw.micro, deepNow, matrix.ltf) : undefined;
-        const deepBtc = deepBtcMacro?.length && deepBtcMicro?.length
-          ? { macro: deepBtcMacro, inter: deepBtcInter ?? [], micro: deepBtcMicro }
-          : undefined;
+        const deepBtc = needsBtcFilter(asset.symbol, asset.type) ? await loadBtcCandles(matrix, fetchOhlcv).catch(() => undefined) : undefined;
         phaseTimings.deepHistoryMs += Date.now() - deepHistoryStartedAt;
         const backtestStartedAt = Date.now();
         phaseTimings.backtestCandidates++;
-        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type });
+        const patternScope: PatternScope = { symbol: asset.symbol, matrix: matrix.name, mode, source: "BACKTEST" };
+        const bt = await runBacktestInWorker({ symbol: asset.symbol, matrix, mode, candles: deepL, mtfCandles: deepM, htfCandles: deepH, btc: deepBtc, assetType: asset.type, patternMemoryGate: true, patternMemoryOutcomes: loadPatternOutcomes(patternScope) });
         savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);
         phaseTimings.backtestMs += Date.now() - backtestStartedAt;
         const winRate = bt.totalTrades > 0 ? bt.winRate : 0;

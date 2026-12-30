@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALL_MATRICES, MATRIX_B } from "./matrix";
-import { closedLtfCandleCutoff, closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
+import { closedUpTo, createClosedFeedCursor, runBacktest, type BacktestOptions } from "./backtest";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import type { Candle } from "./types";
 
@@ -40,40 +40,6 @@ describe("Backtester performance forensics", () => {
       }
     }
     expect(previous).toHaveLength(40);
-  });
-
-  it("uses the provider timeframe to exclude forming bars when only one or two candles exist", () => {
-    const baseTs = 1_700_000_000_000;
-    const one = [{ ...flatCandles(1)[0], ts: baseTs }];
-    expect(closedUpTo(one, baseTs + 30 * 60_000, "1H")).toBeUndefined();
-    expect(closedUpTo(one, baseTs + 60 * 60_000, "1H")).toEqual(one);
-
-    const two = [
-      { ...one[0], ts: baseTs },
-      { ...one[0], ts: baseTs + 15 * 60_000 },
-    ];
-    expect(closedUpTo(two, baseTs + 15 * 60_000, "M15")).toEqual([two[0]]);
-    expect(closedUpTo(two, baseTs + 30 * 60_000, "M15")).toEqual(two);
-
-    const cursor = createClosedFeedCursor(one, "1H");
-    expect(cursor(baseTs + 30 * 60_000)).toBeUndefined();
-    expect(cursor(baseTs + 60 * 60_000)).toEqual(one);
-  });
-
-  it("includes higher-timeframe candles that closed with the last evaluated LTF bar", () => {
-    const baseTs = 1_700_000_000_000;
-    const lastClosedLtf = { ...flatCandles(1)[0], ts: baseTs };
-    const mtf = Array.from({ length: 3 }, (_, i) => ({
-      ...lastClosedLtf,
-      ts: baseTs - 40 * 60_000 + i * 15 * 60_000,
-    }));
-
-    const correctCutoff = closedLtfCandleCutoff(lastClosedLtf, "M5");
-    expect(correctCutoff).toBe(baseTs + 5 * 60_000);
-    expect(closedUpTo(mtf, correctCutoff)).toHaveLength(3);
-    // The former open-time cutoff omitted the final MTF bar even though it
-    // closed exactly when the evaluated M5 bar closed.
-    expect(closedUpTo(mtf, lastClosedLtf.ts)).toHaveLength(2);
   });
 
   it("memoizes only unchanged provider prefixes and preserves pipeline results", () => {
@@ -134,7 +100,7 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(160, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(1_487);
+    expect(result.diagnostics!.engineCalls).toBe(1_498);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);
     expect(result.diagnostics!.pipelineCacheMisses).toBeGreaterThan(0);
     console.info("[backtester-forensics:native-feed-cache]", JSON.stringify({
@@ -165,7 +131,7 @@ describe("Backtester performance forensics", () => {
       htfCandles: makeFeed(720, 60 * 60_000),
       profile: true,
     });
-    expect(result.diagnostics!.engineCalls).toBe(8_627);
+    expect(result.diagnostics!.engineCalls).toBe(8_638);
     expect(result.diagnostics!.maxLtfWindow).toBe(8_638);
     expect(result.diagnostics!.totalLtfCandlesEvaluated).toBe((8_638 * 8_639) / 2);
     expect(result.diagnostics!.pipelineCacheHits).toBeGreaterThan(0);

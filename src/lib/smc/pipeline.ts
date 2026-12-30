@@ -11,14 +11,14 @@ import { scoreConfluence } from "./confluence";
 import { calculateRR } from "./rr";
 import { buildTimeframeViews } from "./matrix";
 import { resolveBias } from "./bias";
+import { detectLiquiditySweep } from "./sweep";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
-  isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
+  validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
-import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -51,6 +51,21 @@ function detectKillzone(ts: number): AnalysisResult["killzone"] {
   return { name: "OFF", active: false };
 }
 
+/** Major recent swing high/low used as the TP2 magnet. */
+function majorSwingTarget(candles: Candle[], entry: number, direction: Direction): number | null {
+  const window = candles.slice(-Math.min(candles.length, 80));
+  const { highs, lows } = findSwings(window);
+  if (direction === "LONG") {
+    const cands = highs.map((i) => window[i].high).filter((p) => p > entry);
+    if (cands.length) return Math.max(...cands);
+    const hi = Math.max(...window.map((c) => c.high));
+    return hi > entry ? hi : null;
+  }
+  const cands = lows.map((i) => window[i].low).filter((p) => p < entry);
+  if (cands.length) return Math.min(...cands);
+  const lo = Math.min(...window.map((c) => c.low));
+  return lo < entry ? lo : null;
+}
 
 /**
  * Did price actually WORK the POI?
@@ -172,7 +187,6 @@ export interface ProcessInput {
   profileDiagnostics?: PipelineProfileDiagnostics;
   /** Per-backtest memoization for immutable closed-feed prefixes. */
   optimizationCache?: PipelineOptimizationCache;
-  patternMemory?: { scope: PatternScope; outcomes: PatternOutcome[] };
 }
 
 const HIERARCHY_BY_MATRIX: Record<TimeframeMatrix["name"], HierarchyType> = {
@@ -243,55 +257,10 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
 }
 
 export function processSMCStream(input: ProcessInput): AnalysisResult {
-  const base = runPipeline(input);
-  const res = input.btc && base.confluence.triggered ? applyBtcModifier(base, input) : base;
-  // Pattern Memory is a live authorization modifier only. Assess it after the
-  // baseline Core SMC gate passes, but before the final authorization is returned.
-  // Incomplete signatures remain UNPROVEN and cannot alter the Core SMC score.
-  if (!input.patternMemory || !res.confluence.triggered || !res.setupModel || res.setupModel === "NONE" || !res.ltfTrigger || res.ltfTrigger === "NONE") return res;
-
-  const assessment = assessPattern(
-    {
-      direction: res.direction,
-      setupModel: res.setupModel,
-      poiType: res.poiTrack ?? "UNKNOWN",
-      ltfConfirmation: res.ltfTrigger,
-      entryPdZone: res.entryPdZone ?? "UNAVAILABLE",
-      htfPdQualified: res.htfPdQualified ?? null,
-    },
-    input.patternMemory.outcomes,
-    input.ltfCandles.at(-1)?.ts ?? Infinity,
-    input.patternMemory.scope,
-  );
-  const preference = assessment.decision === "APPROVED" ? 5 : assessment.decision === "BLOCKED" ? -5 : 0;
-
-  if (assessment.decision !== "BLOCKED") {
-    // APPROVED's +5 preference is capped by Core SMC's 35-point maximum;
-    // UNPROVEN has no effect. Neither can inflate the independent Core gate.
-    return {
-      ...res,
-      patternMemory: assessment,
-      patternMemoryPreference: preference,
-    };
-  }
-
-  const modules = res.confluence.modules.map((module) =>
-    module.key === "CORE_SMC"
-      ? { ...module, points: Math.max(0, Math.min(module.max, module.points + preference)), passed: false,
-          detail: "Pattern Memory blocked this signature · Core SMC 30/35" }
-      : module,
-  );
-  const total = modules.reduce((sum, module) => sum + module.points, 0);
-  const failureReasons = [...res.failureReasons, "Pattern Memory BLOCKED this setup signature · Core SMC reduced to 30/35"];
-  return {
-    ...res,
-    patternMemory: assessment,
-    patternMemoryPreference: preference,
-    confluence: { ...res.confluence, modules, total, triggered: false },
-    failureReasons,
-    criticalFilterFailed: true,
-    tradeStatus: "Waiting For Entry",
-  };
+  const res = runPipeline(input);
+  // BTC confluence only adjusts the score of an already-triggered setup; it never
+  // changes the trigger decision. Avoid the full BTC PD calculation for rejected bars.
+  return input.btc && res.confluence.triggered ? applyBtcModifier(res, input) : res;
 }
 
 function runPipeline(input: ProcessInput): AnalysisResult {
@@ -373,17 +342,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
   const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
   const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const protectedAnchorKey = canonicalProtected
-    ? `${canonicalProtected.tag}|${canonicalProtected.price}|${canonicalProtected.ts}`
-    : "missing-protected-anchor";
-  const extremePoi = measure("buildPOI", () => memoized(
-    input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(extremeSrc, direction, canonicalProtected, extremeSrc === views.htf),
-  ));
-  const decisionalPoi = measure("buildPOI", () => memoized(
-    input, "buildPOI", [views.mtf], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(views.mtf, direction, canonicalProtected),
-  ));
+  const extremePoi = measure("buildPOI", () => memoized(input, "buildPOI", [extremeSrc], direction, () => buildPOI(extremeSrc, direction)));
+  const decisionalPoi = measure("buildPOI", () => memoized(input, "buildPOI", [views.mtf], direction, () => buildPOI(views.mtf, direction)));
   // Setup 1/2 routing is based on the actual Extreme POI midpoint, not the
   // latest market close. This prevents a deep-discount/premium POI from
   // authorizing Setup 1 merely because price has since moved away from it.
@@ -440,7 +400,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
   const deepPdRouting = resolveDeepPdSetupRouting(deepPdExtreme, extS1.state);
   const extS2 = deepPdRouting.evaluateSetup2
-    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction, matrix.htf))
+    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction))
     : null;
   const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
   const extReady = (!deepPdExtreme && extS1.state === "AWAITING_LTF_CONFIRMATION") || extS2?.state === "AWAITING_LTF_CHOCH";
@@ -475,19 +435,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
   }
   const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
-  // Checklist sweep is the raid that created the canonical HTF protected level.
-  // It is deliberately not interchangeable with Setup 1's later IDM sweep,
-  // Setup 2's engineered-liquidity raid, or Frequency's post-POI LTF sweep.
-  const canonicalSweep = isCanonicalProtectedSweep(canonicalProtected, direction);
-  const sweep = {
-    swept: canonicalSweep,
-    price: canonicalSweep ? canonicalProtected!.price : undefined,
-    level: canonicalSweep ? canonicalProtected!.sweptLevel : undefined,
-    index: canonicalSweep ? canonicalProtected!.sweepIndex : undefined,
-    message: canonicalSweep
-      ? `Canonical HTF protected-level raid confirmed @ ${canonicalProtected!.price} (swept ${canonicalProtected!.sweptLevel})`
-      : "Canonical HTF protected level has no qualifying liquidity-raid origin",
-  };
+  // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
+  const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
 
   // POI interaction is the activation event for LTF structure. Do not let a historical
   // HL/LH or CHoCH formed before price first reaches this valid POI qualify the setup.
@@ -625,10 +574,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const bsl = bslPool?.price ?? last.close * 1.005;
   const ssl = sslPool?.price ?? last.close * 0.995;
 
-  // TP2 is the opposing external boundary of the validated protected-level dealing range.
-  // Without that canonical range there is no valid target and no trade authorization.
-  const tp2 = canonicalRange?.externalRange ?? Number.NaN;
-  const tp1 = Number.isFinite(tp2) ? entryB + (tp2 - entryB) * 0.6 : Number.NaN;
+  // ---- Targets: Decisional → MTF swing · Extreme → HTF swing; TP1 = 60% -----
+  const tpSource = poiTrack === "DECISIONAL" ? views.mtf : views.htf;
+  const tp2 = canonicalRange?.externalRange ??
+    majorSwingTarget(tpSource.length ? tpSource : views.mtf.length ? views.mtf : ltfCandles, entryB, direction)
+    ?? (direction === "LONG" ? bsl : ssl);
+  const tp1 = entryB + (tp2 - entryB) * 0.6;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
@@ -703,7 +654,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
       passed: sweep.swept,
-      detail: sweep.message,
+      detail: sweep.swept ? sweep.message : "Whales haven't raided the honey pot yet",
     },
     {
       key: "choch",
@@ -840,7 +791,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     stopLoss,
     tp1,
     tp2,
-    rr: risk > 0 && Number.isFinite(tp2) ? Math.abs(tp2 - entryB) / risk : 0,
+    rr: risk > 0 ? Math.abs(tp2 - entryB) / risk : 0,
   };
 
   const failureReasons: string[] = [];
@@ -882,7 +833,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     counterTrendReason: bias.counterTrendReason,
     fibLevel: currentFibVal,
     fibZone: currentZone,
-    entryPdZone: entryZone,
     checklist,
     confluence,
     rr,

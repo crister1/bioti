@@ -21,15 +21,6 @@ describe("scanner Stage-1 macro screen", () => {
     expect(result.atr).toBe(0);
   });
 
-  it.each(Array.from({ length: 15 }, (_, i) => i + 1))(
-    "handles %s available HTF candles without assuming a 16th previous bar",
-    (count) => {
-      const result = evaluateHTFMacroScreen(flatCandles(count));
-      expect(result.atr).toBeGreaterThan(0);
-      expect(result.pass).toBe(false);
-    },
-  );
-
   it("passes when a confirmed recent swing level is tapped", () => {
     const candles = flatCandles(40);
     candles[30] = { ...candles[30], high: 105 };
