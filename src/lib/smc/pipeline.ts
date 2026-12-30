@@ -536,7 +536,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
   // Evaluate SCOB only on the post-POI stream. A pre-POI 3-bar pattern must
   // never qualify as the execution trigger for this setup.
-  const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction, input.formingCandle);
+  const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction);
   const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
   // SCOB is an independent alternative; it must be directional and post-POI,
   // but does not require a separate CHoCH to be present.
@@ -710,7 +710,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "choch",
       label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
       passed: institutional.ltfConfirmed,
-      detail: !institutional.ltfConfirmed ? (institutional.reasons.find(r => r.includes("lower-timeframe")) ?? "Waiting for post-OB-tap LTF confirmation") : ltfTrigger === "SCOB"
+      detail: !institutional.ltfConfirmed ? (institutional.reasons.find(r => r.includes("LTF")) ?? "Waiting for post-OB-tap LTF confirmation") : ltfTrigger === "SCOB"
         ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
         : !choch.valid
         ? choch.message
