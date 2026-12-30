@@ -211,6 +211,8 @@ export interface BacktestResult {
   equityCurve: { ts: number; equity: number }[];
   /** Candles scored by the full checklist. */
   signalsScored: number;
+  /** First institutional rejection reason counted once per scored candle. */
+  institutionalRejections: Record<string, number>;
   /** Scored candles that passed the independent 35/35 Core SMC gate at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -426,6 +428,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   const equityCurve: { ts: number; equity: number }[] = [];
   let equity = 0;
   let scored = 0;
+  const institutionalRejections: Record<string, number> = {};
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
@@ -638,7 +641,12 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine));
       profile.engineCalls++;
     }
-    if (!res.confluence.triggered) continue;
+    if (!res.confluence.triggered) {
+      const reasons = res.institutionalRejectionReasons ?? [];
+      const primaryReason = reasons[0] ?? "Institutional engine rejected without a reason";
+      institutionalRejections[primaryReason] = (institutionalRejections[primaryReason] ?? 0) + 1;
+      continue;
+    }
 
     const entry = res.entryConservative;
     const sl = res.stopLoss;
@@ -748,6 +756,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     avgR: trades.length ? trades.reduce((a, t) => a + t.r, 0) / trades.length : 0,
     equityCurve,
     signalsScored: scored,
+    institutionalRejections,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     patternMemoryRejected,
