@@ -88,3 +88,41 @@ export function buildTimeframeViews(matrix: TimeframeMatrix, ltfCandles: Candle[
     htf: aggregateCandles(ltfCandles, tfRatio(matrix.ltf, matrix.htf)),
   };
 }
+
+
+/** Median provider bar interval, used to exclude still-forming candles. */
+const candleIntervalCache = new WeakMap<Candle[], number>();
+export function barInterval(candles: Candle[], timeframe?: Timeframe): number {
+  const cached = candleIntervalCache.get(candles);
+  if (cached !== undefined) return cached;
+  const fallback = timeframe ? timeframeDurationMs(timeframe) : 0;
+  if (candles.length < 3) return fallback;
+  const diffs: number[] = [];
+  for (let i = 1; i < Math.min(candles.length, 50); i++) diffs.push(candles[i].ts - candles[i - 1].ts);
+  diffs.sort((a, b) => a - b);
+  const measured = diffs[diffs.length >> 1] ?? 0;
+  if (measured > 0) {
+    candleIntervalCache.set(candles, measured);
+    return measured;
+  }
+  return fallback;
+}
+
+/** Return only provider candles whose full bar-close boundary is at or before cutoff. */
+export function closedUpTo(candles: Candle[] | undefined, cutoff: number, timeframe?: Timeframe): Candle[] | undefined {
+  if (!candles?.length) return undefined;
+  const interval = barInterval(candles, timeframe);
+  let lo = 0;
+  let hi = candles.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].ts + interval <= cutoff + 1) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? candles.slice(0, lo) : undefined;
+}
+
+/** Exclusive close boundary of a candle whose timestamp is its open time. */
+export function closedLtfCandleCutoff(candle: Candle, timeframe: Timeframe): number {
+  return candle.ts + timeframeDurationMs(timeframe);
+}
