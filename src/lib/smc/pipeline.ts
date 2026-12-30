@@ -443,51 +443,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
     !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
 
-  const deepPdSetup1Allowed = resolveDeepPdSetupRouting(deepPdExtreme, "TRACKING").evaluateSetup1;
-  const decS1 = deepPdSetup1Allowed && decisionalEligible
-    ? measure("setup1", () => evaluateSetup1(feedsFor("DECISIONAL"), decisionalPoi, direction))
-    : null;
-  const extS1 = deepPdSetup1Allowed
-    ? measure("setup1", () => evaluateSetup1(feedsFor("EXTREME"), extremePoi, direction))
-    : { state: "TRACKING" as const, detail: "Setup 1 disabled beyond the outer 1% HTF dealing-range boundary; evaluating Setup 2 only" };
-  const extZone = measure("latestZone", () => memoized(input, "latestZone", [extremeSrc], direction, () => latestZone(extremeSrc, direction)));
-  const deepPdRouting = resolveDeepPdSetupRouting(deepPdExtreme, extS1.state);
-  const extS2 = deepPdRouting.evaluateSetup2
-    ? measure("setup2", () => evaluateSetup2(ltfCandles, views.htf, extZone, extLevels, direction, matrix.htf))
-    : null;
-  const decReady = decS1?.state === "AWAITING_LTF_CONFIRMATION";
-  const extReady = (!deepPdExtreme && extS1.state === "AWAITING_LTF_CONFIRMATION") || extS2?.state === "AWAITING_LTF_CHOCH";
-  const poiTrack: POITrack = decReady ? "DECISIONAL" : extReady ? "EXTREME" : decisionalEligible ? "DECISIONAL" : "EXTREME";
+  // Setup 1 and Setup 2 are paused for this isolation run. Keep only the
+  // structurally selected protected POI as shared context; neither legacy
+  // evaluator may select, activate, or authorize an entry.
+  const poiTrack: POITrack = decisionalEligible ? "DECISIONAL" : "EXTREME";
   let poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
-  let poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
-
-  // Protected High / Low of the dealing range the track works on.
+  const poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
   const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
-
-  // Setup 1 — Induced OB mitigation (respected POI).
-  const setup1 = deepPdExtreme ? extS1 : poiTrack === "DECISIONAL" ? decS1! : extS1;
-  let setupModel: SetupModel = deepPdRouting.allowSetup1Authorization && setup1.state === "AWAITING_LTF_CONFIRMATION" ? "SETUP_1_INDUCED_OB" : "NONE";
-  let setupState: SetupState = setup1.state;
-  let setupDetail = setup1.detail;
-  // The completed setup event, not the older OB creation timestamp, starts LTF tracking.
-  let poiActivationTs: number | undefined = setup1.activationTs;
-  let raidExtreme: number | undefined;
-  // Setup 2 — Liquidity raid / failed Extreme OB testing the protected level.
-  if (setupModel === "NONE" && poiTrack === "EXTREME" && extS2) {
-    const s2 = extS2;
-    const zone = extZone;
-    if (s2.state === "AWAITING_LTF_CHOCH" && s2.protectedLevel != null && s2.raidExtreme != null) {
-      setupModel = "SETUP_2_LIQUIDITY_RAID";
-      raidExtreme = s2.raidExtreme;
-      // Setup 2 confirms a liquidity raid; it does not create a new POI.
-      // Keep the original protected HTF order block as the only valid tap zone.
-      poi = extremePoi;
-      poiOrigin = extremeOrigin;
-      poiActivationTs = s2.activationTs;
-    }
-    if (s2.state !== "TRACKING" || setupModel !== "NONE") { setupState = s2.state; setupDetail = s2.detail; }
-  }
-  const setupReady = setupState === "AWAITING_LTF_CONFIRMATION" || setupState === "AWAITING_LTF_CHOCH";
+  const setupModel: SetupModel = "NONE";
+  const setupState: SetupState = "TRACKING";
+  const setupDetail = "Setup 1 and Setup 2 paused; Setup 3 Institutional State Machine is the only authorization model.";
+  const poiActivationTs: number | undefined = undefined;
+  const setupReady = false;
   // Checklist sweep is the raid that created the canonical HTF protected level.
   // It is deliberately not interchangeable with Setup 1's later IDM sweep,
   // Setup 2's engineered-liquidity raid, or Frequency's post-POI LTF sweep.
