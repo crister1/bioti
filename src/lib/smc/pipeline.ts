@@ -632,7 +632,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // TP2 is the opposing external boundary of the validated protected-level dealing range.
   // Without that canonical range there is no valid target and no trade authorization.
-  const tp2 = institutional.tp2 ?? canonicalRange?.externalRange ?? Number.NaN;
+  const tp2 = institutional.tp2 ?? Number.NaN;
   // TP1 is exactly halfway from the executable entry to external-liquidity TP2.
   const tp1 = Number.isFinite(tp2) ? entryB + (tp2 - entryB) * 0.5 : Number.NaN;
 
