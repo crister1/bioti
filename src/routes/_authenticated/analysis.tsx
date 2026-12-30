@@ -1,18 +1,15 @@
-import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { formatPrice } from "@/lib/format-price";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
-import { historyLimit } from "@/lib/market/history";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import { ActiveExecution } from "@/components/ActiveExecution";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
-import { loadPatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
-import { closedUpTo, ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
+import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
+import { buildLiveAnalysis, loadSharedLiveSnapshot, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 
 export const Route = createFileRoute("/_authenticated/analysis")({
@@ -56,8 +53,8 @@ function AnalysisPage() {
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  const [snapshot, setSnapshot] = useState<LiveMarketSnapshot | null>(null);
   const [lastUpdate, setLastUpdate] = useState<number>(0);
-  const fetchOhlcv = getOhlcvClient;
   const tick = useRef(0);
   const refreshSequence = useRef(0);
   const refreshInFlight = useRef(false);
@@ -69,18 +66,14 @@ function AnalysisPage() {
     const requestId = ++refreshSequence.current;
     setLoading(true);
     try {
-      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      const [res, mtfRes, htfRes] = await Promise.all([
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
-      ]);
+      const next = await loadSharedLiveSnapshot(asset, matrix);
       if (requestId !== refreshSequence.current) return;
-      setCandles(res.candles);
-      setMtfCandles(mtfRes.candles);
-      setHtfCandles(htfRes.candles);
-      setSource(res.source);
-      setLastUpdate(Date.now());
+      setSnapshot(next);
+      setCandles(next.candles);
+      setMtfCandles(next.mtfCandles);
+      setHtfCandles(next.htfCandles);
+      setSource(next.source);
+      setLastUpdate(next.cutoffTs);
     } catch (e) {
       console.error("[analysis] ohlcv error", e);
     } finally {
@@ -101,49 +94,12 @@ function AnalysisPage() {
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
 
-  const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
-  const [analysis, setAnalysis] = useState<ReturnType<typeof import("@/lib/smc/pipeline").processSMCStream> | null>(null);
+  const [analysis, setAnalysis] = useState<ReturnType<typeof buildLiveAnalysis>>(null);
   useEffect(() => {
-    let alive = true;
-    setBtcCtx(undefined);
-    if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, {}).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
-    void run();
-    const id = setInterval(run, 15000);
-    return () => { alive = false; clearInterval(id); };
-    // eslint-disable-next-line
-  }, [symbol, matrix, asset.type]);
-  useEffect(() => {
-    let alive = true;
-    setAnalysis(null);
-    if (!candles.length) return;
-    // Load the SMC pipeline only after the route has mounted. Keeping this out
-    // of the route's synchronous module graph prevents Vite's shared-chunk
-    // evaluation order from triggering a TDZ during the initial render.
-    void import("@/lib/smc/pipeline").then(({ processSMCStream }) => {
-      if (!alive) return;
-      const now = Date.now();
-      const ltfClosed = closedUpTo(candles, now, matrix.ltf) ?? [];
-      const mtfClosed = closedUpTo(mtfCandles, now, matrix.mtf) ?? [];
-      const htfClosed = closedUpTo(htfCandles, now, matrix.htf) ?? [];
-      if (!ltfClosed.length || !mtfClosed.length || !htfClosed.length) return;
-      const btcMacro = btcCtx ? closedUpTo(btcCtx.macro, now, matrix.htf) : undefined;
-      const btcInter = btcCtx ? closedUpTo(btcCtx.inter, now, matrix.mtf) : undefined;
-      const btcMicro = btcCtx ? closedUpTo(btcCtx.micro, now, matrix.ltf) : undefined;
-      const btc = btcMacro?.length && btcMicro?.length
-        ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
-        : undefined;
-      const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
-      setAnalysis(processSMCStream({
-        patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
-        btc,
-        symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed, volumeMultiplier, assetType: asset.type,
-      }));
-    }).catch((error) => {
-      console.error("[analysis] SMC pipeline failed to load", error);
-    });
-    return () => { alive = false; };
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, volumeMultiplier, btcCtx]);
+    setAnalysis(snapshot ? buildLiveAnalysis(snapshot, {
+      symbol, matrix, mode, assetType: asset.type, volumeMultiplier,
+    }) : null);
+  }, [snapshot, symbol, matrix, mode, volumeMultiplier, asset.type]);
 
   if (!analysis) {
     return (
