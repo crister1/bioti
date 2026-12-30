@@ -100,6 +100,7 @@ function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
  */
 export function selectExternalLiquidityPivot(
   pivots: Pivot[],
+  candles: Candle[],
   protectedIndex: number,
   protectedPrice: number,
   direction: Direction,
@@ -111,6 +112,12 @@ export function selectExternalLiquidityPivot(
       ? pivot.price > protectedPrice
       : pivot.price < protectedPrice;
     if (!beyondProtected) continue;
+    // A liquidity level already raided after its pivot formed is no longer a
+    // valid forward target at this evaluation cutoff.
+    const alreadySwept = direction === "LONG"
+      ? candles.slice(pivot.index + 1).some(c => c.high > pivot.price)
+      : candles.slice(pivot.index + 1).some(c => c.low < pivot.price);
+    if (alreadySwept) continue;
     if (!selected || (direction === "LONG"
       ? pivot.price > selected.price
       : pivot.price < selected.price)) selected = pivot;
@@ -195,7 +202,7 @@ export function evaluateInstitutionalEngine(
     if (firstBreakIndex < 0) continue;
 
     const candidateExternal = selectExternalLiquidityPivot(
-      opposing, candidate.index, candidate.price, direction,
+      opposing, htf, candidate.index, candidate.price, direction,
     );
     if (!candidateExternal) {
       candidateFailure ??= "No confirmed opposing external liquidity target.";
