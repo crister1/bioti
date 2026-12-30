@@ -7,6 +7,20 @@ import { processSMCStream } from "./pipeline";
 import type { AnalysisResult, Candle, Mode, TimeframeMatrix } from "./types";
 import { loadPatternOutcomes, type PatternScope } from "./pattern-memory";
 
+const VOLUME_MULTIPLIER_KEY = "bioti:live-volume-multiplier";
+
+export function readSharedVolumeMultiplier(): number {
+  if (typeof window === "undefined") return 1;
+  const value = Number(window.localStorage.getItem(VOLUME_MULTIPLIER_KEY));
+  return Number.isFinite(value) && value >= 0.5 && value <= 3 ? value : 1;
+}
+
+export function writeSharedVolumeMultiplier(value: number): void {
+  if (typeof window !== "undefined" && Number.isFinite(value)) {
+    window.localStorage.setItem(VOLUME_MULTIPLIER_KEY, String(value));
+  }
+}
+
 export interface LiveMarketSnapshot {
   candles: Candle[];
   mtfCandles: Candle[];
