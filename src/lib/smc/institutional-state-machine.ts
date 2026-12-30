@@ -1,6 +1,7 @@
 import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
 import { evaluateScob } from "./institutional";
+import { findBestInducementForPOI } from "./idm";
 
 export interface InstitutionalEngineResult {
   validStructure: boolean;
@@ -313,25 +314,25 @@ export function evaluateInstitutionalEngine(
     ? price < equilibrium ? "DISCOUNT" : price > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
     : price > equilibrium ? "PREMIUM" : price < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
 
-  // IDM is the first confirmed internal pivot on the correct side of the OB.
-  const idmPivot = pivots.find(p => p.index > obIndex && p.index < displacementIndex + 1 &&
-    p.side === side && (direction === "LONG" ? p.price > obHigh : p.price < obLow));
-  // In some feeds the displacement pivot is confirmed later; include all post-OB pivots,
-  // but insist that IDM sweep precedes the first actual OB tap in the LTF sequence.
-  const internal = idmPivot ?? pivots.find(p => p.index > obIndex && p.side === side &&
-    (direction === "LONG" ? p.price > obHigh : p.price < obLow));
-  const idmLevel = internal?.price ?? null;
-  // A pivot is not knowable until its two right-hand confirmation candles have closed.
-  // Do not allow an LTF sweep or OB tap that predates that confirmation timestamp.
-  const idmAvailableTs = internal
-    ? htf[internal.index + 2].ts + timeframeDurationMs(htfTimeframe)
+  // IDM is selected only from confirmed internal pivots formed after the
+  // completed BOS, strictly on the protective side of the primary POI.
+  const idm = findBestInducementForPOI(
+    htf,
+    { top: obHigh, bottom: obLow },
+    displacementIndex,
+    direction,
+    2,
+  );
+  const idmLevel = idm?.price ?? null;
+  // The candidate pivot is not knowable until its two right-hand candles close.
+  // LTF sweep and OB tap must both occur after that confirmation time.
+  const idmAvailableTs = idm
+    ? htf[idm.index + 2].ts + timeframeDurationMs(htfTimeframe)
     : Infinity;
   let tapIndex = -1;
   let sweepIndex = -1;
   if (idmLevel != null) {
     for (let i = 0; i < ltf.length; i++) {
-      // LTF timestamps are bar-open times. The bar opening exactly when the
-      // second right-hand HTF confirmation candle closes is the first eligible bar.
       if (ltf[i].ts < idmAvailableTs) continue;
       if (sweepIndex < 0 && (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel)) {
         sweepIndex = i;
