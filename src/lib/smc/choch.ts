@@ -130,120 +130,120 @@ export function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
 
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
-  // findSwings confirms a pivot only after two candles have closed on its right.
   const pivotConfirmationBars = 2;
 
   if (direction === "LONG") {
-    // Phase 1 — bearish continuation: a confirmed LL pivot whose BODY CLOSE
-    // breaks below the prior confirmed swing-low body-close level.
-    let llIndex = -1;
-    for (let i = lows.length - 1; i > 0; i--) {
-      const candidate = lows[i];
-      const previous = lows[i - 1];
-      if (bodyBreaks(candles[candidate], candles[previous].close, "SHORT")) {
-        llIndex = candidate;
-        break;
-      }
-    }
-    if (llIndex < 0) {
-      return { valid: false, validationType: "NONE", message: "No body-close confirmed Lower Low (close below the previous swing-low body level)" };
-    }
+    // Required chronology:
+    // confirmed LL → confirmed LH → bearish body close below LL →
+    // bullish body close above LH body-close level.
+    let sequence: { ll: number; lh: number } | null = null;
+    for (let i = lows.length - 1; i >= 1 && !sequence; i--) {
+      const ll = lows[i];
+      const previousLow = lows[i - 1];
+      if (candles[ll].low >= candles[previousLow].low) continue;
 
-    // Phase 2 — after the LL is itself confirmed, price must form a genuine
-    // Lower High: both its wick high and body close remain below the preceding
-    // confirmed swing high. Do not accept a pivot that overlaps LL confirmation.
-    const priorHighIndex = highs.filter((index) => index < llIndex).at(-1);
-    const lhCandidates = highs.filter((index) => index >= llIndex + pivotConfirmationBars + 1);
-    let lhIndex = -1;
-    if (priorHighIndex != null) {
-      for (let i = lhCandidates.length - 1; i >= 0; i--) {
-        const candidate = lhCandidates[i];
-        if (
-          candles[candidate].high < candles[priorHighIndex].high &&
-          candles[candidate].close < candles[priorHighIndex].close
-        ) {
-          lhIndex = candidate;
+      const priorHigh = highs.filter((index) => index < ll).at(-1);
+      if (priorHigh == null) continue;
+      const lhCandidates = highs.filter((index) => index >= ll + pivotConfirmationBars + 1);
+      for (let j = lhCandidates.length - 1; j >= 0; j--) {
+        const lh = lhCandidates[j];
+        if (candles[lh].high < candles[priorHigh].high &&
+            candles[lh].close < candles[priorHigh].close) {
+          sequence = { ll, lh };
           break;
         }
       }
     }
-    if (lhIndex < 0) {
+
+    if (!sequence) {
+      return { valid: false, validationType: "NONE", message: "Awaiting confirmed LL followed by a confirmed LH" };
+    }
+
+    const { ll, lh } = sequence;
+    const lhLevel = candles[lh].close;
+    let llBodyBreakIndex = -1;
+    for (let i = lh + pivotConfirmationBars + 1; i < candles.length; i++) {
+      if (bodyBreaks(candles[i], candles[ll].low, "SHORT")) {
+        llBodyBreakIndex = i;
+        break;
+      }
+    }
+    if (llBodyBreakIndex < 0) {
       return {
-        valid: false, validationType: "NONE", preRaidLevel: candles[llIndex].close,
-        message: "Lower Low body close confirmed — awaiting a confirmed Lower High",
+        valid: false, validationType: "NONE", preRaidLevel: lhLevel,
+        message: "LL and LH confirmed — awaiting bearish body close below the LL swing low",
       };
     }
 
-    // Phase 3 — only a later bullish candle BODY CLOSE above the LH candle's
-    // body-close level confirms the bullish CHoCH. The LH must already be
-    // confirmed by its two right-side closed candles before the break is counted.
-    const level = candles[lhIndex].close;
-    for (let i = lhIndex + pivotConfirmationBars + 1; i < candles.length; i++) {
-      if (bodyBreaks(candles[i], level, "LONG")) {
+    for (let i = llBodyBreakIndex + 1; i < candles.length; i++) {
+      if (bodyBreaks(candles[i], lhLevel, "LONG")) {
         return {
-          valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: level,
-          message: "Bullish CHoCH — LL body close → confirmed LH → bullish body close above LH body level",
+          valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: lhLevel,
+          message: "Bullish CHoCH — confirmed LL → confirmed LH → bearish body close below LL → bullish body close above LH",
           index: i, ts: candles[i].ts, direction,
         };
       }
     }
     return {
-      valid: false, validationType: "NONE", preRaidLevel: level,
-      message: "Lower Low and Lower High confirmed — awaiting bullish body close above the Lower High body level",
+      valid: false, validationType: "NONE", preRaidLevel: lhLevel,
+      message: "LL body break confirmed — awaiting bullish body close above the LH body-close level",
     };
   }
 
-  // Bearish mirror:
-  // HH body close above prior swing-high body level → confirmed HL →
-  // bearish body close below the HL body-close level.
-  let hhIndex = -1;
-  for (let i = highs.length - 1; i > 0; i--) {
-    const candidate = highs[i];
-    const previous = highs[i - 1];
-    if (bodyBreaks(candles[candidate], candles[previous].close, "LONG")) {
-      hhIndex = candidate;
-      break;
-    }
-  }
-  if (hhIndex < 0) {
-    return { valid: false, validationType: "NONE", message: "No body-close confirmed Higher High (close above the previous swing-high body level)" };
-  }
+  // Exact bearish mirror:
+  // confirmed HH → confirmed HL → bullish body close above HH →
+  // bearish body close below HL body-close level.
+  let sequence: { hh: number; hl: number } | null = null;
+  for (let i = highs.length - 1; i >= 1 && !sequence; i--) {
+    const hh = highs[i];
+    const previousHigh = highs[i - 1];
+    if (candles[hh].high <= candles[previousHigh].high) continue;
 
-  const priorLowIndex = lows.filter((index) => index < hhIndex).at(-1);
-  const hlCandidates = lows.filter((index) => index >= hhIndex + pivotConfirmationBars + 1);
-  let hlIndex = -1;
-  if (priorLowIndex != null) {
-    for (let i = hlCandidates.length - 1; i >= 0; i--) {
-      const candidate = hlCandidates[i];
-      if (
-        candles[candidate].low > candles[priorLowIndex].low &&
-        candles[candidate].close > candles[priorLowIndex].close
-      ) {
-        hlIndex = candidate;
+    const priorLow = lows.filter((index) => index < hh).at(-1);
+    if (priorLow == null) continue;
+    const hlCandidates = lows.filter((index) => index >= hh + pivotConfirmationBars + 1);
+    for (let j = hlCandidates.length - 1; j >= 0; j--) {
+      const hl = hlCandidates[j];
+      if (candles[hl].low > candles[priorLow].low &&
+          candles[hl].close > candles[priorLow].close) {
+        sequence = { hh, hl };
         break;
       }
     }
   }
-  if (hlIndex < 0) {
+
+  if (!sequence) {
+    return { valid: false, validationType: "NONE", message: "Awaiting confirmed HH followed by a confirmed HL" };
+  }
+
+  const { hh, hl } = sequence;
+  const hlLevel = candles[hl].close;
+  let hhBodyBreakIndex = -1;
+  for (let i = hl + pivotConfirmationBars + 1; i < candles.length; i++) {
+    if (bodyBreaks(candles[i], candles[hh].high, "LONG")) {
+      hhBodyBreakIndex = i;
+      break;
+    }
+  }
+  if (hhBodyBreakIndex < 0) {
     return {
-      valid: false, validationType: "NONE", preRaidLevel: candles[hhIndex].close,
-      message: "Higher High body close confirmed — awaiting a confirmed Higher Low",
+      valid: false, validationType: "NONE", preRaidLevel: hlLevel,
+      message: "HH and HL confirmed — awaiting bullish body close above the HH swing high",
     };
   }
 
-  const level = candles[hlIndex].close;
-  for (let i = hlIndex + pivotConfirmationBars + 1; i < candles.length; i++) {
-    if (bodyBreaks(candles[i], level, "SHORT")) {
+  for (let i = hhBodyBreakIndex + 1; i < candles.length; i++) {
+    if (bodyBreaks(candles[i], hlLevel, "SHORT")) {
       return {
-        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: level,
-        message: "Bearish CHoCH — HH body close → confirmed HL → bearish body close below HL body level",
+        valid: true, validationType: "BODY_CHOCH_STRICT", preRaidLevel: hlLevel,
+        message: "Bearish CHoCH — confirmed HH → confirmed HL → bullish body close above HH → bearish body close below HL",
         index: i, ts: candles[i].ts, direction,
       };
     }
   }
   return {
-    valid: false, validationType: "NONE", preRaidLevel: level,
-    message: "Higher High and Higher Low confirmed — awaiting bearish body close below the Higher Low body level",
+    valid: false, validationType: "NONE", preRaidLevel: hlLevel,
+    message: "HH body break confirmed — awaiting bearish body close below the HL body-close level",
   };
 }
 
