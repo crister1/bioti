@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
-import { deriveProtectedStopLoss, evaluateInstitutionalEngine } from "./institutional-state-machine";
+import { deriveChecklistLifecycle, deriveProtectedStopLoss, evaluateInstitutionalEngine } from "./institutional-state-machine";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -597,6 +597,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
     evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB, matrix.htf));
+  const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -703,32 +704,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: institutional.validStructure,
-      detail: institutional.validStructure ? "Confirmed swept protected swing and subsequent body-close structure break" : institutional.reasons[0] ?? "Protected structure unavailable",
+      passed: checklistLifecycle.canonicalSweep,
+      detail: checklistLifecycle.canonicalSweep ? sweep.message : sweep.message,
     },
     {
       key: "choch",
       label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
-      passed: institutional.ltfConfirmed,
-      detail: !institutional.ltfConfirmed ? (institutional.reasons.find(r => r.includes("LTF")) ?? "Waiting for post-OB-tap LTF confirmation") : ltfTrigger === "SCOB"
-        ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
-        : !choch.valid
-        ? choch.message
-        : opposingChochLive
-        ? `LTF CHoCH printed against the ${direction} bias — bias has not flipped yet`
-        : !htfPoiValid
-        ? "LTF CHoCH printed, but no valid HTF/MTF POI to anchor it"
-        : !tapped
-        ? "LTF CHoCH printed away from the HTF POI — waiting for a tap"
-        : !poiInReach
-        ? `Price has left the POI — entry is ${(entryReach / (atr14 || 1)).toFixed(1)}× ATR away (max 3×)`
-        : choch.message,
+      passed: checklistLifecycle.ltfConfirmed,
+      detail: checklistLifecycle.ltfConfirmed
+        ? `Institutional ${institutional.ltfConfirmation ?? "LTF"} confirmation followed the IDM sweep and primary OB tap.`
+        : institutional.reasons.find(r => r.includes("LTF")) ?? "Waiting for post-IDM-sweep primary OB tap and LTF confirmation",
     },
     {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
-      passed: institutional.idmSwept && institutional.obTapped,
-      detail: institutional.idmSwept && institutional.obTapped
+      passed: checklistLifecycle.idmSweep && checklistLifecycle.primaryObTapped,
+      detail: checklistLifecycle.idmSweep && checklistLifecycle.primaryObTapped
         ? `Institutional IDM swept before primary OB tap · IDM ${institutional.idmLevel}`
         : institutional.reasons.find(r => r.includes("inducement") || r.includes("OB has not")) ?? "Awaiting IDM sweep followed by primary OB tap",
     },
@@ -869,7 +860,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     entryAggressive: entryA,
     entryConservative: entryB,
     stopLoss,
-    inducement: { price: poi.inducementPrice ?? 0, state: sweep.swept ? "swept" : "pending" },
+    inducement: { price: institutional.idmLevel ?? 0, state: checklistLifecycle.idmSweep ? "swept" : "pending" },
     tp1,
     tp2,
     bsl,
@@ -893,7 +884,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     poiTrack,
