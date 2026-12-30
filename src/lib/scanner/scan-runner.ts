@@ -5,7 +5,11 @@
 import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit, scanHistoryLimit } from "@/lib/market/history";
 import { createRateSafeOhlcvFetcher } from "./ohlcv-rate-safe";
-import { closedUpTo, loadBtcCandles, needsBtcFilter, processSMCStream, ALL_MATRICES, type Candle, type Mode, type TimeframeMatrix } from "@/lib/smc";
+import { ALL_MATRICES } from "@/lib/smc/matrix";
+import { closedUpTo } from "@/lib/smc/backtest";
+import { loadBtcCandles, needsBtcFilter } from "@/lib/smc/btc-context";
+import { processSMCStream } from "@/lib/smc/pipeline";
+import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 import { scanUniverse, WIN_RATE_MIN, type OhlcvFetcher, type ScanMetrics } from "./orchestrator";
 import { readSharedScan, writeSharedScan } from "./scan-cache";
 import {
