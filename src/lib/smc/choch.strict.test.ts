@@ -23,6 +23,11 @@ const bullishSequence = (): Candle[] => [
   mk(12, 102, 103, 96, 101),
   mk(13, 101, 104, 97, 102),
   mk(14, 104, 108, 102, 106), // bullish body close above LH body level
+  mk(15, 106, 110.5, 104, 109),
+  mk(16, 109, 109.5, 105, 108),
+  mk(17, 108, 108.5, 106, 107),
+  mk(18, 107, 109, 107, 108),
+  mk(19, 108, 110, 108, 109),
 ];
 
 const mirror = (candles: Candle[]): Candle[] => candles.map((c) => ({
