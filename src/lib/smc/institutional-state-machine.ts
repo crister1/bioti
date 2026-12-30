@@ -24,6 +24,31 @@ export interface InstitutionalEngineResult {
 interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
 
 /**
+ * Place the stop beyond BOTH the protected liquidity extreme and the primary
+ * order-block boundary. Returns null when the resulting stop is on the wrong
+ * side of entry or any required price is invalid.
+ */
+export function deriveProtectedStopLoss(
+  direction: Direction,
+  entry: number,
+  protectedLevel: number,
+  obHigh: number,
+  obLow: number,
+  buffer: number,
+): number | null {
+  if (![entry, protectedLevel, obHigh, obLow, buffer].every(Number.isFinite) ||
+      entry <= 0 || protectedLevel <= 0 || obLow <= 0 || obHigh <= obLow || buffer < 0) return null;
+  const anchor = direction === "LONG"
+    ? Math.min(protectedLevel, obLow)
+    : Math.max(protectedLevel, obHigh);
+  const stop = direction === "LONG" ? anchor - buffer : anchor + buffer;
+  if (!Number.isFinite(stop) || stop <= 0) return null;
+  return direction === "LONG"
+    ? stop < entry ? stop : null
+    : stop > entry ? stop : null;
+}
+
+/**
  * Return the first body-close BOS candle after a swept protected swing, provided
  * the protected origin is still intact at the current closed-candle cutoff.
  * Suffix extrema make the invalidation check O(1) after the first break.
@@ -314,7 +339,7 @@ export function evaluateInstitutionalEngine(
   }
 
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
-  const stopLoss = direction === "LONG" ? protectedPivot.price - buffer : protectedPivot.price + buffer;
+  const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
   const tp2 = external.price;
   const tp1 = entry + (tp2 - entry) * 0.5;
   const risk = Math.abs(entry - stopLoss);
@@ -324,6 +349,9 @@ export function evaluateInstitutionalEngine(
   if (!idmSwept) reasons.push("The inducement level has not been swept before the OB tap.");
   if (!obTapped) reasons.push("The OB has not been tapped after the IDM sweep.");
   if (!ltfConfirmed) reasons.push("No post-tap lower-timeframe body-close or engulfing confirmation.");
+  if (stopLoss == null) reasons.push(direction === "LONG"
+    ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
+    : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
   if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
   const validStructure = true;
   return {
