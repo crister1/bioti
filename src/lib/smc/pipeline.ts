@@ -238,7 +238,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
     criticalFilterFailed: res.failureReasons.length > 0 && !triggered,
-    tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: triggered && res.ltfTrigger != null ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
 }
@@ -705,7 +705,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
       passed: checklistLifecycle.canonicalSweep,
-      detail: checklistLifecycle.canonicalSweep ? sweep.message : sweep.message,
+      detail: sweep.message,
     },
     {
       key: "choch",
