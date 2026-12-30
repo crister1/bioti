@@ -161,7 +161,7 @@ export interface AnalysisResult {
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Extreme POI premium/discount eligibility of the MTF Decisional POI, evaluated on closed native Extreme-hierarchy candles at this setup cutoff. */
   htfPdQualified?: boolean | null;
-  /** MTF Decisional POI midpoint location within the Extreme POI dealing range (0=low, 100=high). */
+  /** Authorized institutional primary OB midpoint location within the captured HTF dealing range (0=low, 100=high). */
   extremePoiFibPercent?: number | null;
   /** Exact canonical HTF dealing range used by the Extreme POI PD/Fib gate. */
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
