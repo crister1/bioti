@@ -217,6 +217,10 @@ export interface BacktestResult {
   institutionalRejections: Record<string, number>;
   /** Every institutional rejection condition counted once per failed scored candle. */
   institutionalRejectionConditions: Record<string, number>;
+  /** Repeated signals for an already-seen originating POI, suppressed before order creation. */
+  duplicateSetupsSkipped: number;
+  /** Evaluations skipped while a pending order or open position already exists. */
+  busySkips: number;
   /** Scored candles that passed the independent 35/35 Core SMC gate at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -434,6 +438,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   let scored = 0;
   const institutionalRejections: Record<string, number> = {};
   const institutionalRejectionConditions: Record<string, number> = {};
+  let duplicateSetupsSkipped = 0;
+  let busySkips = 0;
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
@@ -628,6 +634,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // Enforce the UI's one-position-at-a-time execution contract. This also
     // prevents stacking duplicate pending limits while an earlier POI is live.
     if (pending.length > 0 || positions.length > 0) {
+      busySkips++;
       if (profiling) profile.busySkips++;
       continue;
     }
@@ -670,7 +677,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // Both setup models originate from the same protected POI identity.
     // Confirmation type and execution OB must not create a second identity.
     const setupKey = backtestPoiIdentity(res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low);
-    if (seenSetups.has(setupKey)) continue;
+    if (seenSetups.has(setupKey)) {
+      duplicateSetupsSkipped++;
+      continue;
+    }
     seenSetups.add(setupKey);
     qualified++;
     const risk = Math.abs(entry - sl);
@@ -773,6 +783,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     signalsScored: scored,
     institutionalRejections,
     institutionalRejectionConditions,
+    duplicateSetupsSkipped,
+    busySkips,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     patternMemoryRejected,
