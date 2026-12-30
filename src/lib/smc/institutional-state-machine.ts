@@ -375,7 +375,7 @@ export function evaluateInstitutionalEngine(
   const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
   // Classify the proposed execution price, not the latest market close. The pipeline
   // reports current-price PD separately; authorization must match the actual entry.
-  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (obHigh + obLow) / 2;
+  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (direction === "LONG" ? obHigh : obLow);
   const price = entry;
   const pd = direction === "LONG"
     ? price < equilibrium ? "DISCOUNT" : price > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
