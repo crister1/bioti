@@ -606,10 +606,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     institutionalPdRange.high > institutionalPdRange.low &&
     institutionalPdRange.equilibrium >= institutionalPdRange.low &&
     institutionalPdRange.equilibrium <= institutionalPdRange.high;
-  // Setup 3 owns the canonical entry: midpoint of its qualified primary HTF OB.
+  // Setup 3 uses the directional edge of its qualified primary HTF OB:
+  // LONG enters at OB High; SHORT enters at OB Low.
   // Legacy execution-OB calculations remain supplementary diagnostics only.
   if (institutional.obHigh != null && institutional.obLow != null) {
-    entryB = (institutional.obHigh + institutional.obLow) / 2;
+    entryB = direction === "LONG" ? institutional.obHigh : institutional.obLow;
   }
   const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
   // The institutional engine is the single authority for setup confirmation. The
