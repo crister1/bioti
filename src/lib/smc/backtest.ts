@@ -120,7 +120,7 @@ export interface BacktestTrade {
   poiHigh: number;
   poiLow: number;
   /** LTF confirmation(s) present on the signal candle. */
-  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
   /** Closest post-confirmation price that did not touch the OB entry, before eventual fill. */
   closestMissPrice: number | null;
   closestMissDistance: number | null;
@@ -155,7 +155,7 @@ export interface BacktestNoFillReport {
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
   poiHigh: number;
   poiLow: number;
-  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+  ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
   closestMissPrice: number | null;
   closestMissDistance: number | null;
   closestMissTs: number | null;
@@ -221,6 +221,8 @@ export interface BacktestResult {
   duplicateSetupsSkipped: number;
   /** Evaluations skipped while a pending order or open position already exists. */
   busySkips: number;
+  /** Filled positions still open when available candle history ended. */
+  openPositionsAtEnd: number;
   /** Scored candles that passed the independent 35/35 Core SMC gate at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -458,7 +460,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null;
     htfProtectedLevel: number | null; htfExternalBoundary: number | null; htfEquilibrium: number | null;
     extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiTs: number; poiHigh: number; poiLow: number;
-    ltfConfirmation: "CHOCH" | "SCOB" | "BOTH" | "NONE";
+    ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
@@ -660,8 +662,11 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine));
       profile.engineCalls++;
     }
-    if (!res.confluence.triggered) {
-      const reasons = res.institutionalRejectionReasons ?? [];
+    if (!res.confluence.triggered || !res.ltfTrigger) {
+      const reasons = [...(res.institutionalRejectionReasons ?? [])];
+      if (!res.ltfTrigger && !reasons.some((reason) => reason.includes("CHoCH") || reason.includes("SCOB"))) {
+        reasons.push("No post-tap LTF CHoCH or Single Candle Order Block (SCOB) confirmation.");
+      }
       const primaryReason = reasons[0] ?? "Institutional engine rejected without a reason";
       institutionalRejections[primaryReason] = (institutionalRejections[primaryReason] ?? 0) + 1;
       for (const reason of new Set(reasons.length ? reasons : [primaryReason])) {
@@ -689,9 +694,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     if (dir === "LONG" ? sl >= entry || tp <= entry : sl <= entry || tp >= entry) { filtered++; continue; }
 
     const spread = res.spread ?? estimatedSpread(entry, symbol, opts.assetType);
-    const chochPresent = res.choch.valid;
-    const scobPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
-    const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : scobPresent ? "SCOB" : "NONE";
+    const chochPresent = res.ltfTrigger === "CHOCH" && res.choch.valid;
+    const scobPatternPresent = res.scob?.phase === "PRE_ENTRY" || res.scob?.phase === "TRIGGERED";
+    const scobPresent = scobPatternPresent && (res.ltfTrigger === "SCOB" || res.ltfTrigger === "CHOCH");
+    const ltfConfirmation = chochPresent && scobPresent ? "BOTH" : chochPresent ? "CHOCH" : "SCOB";
     const poiMidpoint = (res.poi.ob.high + res.poi.ob.low) / 2;
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
@@ -785,6 +791,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     institutionalRejectionConditions,
     duplicateSetupsSkipped,
     busySkips,
+    openPositionsAtEnd: positions.length,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     patternMemoryRejected,

@@ -1,5 +1,6 @@
 import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
+import { evaluateScob } from "./institutional";
 
 export interface InstitutionalEngineResult {
   validStructure: boolean;
@@ -13,6 +14,7 @@ export interface InstitutionalEngineResult {
   idmSwept: boolean;
   obTapped: boolean;
   ltfConfirmed: boolean;
+  ltfConfirmation: "CHOCH" | "SCOB" | null;
   rr: number;
   tp1: number | null;
   tp2: number | null;
@@ -151,6 +153,26 @@ export function selectExternalLiquidityPivot(
   return selected;
 }
 
+
+export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
+
+/** Only a confirmed directional CHoCH or SCOB formed strictly after the POI tap qualifies. */
+export function detectPostTapLtfConfirmation(
+  candles: Candle[], tapIndex: number, direction: Direction,
+): InstitutionalLtfConfirmation | null {
+  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
+  const opposite = direction === "LONG" ? "HIGH" : "LOW";
+  const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
+  const postTap = candles.slice(tapIndex + 1);
+  for (let i = tapIndex + 1; i < candles.length; i++) {
+    const ref = pivots.filter(p => p.index + 2 < i).at(-1);
+    if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return "CHOCH";
+    const scob = evaluateScob(postTap.slice(0, i - tapIndex), direction);
+    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
+  }
+  return null;
+}
+
 /**
  * Closed-candle SMC state machine. It deliberately has no indicator dependencies.
  * Sweeps use wicks; BOS/CHoCH and invalidation use candle closes.
@@ -165,7 +187,7 @@ export function evaluateInstitutionalEngine(
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, idmLevel: null,
-    idmSwept: false, obTapped: false, ltfConfirmed: false, rr: 0,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
   if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
@@ -321,22 +343,9 @@ export function evaluateInstitutionalEngine(
   const idmSwept = sweepIndex >= 0;
   const obTapped = tapIndex >= 0 && idmSwept && sweepIndex < tapIndex;
 
-  // LTF confirmation is a post-tap body close through the most recent confirmed opposite
-  // pivot, or a directionally-engulfing candle. No forming candle participates.
-  let ltfConfirmed = false;
-  if (obTapped) {
-    const ltfPivots = confirmedPivots(ltf);
-    const ref = ltfPivots.filter(p => p.side === opposite && p.index + 2 <= tapIndex).at(-1);
-    for (let i = tapIndex + 1; i < ltf.length; i++) {
-      const c = ltf[i];
-      const bodyBreak = ref && (direction === "LONG" ? c.close > ref.price : c.close < ref.price);
-      const prior = ltf[i - 1];
-      const engulf = prior && (direction === "LONG"
-        ? c.close > c.open && prior.close < prior.open && c.close > prior.open && c.open <= prior.close
-        : c.close < c.open && prior.close > prior.open && c.close < prior.open && c.open >= prior.close);
-      if (bodyBreak || engulf) { ltfConfirmed = true; break; }
-    }
-  }
+  // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
+  const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction) : null;
+  const ltfConfirmed = ltfConfirmation != null;
 
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
   const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
@@ -348,7 +357,7 @@ export function evaluateInstitutionalEngine(
   if (pd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Entry is not in the required premium/discount array.");
   if (!idmSwept) reasons.push("The inducement level has not been swept before the OB tap.");
   if (!obTapped) reasons.push("The OB has not been tapped after the IDM sweep.");
-  if (!ltfConfirmed) reasons.push("No post-tap lower-timeframe body-close or engulfing confirmation.");
+  if (!ltfConfirmed) reasons.push("No post-tap LTF CHoCH or Single Candle Order Block (SCOB) confirmation.");
   if (stopLoss == null) reasons.push(direction === "LONG"
     ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
     : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
@@ -357,7 +366,7 @@ export function evaluateInstitutionalEngine(
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: external.price,
     equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept, obTapped,
-    ltfConfirmed, rr, tp1, tp2, stopLoss,
+    ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
 }

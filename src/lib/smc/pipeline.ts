@@ -249,7 +249,7 @@ export function processSMCStream(input: ProcessInput): AnalysisResult {
   // Pattern Memory is a live authorization modifier only. Assess it after the
   // baseline Core SMC gate passes, but before the final authorization is returned.
   // Incomplete signatures remain UNPROVEN and cannot alter the Core SMC score.
-  if (!input.patternMemory || !res.confluence.triggered || !res.setupModel || res.setupModel === "NONE" || !res.ltfTrigger || res.ltfTrigger === "NONE") return res;
+  if (!input.patternMemory || !res.confluence.triggered || !res.setupModel || res.setupModel === "NONE" || !res.ltfTrigger) return res;
 
   const assessment = assessPattern(
     {
@@ -538,12 +538,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // never qualify as the execution trigger for this setup.
   const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction, input.formingCandle);
   const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
-  // SCOB is an execution trigger, not a substitute for directional structure.
-  const scobLtfAligned = latestChoch.valid && latestChoch.direction === direction;
-  const scobFired = scobAtPoi && scobLtfAligned &&
-    (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  const ltfTrigger: "CHOCH" | "SCOB" | "NONE" = chochQualified ? "CHOCH" : scobFired ? "SCOB" : "NONE";
-  const ltfConfirmed = ltfTrigger !== "NONE";
+  // SCOB is an independent alternative; it must be directional and post-POI,
+  // but does not require a separate CHoCH to be present.
+  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
+  const ltfTrigger: "CHOCH" | "SCOB" | undefined = chochQualified ? "CHOCH" : scobFired ? "SCOB" : undefined;
+  const ltfConfirmed = ltfTrigger != null;
 
   // CHoCH pathway: bind the execution OB to a directional zone whose
   // displacement actually breaks the CHoCH reference level. The CHoCH and zone
@@ -713,8 +712,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: institutional.ltfConfirmed,
       detail: !institutional.ltfConfirmed ? (institutional.reasons.find(r => r.includes("lower-timeframe")) ?? "Waiting for post-OB-tap LTF confirmation") : ltfTrigger === "SCOB"
         ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
-        : scobAtPoi && !scobLtfAligned && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED")
-        ? `SCOB blocked · confirmed post-POI LTF structure does not align with HTF ${direction} bias`
         : !choch.valid
         ? choch.message
         : opposingChochLive

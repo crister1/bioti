@@ -6,6 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
+import { detectPostTapLtfConfirmation } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -258,6 +259,26 @@ describe("Backtest POI identity / duplicate protection", () => {
     expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
     expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
     expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
+  });
+});
+
+
+describe("Institutional LTF confirmation allowlist", () => {
+  it("accepts a confirmed body-close CHoCH formed after the POI tap", () => {
+    const candles = [mk(0,10,10.5,9.5,10),mk(1,10,11,9.8,10.5),mk(2,10.5,12,10,11.5),mk(3,11,11.5,10.5,11),mk(4,10.8,11.2,10,10.5),mk(5,11,13,10.8,12.5)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("CHOCH");
+  });
+  it("accepts SCOB independently without a separate CHoCH", () => {
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,101.5,103)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
+  });
+  it("does not reuse a SCOB sequence formed before the POI tap", () => {
+    const candles = [mk(0,100,101,99,100.5),mk(1,102,104,101.5,103),mk(2,100,100.5,99,100)];
+    expect(detectPostTapLtfConfirmation(candles,2,"LONG")).toBeNull();
+  });
+  it("does not accept a directional engulfing candle as a substitute", () => {
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,99.5,100,98.5,99),mk(2,99,102,98.8,101.5)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
   });
 });
 
