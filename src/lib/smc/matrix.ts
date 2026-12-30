@@ -1,16 +1,21 @@
 import type { Candle, Timeframe, TimeframeMatrix } from "./types";
 
 // Model 1 — Balanced Harmonic Framework + Matrix D (Institutional Macro).
-export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M1", mtf: "M5", htf: "M15" };
+export const MATRIX_A: TimeframeMatrix = { name: "A", label: "Micro Scalp", ltf: "M5", mtf: "M15", htf: "M30" };
 export const MATRIX_B: TimeframeMatrix = { name: "B", label: "Day Trade", ltf: "M5", mtf: "M15", htf: "1H" };
 export const MATRIX_C: TimeframeMatrix = { name: "C", label: "Swing Momentum", ltf: "M15", mtf: "1H", htf: "4H" };
 export const MATRIX_D: TimeframeMatrix = { name: "D", label: "Institutional Macro", ltf: "M15", mtf: "4H", htf: "1D" };
 
 export const ALL_MATRICES = [MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D];
 
-export function matrixFromLTF(ltf: Timeframe): TimeframeMatrix {
-  if (ltf === "M1") return MATRIX_A;
+export function matrixFromLTF(ltf: Timeframe, matrixName?: TimeframeMatrix["name"]): TimeframeMatrix {
+  if (matrixName) {
+    return ALL_MATRICES.find((matrix) => matrix.name === matrixName && matrix.ltf === ltf)
+      ?? (ltf === "M5" ? MATRIX_B : MATRIX_C);
+  }
+  // M5 is shared by A and B; retain B as the legacy default when no identity is supplied.
   if (ltf === "M5") return MATRIX_B;
+  if (ltf === "M15") return MATRIX_C;
   return MATRIX_C;
 }
 
@@ -45,12 +50,12 @@ export const TF_MINUTES: Record<Timeframe, number> = {
   M1: 1, M5: 5, M15: 15, M30: 30, "1H": 60, "4H": 240, "1D": 1440,
 };
 
-/** How many LTF candles compose one `to` candle. */
-/** Candle timestamps are bar-open times; returns the exclusive bar-close boundary. */
+/** Candle timestamps are bar-open times; this returns the exclusive bar-close boundary. */
 export function timeframeDurationMs(timeframe: Timeframe): number {
   return TF_MINUTES[timeframe] * 60_000;
 }
 
+/** How many LTF candles compose one `to` candle. */
 export function tfRatio(from: Timeframe, to: Timeframe): number {
   return Math.max(1, Math.round(TF_MINUTES[to] / TF_MINUTES[from]));
 }
