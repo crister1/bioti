@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { backtestPoiIdentity, closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 import { validFibEntry } from "./fib";
 
@@ -8,6 +8,15 @@ const candle = (ts: number, low: number, high: number): Candle => ({
 });
 
 describe("backtest execution lifecycle", () => {
+  it("deduplicates the same originating POI even when recalculated bounds drift", () => {
+    expect(backtestPoiIdentity("LONG", 123456, 105, 100))
+      .toBe(backtestPoiIdentity("LONG", 123456, 105.2, 100.1));
+    expect(backtestPoiIdentity("SHORT", 123456, 105, 100))
+      .not.toBe(backtestPoiIdentity("LONG", 123456, 105, 100));
+    expect(backtestPoiIdentity("LONG", 123456, 105, 100))
+      .not.toBe(backtestPoiIdentity("LONG", 123457, 105, 100));
+  });
+
   it("keeps directional premium/discount qualification without relative POI Fib ordering", () => {
     const range = { high: 200, low: 100 };
     // Both entries are valid in their directional PD zones regardless of POI midpoint.
