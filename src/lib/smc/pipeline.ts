@@ -19,6 +19,7 @@ import {
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
+import { evaluateInstitutionalEngine } from "./institutional-state-machine";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -594,6 +595,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const executionObValid = executionPoi?.status === "VALID_PROTECTED";
   const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
   const entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
+  // New institutional state machine is the sole Core SMC authorization source.
+  // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
+  const institutional = measure("institutionalStateMachine", () =>
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB));
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -613,7 +618,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // SCOB payload: SL anchored on Candle 1's opposite extreme.
   const safeAnchor = ltfTrigger === "SCOB" ? scob.anchor! : slAnchor;
   const slBuffer = rb.total;
-  const stopLoss = direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer;
+  const stopLoss = institutional.stopLoss ?? (direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer);
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -627,8 +632,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // TP2 is the opposing external boundary of the validated protected-level dealing range.
   // Without that canonical range there is no valid target and no trade authorization.
-  const tp2 = canonicalRange?.externalRange ?? Number.NaN;
-  const tp1 = Number.isFinite(tp2) ? entryB + (tp2 - entryB) * 0.6 : Number.NaN;
+  const tp2 = institutional.tp2 ?? canonicalRange?.externalRange ?? Number.NaN;
+  // TP1 is exactly halfway from the executable entry to external-liquidity TP2.
+  const tp1 = Number.isFinite(tp2) ? entryB + (tp2 - entryB) * 0.5 : Number.NaN;
 
   const unsweptBeyond = unsweptPoolsBeyondSL(pools, stopLoss, direction);
   // Report the SAME metric the checklist enforces: pools beyond SL that are not yet swept.
@@ -702,14 +708,14 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: sweep.swept,
-      detail: sweep.message,
+      passed: institutional.validStructure,
+      detail: institutional.validStructure ? "Confirmed swept protected swing and subsequent body-close structure break" : institutional.reasons[0] ?? "Protected structure unavailable",
     },
     {
       key: "choch",
       label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
-      passed: ltfConfirmed,
-      detail: ltfTrigger === "SCOB"
+      passed: institutional.ltfConfirmed,
+      detail: !institutional.ltfConfirmed ? (institutional.reasons.find(r => r.includes("lower-timeframe")) ?? "Waiting for post-OB-tap LTF confirmation") : ltfTrigger === "SCOB"
         ? `3-Bar SCOB ${scob.phase === "PRE_ENTRY" ? "Pre-Entry" : "triggered"} · ${scob.reason}`
         : scobAtPoi && !scobLtfAligned && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED")
         ? `SCOB blocked · confirmed post-POI LTF structure does not align with HTF ${direction} bias`
@@ -728,23 +734,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "loading_zone",
       label: `Loading Zone + Inducement (${poiTrack} ${poiOrigin} POI)`,
-      passed: poi.status === "VALID_PROTECTED" && setupReady,
-      detail: poi.status !== "VALID_PROTECTED"
-        ? "no protected zone"
-        : `${setupModel === "NONE" ? "Setup pending" : setupModel === "SETUP_1_INDUCED_OB" ? "Setup 1 · Induced OB" : "Setup 2 · Liquidity Raid"} · ${setupState} · ${setupDetail}`,
+      passed: institutional.idmSwept && institutional.obTapped,
+      detail: institutional.idmSwept && institutional.obTapped
+        ? `Institutional IDM swept before primary OB tap · IDM ${institutional.idmLevel}`
+        : institutional.reasons.find(r => r.includes("inducement") || r.includes("OB has not")) ?? "Awaiting IDM sweep followed by primary OB tap",
     },
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
-      passed: fibValid,
-      detail: `Execution OB ${executionObValid ? "VALID" : "UNAVAILABLE"} · Entry Fib ${(entryFibVal * 100).toFixed(2)}% · ${entryZone} · Current ${(currentFibVal * 100).toFixed(0)}% · ${currentZone} · ${poiTrack} ${pdSource}${pdOk ? ` · PD ${matrixPd?.resolution.activeTimeframe ?? "range"}${matrixPd?.resolution.isOverridden ? " (80/20 override)" : ""} · ${pd!.state.activeArrays.length} arrays` : ""}`,
+      passed: institutional.premiumDiscount === (direction === "LONG" ? "DISCOUNT" : "PREMIUM") && institutional.rr >= 2,
+      detail: `Institutional ${institutional.premiumDiscount} · RR ${institutional.rr.toFixed(2)} · ${institutional.reasons.find(r => r.includes("premium/discount") || r.includes("2.0R")) ?? "External-liquidity target validated"}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
   ];
 
   // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
-  const coreSMCValid =
-    ltfConfirmed && checklist.every((r) => r.passed || r.key === "unswept_pools");
+  const coreSMCValid = institutional.authorized;
 
   const crtActive = (() => {
     // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
