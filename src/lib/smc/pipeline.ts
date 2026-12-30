@@ -435,9 +435,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const extremePdLow = extremePd?.state.lowestLow ?? 0;
   const extremePdRangeValid = !!canonicalRange && extremePdHigh > extremePdLow &&
     Number.isFinite(extremePdHigh) && Number.isFinite(extremePdLow);
-  const extremePoiFibPercent = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid
-    ? fibLevel(decisionalPoi.ob.mid, extremePdHigh, extremePdLow) * 100
-    : null;
   const extremePoiPdQualified = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid &&
     validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction);
   const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
@@ -880,7 +877,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : null,
     poiTrack,
     htfPdQualified,
-    extremePoiFibPercent,
+    extremePoiFibPercent: institutional.obHigh != null && institutional.obLow != null && extremePdRangeValid
+      ? fibLevel((institutional.obHigh + institutional.obLow) / 2, extremePdHigh, extremePdLow) * 100
+      : null,
     extremePoiPdRange: extremePdRangeValid && extremePd
       ? { high: extremePdHigh, low: extremePdLow, equilibrium: extremePd.state.equilibrium }
       : null,
