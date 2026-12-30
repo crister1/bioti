@@ -1,4 +1,4 @@
-import type { Candle, ConfluenceModule, Mode, Timeframe, TimeframeMatrix } from "./types";
+import type { Candle, ConfluenceModule, Mode, OrderBlock, Timeframe, TimeframeMatrix } from "./types";
 import { barInterval, closedLtfCandleCutoff, closedUpTo, timeframeDurationMs } from "./matrix";
 export { barInterval, closedLtfCandleCutoff, closedUpTo } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
@@ -30,9 +30,9 @@ export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE"
 
 /** A usable primary OB must have real positive bounds and a consistent midpoint. */
 export function isValidInstitutionalOb(
-  ob: { high: number; low: number; mid: number; ts: number; direction: "LONG" | "SHORT" } | null | undefined,
+  ob: OrderBlock | null | undefined,
   direction: "LONG" | "SHORT",
-): boolean {
+): ob is OrderBlock {
   if (!ob || ob.direction !== direction ||
       ![ob.high, ob.low, ob.mid, ob.ts].every(Number.isFinite) ||
       ob.low <= 0 || ob.high <= ob.low || ob.mid <= 0 || ob.ts <= 0) return false;
