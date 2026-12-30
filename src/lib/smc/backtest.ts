@@ -128,6 +128,9 @@ export interface BacktestTrade {
   closestMissPrice: number | null;
   closestMissDistance: number | null;
   closestMissTs: number | null;
+  closestMissDistancePct: number | null;
+  closestMissDistanceR: number | null;
+  closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
 }
 
 export interface BacktestNoFillReport {
@@ -461,6 +464,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const grossR = exitReason === "BE" ? rewardR : signed / p.risk;
     const r = grossR - p.friction;
     equity += r;
+    const closestMissMetrics = resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice);
     const trade: BacktestTrade = {
       ts: candles[p.fillIdx].ts, resolvedTs: candles[exitIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
       tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
@@ -485,6 +489,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
+      closestMissDistancePct: closestMissMetrics.distancePct,
+      closestMissDistanceR: closestMissMetrics.distanceR,
+      closestMissApproach: closestMissMetrics.approach,
     };
     trades.push(trade);
     reports.push({ status: "FILLED", trade });
