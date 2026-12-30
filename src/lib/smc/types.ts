@@ -165,7 +165,7 @@ export interface AnalysisResult {
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
-  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "NONE";
+  setupModel?: "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "NONE";
   setupState?: "AWAITING_LTF_CONFIRMATION" | "AWAITING_LTF_CHOCH" | "VALID_LIQUIDITY_RAID" | "TRACKING" | "INVALIDATED";
   /** Which LTF confirmation won the race. */
   ltfTrigger?: "CHOCH" | "SCOB";
