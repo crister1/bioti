@@ -585,11 +585,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : null;
   const executionObValid = executionPoi?.status === "VALID_PROTECTED";
   const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
-  const entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
+  let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, entryB, matrix.htf));
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf));
+  // Setup 3 owns the canonical entry: midpoint of its qualified primary HTF OB.
+  // Legacy execution-OB calculations remain supplementary diagnostics only.
+  if (institutional.obHigh != null && institutional.obLow != null) {
+    entryB = (institutional.obHigh + institutional.obLow) / 2;
+  }
   const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
   // The institutional engine is the single authority for setup confirmation. The
   // legacy setup1/setup2 POI path can be unset even after the state machine has
@@ -605,14 +610,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The final execution stop must sit beyond BOTH the primary POI OB boundary
   // and the HTF swept protected extreme. Never fall back to a stop on the
   // wrong side of the entry when either structural anchor is unavailable.
-  const stopLoss = deriveProtectedStopLoss(
-    direction,
-    entryB,
-    institutional.protectedLevel ?? (direction === "LONG" ? poi.ob.low : poi.ob.high),
-    poi.ob.high,
-    poi.ob.low,
-    slBuffer,
-  ) ?? Number.NaN;
+  const stopLoss = institutional.stopLoss ?? Number.NaN;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -684,26 +682,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     {
       key: "htf_bias",
       label: "HTF Bias Alignment",
-      passed: passesPoiBiasAlignment(
-        poiTrack, bias.htfBias, bias.mtfBias, direction, bias.counterTrendAllowed,
-      ),
-      detail: bias.counterTrendAllowed
-        ? `${bias.htfBias} ${matrix.htf} · counter-trend ${direction} unlocked from ${matrix.mtf}`
-        : bias.htfBias === "RANGING"
-        ? bias.mtfBias === direction
-          ? `${bias.htfReason} — trading ${matrix.mtf} internal range ${direction}`
-          : `${bias.htfReason} — no directional mandate`
-        : poiTrack === "EXTREME" && bias.htfBias === direction && bias.mtfBias !== direction
-        ? `${bias.htfReason} → ${direction} only · Extreme POI: ${matrix.mtf} alignment optional`
-        : bias.mtfBias !== direction
-        ? `${bias.htfReason} — ${matrix.mtf} structure does not align`
-        : `${bias.htfReason} → ${direction} only`,
+      passed: institutional.validStructure,
+      detail: institutional.validStructure
+        ? `Setup 3 confirmed ${direction} HTF protected structure and displacement.`
+        : institutional.reasons[0] ?? "Institutional HTF structure is not confirmed.",
     },
     {
       key: "liq_sweep",
       label: direction === "LONG" ? "Liquidity Sweep (SSL raid)" : "Liquidity Sweep (BSL raid)",
-      passed: checklistLifecycle.canonicalSweep,
-      detail: sweep.message,
+      passed: institutional.validStructure,
+      detail: institutional.validStructure
+        ? `Setup 3 protected-level sweep confirmed at ${institutional.protectedLevel}.`
+        : institutional.reasons[0] ?? "No confirmed institutional protected-level sweep.",
     },
     {
       key: "choch",
@@ -726,7 +716,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       passed: institutional.premiumDiscount === (direction === "LONG" ? "DISCOUNT" : "PREMIUM") && institutional.rr >= 2,
       detail: `Institutional ${institutional.premiumDiscount} · RR ${institutional.rr.toFixed(2)} · ${institutional.reasons.find(r => r.includes("premium/discount") || r.includes("2.0R")) ?? "External-liquidity target validated"}`,
     },
-    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: unsweptBeyond.length === 0, detail: unsweptBeyond.length === 0 ? "clear" : `${unsweptBeyond.length} pool(s) — close if hit after entry` },
+    { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: institutional.validStructure && institutional.stopLoss != null, detail: institutional.validStructure && institutional.stopLoss != null ? "Setup 3 stop is anchored beyond its swept protected liquidity and primary OB; no legacy pool veto." : "Setup 3 has not established valid protected-liquidity stop geometry." }
   ];
 
   // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
