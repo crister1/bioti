@@ -1,20 +1,17 @@
-import { loadBtcCandles, needsBtcFilter, type BTCCandles } from "@/lib/smc/btc-context";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { SymbolPicker } from "@/components/SymbolPicker";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
-import { historyLimit } from "@/lib/market/history";
-import { ALL_MATRICES, MATRIX_C, formatMatrix, closedUpTo } from "@/lib/smc/matrix";
-import { processSMCStream } from "@/lib/smc/pipeline";
+import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
+import { buildLiveAnalysis, loadSharedLiveSnapshot, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
 import type { BacktestResult } from "@/lib/smc/backtest";
 import { ledgerKey, loadLedger, clearLedger, mergeIntoLedger, statsFromTrades } from "@/lib/smc/backtest-cache";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
-import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 
 export const Route = createFileRoute("/_authenticated/chart")({
   head: () => ({
@@ -40,8 +37,8 @@ function ChartPage() {
   const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  const [snapshot, setSnapshot] = useState<LiveMarketSnapshot | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
-  const fetchOhlcv = getOhlcvClient;
   const refreshSequence = useRef(0);
   const refreshInFlight = useRef(false);
 
@@ -52,18 +49,13 @@ function ChartPage() {
     const requestId = ++refreshSequence.current;
     setLoading(true);
     try {
-      const base = { symbol, assetType: asset.type, pythSymbol: asset.pythSymbol };
-      const [res, mtfRes, htfRes] = await Promise.all([
-        // Deep LTF history so the backtester has enough qualified setups to be meaningful.
-        fetchOhlcv({ data: { ...base, timeframe: matrix.ltf, limit: historyLimit(matrix.ltf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.mtf, limit: historyLimit(matrix.mtf) } }),
-        fetchOhlcv({ data: { ...base, timeframe: matrix.htf, limit: historyLimit(matrix.htf) } }),
-      ]);
+      const next = await loadSharedLiveSnapshot(asset, matrix);
       if (requestId !== refreshSequence.current) return;
-      setCandles(res.candles);
-      setMtfCandles(mtfRes.candles);
-      setHtfCandles(htfRes.candles);
-      setSource(res.source);
+      setSnapshot(next);
+      setCandles(next.candles);
+      setMtfCandles(next.mtfCandles);
+      setHtfCandles(next.htfCandles);
+      setSource(next.source);
     } catch (e) {
       console.error(e);
     } finally {
@@ -85,39 +77,9 @@ function ChartPage() {
     // eslint-disable-next-line
   }, [symbol, matrix, asset.type]);
 
-  const [btcCtx, setBtcCtx] = useState<BTCCandles | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    setBtcCtx(undefined);
-    if (!needsBtcFilter(symbol, asset.type)) return;
-    const run = () => loadBtcCandles(matrix, fetchOhlcv as never, {}).then((b) => { if (alive) setBtcCtx(b); }).catch(() => {});
-    void run();
-    const id = setInterval(run, 15000);
-    return () => { alive = false; clearInterval(id); };
-    // eslint-disable-next-line
-  }, [symbol, matrix, asset.type]);
-  const analysis = useMemo(() => {
-    if (!candles.length) return null;
-    const now = Date.now();
-    // LTF too: the still-forming bar must never feed CHoCH / structure.
-    const ltfClosed = closedUpTo(candles, now, matrix.ltf) ?? [];
-    const mtfClosed = closedUpTo(mtfCandles, now, matrix.mtf) ?? [];
-    const htfClosed = closedUpTo(htfCandles, now, matrix.htf) ?? [];
-    if (!ltfClosed.length || !mtfClosed.length || !htfClosed.length) return null;
-    const btcMacro = btcCtx ? closedUpTo(btcCtx.macro, now, matrix.htf) : undefined;
-    const btcInter = btcCtx ? closedUpTo(btcCtx.inter, now, matrix.mtf) : undefined;
-    const btcMicro = btcCtx ? closedUpTo(btcCtx.micro, now, matrix.ltf) : undefined;
-    const btc = btcMacro?.length && btcMicro?.length
-      ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
-      : undefined;
-    const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
-    return processSMCStream({
-      patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
-      btc,
-      symbol, matrix, mode, ltfCandles: ltfClosed, mtfCandles: mtfClosed, htfCandles: htfClosed,
-      assetType: asset.type,
-    });
-  }, [candles, mtfCandles, htfCandles, symbol, matrix, mode, btcCtx]);
+  const analysis = useMemo(() => snapshot ? buildLiveAnalysis(snapshot, {
+    symbol, matrix, mode, assetType: asset.type, volumeMultiplier: 1,
+  }) : null, [snapshot, symbol, matrix, mode, asset.type]);
 
   // Render lightweight-chart
   useEffect(() => {
