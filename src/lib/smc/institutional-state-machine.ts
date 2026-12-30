@@ -23,6 +23,53 @@ export interface InstitutionalEngineResult {
 
 interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
 
+/**
+ * Return the first body-close BOS candle after a swept protected swing, provided
+ * the protected origin is still intact at the current closed-candle cutoff.
+ * Suffix extrema make the invalidation check O(1) after the first break.
+ */
+export function findFirstConfirmedBreakIndex(
+  candles: Candle[],
+  candidateIndex: number,
+  breakPrice: number,
+  protectedPrice: number,
+  direction: Direction,
+  suffixMinClose: number[],
+  suffixMaxClose: number[],
+): number {
+  for (let j = candidateIndex + 1; j < candles.length; j++) {
+    const close = candles[j].close;
+    const originViolated = direction === "LONG" ? close < protectedPrice : close > protectedPrice;
+    if (originViolated) return -1;
+    const closedBreak = direction === "LONG" ? close > breakPrice : close < breakPrice;
+    if (!closedBreak) continue;
+    const laterInvalidated = direction === "LONG"
+      ? suffixMinClose[j + 1] < protectedPrice
+      : suffixMaxClose[j + 1] > protectedPrice;
+    return laterInvalidated ? -1 : j;
+  }
+  return -1;
+}
+
+/** A directional three-candle FVG completed during the BOS displacement leg. */
+export function findDisplacementFvgIndex(
+  candles: Candle[],
+  breakIndex: number,
+  direction: Direction,
+): number {
+  // The BOS candle may be the middle candle of the three-candle sequence.
+  // Allow the FVG's third candle to complete on the BOS candle or either of
+  // the next two closed candles; the FVG requirement itself remains mandatory.
+  const last = Math.min(candles.length - 1, breakIndex + 2);
+  for (let i = Math.max(2, breakIndex); i <= last; i++) {
+    const hasGap = direction === "LONG"
+      ? candles[i].low > candles[i - 2].high
+      : candles[i].high < candles[i - 2].low;
+    if (hasGap) return i;
+  }
+  return -1;
+}
+
 /** Confirm 2-left/2-right pivots. The pivot is only available after its right-hand bars close. */
 function confirmedPivots(candles: Candle[]): Pivot[] {
   const out: Pivot[] = [];
@@ -103,18 +150,13 @@ export function evaluateInstitutionalEngine(
       }
     }
     if (!breakPivot) continue;
-    for (let j = candidate.index + 1; j < htf.length; j++) {
-      const close = htf[j].close;
-      const closedBreak = direction === "LONG" ? close > breakPivot.price : close < breakPivot.price;
-      const originViolated = direction === "LONG" ? close < candidate.price : close > candidate.price;
-      if (originViolated) break;
-      const laterInvalidated = direction === "LONG"
-        ? suffixMinClose[j + 1] < candidate.price
-        : suffixMaxClose[j + 1] > candidate.price;
-      if (closedBreak && !laterInvalidated) {
-        protectedPivot = candidate;
-        displacementIndex = j;
-      }
+    const firstBreakIndex = findFirstConfirmedBreakIndex(
+      htf, candidate.index, breakPivot.price, candidate.price, direction,
+      suffixMinClose, suffixMaxClose,
+    );
+    if (firstBreakIndex >= 0) {
+      protectedPivot = candidate;
+      displacementIndex = firstBreakIndex;
     }
   }
   if (!protectedPivot || displacementIndex < 0) return fail("No swept swing followed by a confirmed body-close structure break.");
@@ -133,10 +175,8 @@ export function evaluateInstitutionalEngine(
     if (direction === "LONG" ? c.close < c.open : c.close > c.open) { obIndex = i; break; }
   }
   if (obIndex < 0 || displacementIndex < 2) return fail("No qualifying origin candle for the displacement order block.");
-  const fvg = direction === "LONG"
-    ? htf[displacementIndex].low > htf[displacementIndex - 2].high
-    : htf[displacementIndex].high < htf[displacementIndex - 2].low;
-  if (!fvg) return fail("Displacement did not leave the required three-candle fair value gap.");
+  const fvgIndex = findDisplacementFvgIndex(htf, displacementIndex, direction);
+  if (fvgIndex < 0) return fail("Displacement did not leave the required three-candle fair value gap.");
 
   const ob = htf[obIndex];
   const obHigh = ob.high;
