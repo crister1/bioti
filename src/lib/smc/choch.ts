@@ -38,13 +38,72 @@ function chochFrequency(candles: Candle[], direction: Direction): CHoCHResult {
 }
 
 /**
- * "No wick blocking" break test.
- * The breaking candle must (a) be a real directional body candle, and
- * (b) close fully beyond the level — never merely wick through it.
+ * Find the most recent BOS using a min-heap of unbroken prior swing levels.
+ * This is exactly equivalent to scanning every swing against every later candle,
+ * but reduces that nested O(swings × candles) search to O(n log n).
+ * For same-candle ties, the original ascending-pivot loop retained the earliest swing.
  */
-function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
-  if (dir === "SHORT") return c.close < c.open && c.close < level;
-  return c.close > c.open && c.close > level;
+export function findLatestBreak(
+  candles: Candle[],
+  pivots: number[],
+  direction: Direction,
+  minBarsAfterPivot = 1,
+): { swing: number; at: number } | null {
+  type Candidate = { key: number; index: number };
+  const heap: Candidate[] = [];
+  const push = (candidate: Candidate) => {
+    let i = heap.length;
+    heap.push(candidate);
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      if (heap[parent].key <= candidate.key) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = candidate;
+  };
+  const pop = () => {
+    const root = heap[0];
+    const tail = heap.pop()!;
+    if (heap.length) {
+      let i = 0;
+      while (true) {
+        const left = i * 2 + 1;
+        const right = left + 1;
+        if (left >= heap.length) break;
+        const child = right < heap.length && heap[right].key < heap[left].key ? right : left;
+        if (heap[child].key >= tail.key) break;
+        heap[i] = heap[child];
+        i = child;
+      }
+      heap[i] = tail;
+    }
+    return root;
+  };
+
+  let pivotCursor = 0;
+  let latest: { swing: number; at: number } | null = null;
+  for (let i = 0; i < candles.length; i++) {
+    // A pivot can only be broken by a candle after the pivot candle itself.
+    while (pivotCursor < pivots.length && pivots[pivotCursor] + minBarsAfterPivot <= i) {
+      const swing = pivots[pivotCursor++];
+      const level = direction === "LONG" ? candles[swing].high : candles[swing].low;
+      // Negating SHORT levels turns "level > close" into the same min-heap query.
+      push({ key: direction === "LONG" ? level : -level, index: swing });
+    }
+    const candle = candles[i];
+    const directionalBody = direction === "LONG" ? candle.close > candle.open : candle.close < candle.open;
+    if (!directionalBody) continue;
+    const threshold = direction === "LONG" ? candle.close : -candle.close;
+    let earliestSwing = Infinity;
+    while (heap.length && heap[0].key < threshold) {
+      earliestSwing = Math.min(earliestSwing, pop().index);
+    }
+    if (earliestSwing !== Infinity && (!latest || i > latest.at)) {
+      latest = { swing: earliestSwing, at: i };
+    }
+  }
+  return latest;
 }
 
 /**
@@ -60,21 +119,21 @@ function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
  *
  * Bullish path is the exact mirror (valid_LH_price after the most recent bearish BOS).
  */
+/**
+ * "No wick blocking" break test used by strict CHoCH confirmation.
+ * The candle must have a directional body and close fully beyond the level.
+ */
+export function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
+  if (dir === "SHORT") return c.close < c.open && c.close < level;
+  return c.close > c.open && c.close > level;
+}
+
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
 
   if (direction === "SHORT") {
     // Most recent bullish BOS.
-    let bos: { swing: number; at: number } | null = null;
-    for (const h of highs) {
-      const level = candles[h].high;
-      for (let i = h + 1; i < candles.length; i++) {
-        if (bodyBreaks(candles[i], level, "LONG")) {
-          if (!bos || i > bos.at) bos = { swing: h, at: i };
-          break;
-        }
-      }
-    }
+    const bos = findLatestBreak(candles, highs, "LONG");
     if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bullish BOS — no valid Higher Low locked yet" };
 
     // Lock the lowest WICK of the pullback phase — the break must clear the whole wick,
@@ -102,16 +161,7 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   }
 
   // Most recent bearish BOS.
-  let bos: { swing: number; at: number } | null = null;
-  for (const l of lows) {
-    const level = candles[l].low;
-    for (let i = l + 1; i < candles.length; i++) {
-      if (bodyBreaks(candles[i], level, "SHORT")) {
-        if (!bos || i > bos.at) bos = { swing: l, at: i };
-        break;
-      }
-    }
-  }
+  const bos = findLatestBreak(candles, lows, "SHORT");
   if (!bos) return { valid: false, validationType: "NONE", message: "No confirmed bearish BOS — no valid Lower High locked yet" };
 
   let validLH = -Infinity;
