@@ -1,6 +1,5 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
-import { detectSMCZones, type SMCZone } from "./zones";
-import type { StructuralLevel } from "./institutional";
+import { bestZone, type SMCZone } from "./zones";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -9,10 +8,10 @@ import type { StructuralLevel } from "./institutional";
  * Rule 6 (Invalidation / Mean Threshold) still applies: the zone is discarded the moment a
  * later candle CLOSES past the 50% body midpoint (below for bullish, above for bearish).
  */
-/**
- * Rule 6 is the hard invalidation. A wick tap/mitigation alone must not erase
- * the primary POI while the IDM → sweep → retap sequence is still developing.
- */
+function zoneFor(candles: Candle[], direction: Direction): SMCZone | null {
+  return bestZone(candles, direction);
+}
+
 function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): boolean {
   for (let j = zone.endIndex + 1; j < candles.length; j++) {
     const c = candles[j];
@@ -21,48 +20,8 @@ function passesRule6(candles: Candle[], zone: SMCZone, direction: Direction): bo
   return true;
 }
 
-/**
- * Select a valid directional POI. HTF Extreme POIs are anchored to and must
- * contain the canonical protected price; MTF Decisional POIs are selected from
- * their own timeframe without exact-price containment. Rule 6 invalidation
- * remains authoritative for either track.
- */
-export function selectProtectedPOIZone(
-  candles: Candle[],
-  zones: SMCZone[],
-  direction: Direction,
-  protectedLevel?: StructuralLevel,
-): SMCZone | null {
-  if (protectedLevel && protectedLevel.side !== (direction === "LONG" ? "LOW" : "HIGH")) return null;
-  // When an HTF protected level is supplied, the primary Extreme POI must still
-  // contain that exact price. An MTF Decisional POI has no HTF-price containment
-  // requirement: select the best valid directional MTF zone instead.
-  const candidates = zones
-    .filter((z) => z.direction === direction)
-    .filter((z) => !protectedLevel || (z.low <= protectedLevel.price && protectedLevel.price <= z.high))
-    .filter((z) => passesRule6(candles, z, direction));
-  if (!candidates.length) return null;
-  return candidates.sort((a, b) =>
-    (protectedLevel ? Math.abs(a.ts - protectedLevel.ts) - Math.abs(b.ts - protectedLevel.ts) : 0) ||
-    b.score - a.score ||
-    b.displacementIndex - a.displacementIndex,
-  )[0];
-}
-
-function zoneFor(
-  candles: Candle[],
-  direction: Direction,
-  protectedLevel?: StructuralLevel,
-): SMCZone | null {
-  return selectProtectedPOIZone(candles, detectSMCZones(candles).zones, direction, protectedLevel);
-}
-
-export function detectOrderBlock(
-  candles: Candle[],
-  direction: Direction,
-  protectedLevel?: StructuralLevel,
-): OrderBlock | null {
-  const z = zoneFor(candles, direction, protectedLevel);
+export function detectOrderBlock(candles: Candle[], direction: Direction): OrderBlock | null {
+  const z = zoneFor(candles, direction);
   if (!z || !passesRule6(candles, z, direction)) return null;
   return { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
 }
@@ -92,13 +51,9 @@ function internalInducement(candles: Candle[], zone: SMCZone, direction: Directi
   return undefined;
 }
 
-export function buildPOI(
-  candles: Candle[],
-  direction: Direction,
-  protectedLevel?: StructuralLevel,
-): POI {
+export function buildPOI(candles: Candle[], direction: Direction): POI {
   const label = direction === "LONG" ? "Protected Low" : "Protected High";
-  const z = zoneFor(candles, direction, protectedLevel);
+  const z = zoneFor(candles, direction);
   if (!z || !passesRule6(candles, z, direction)) {
     return { ob: { high: 0, low: 0, mid: 0, direction, ts: 0 }, status: "PENDING", label };
   }

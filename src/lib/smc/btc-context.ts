@@ -3,7 +3,6 @@
  * One fetch per BTC timeframe every 15s, shared by every altcoin evaluated in this runtime.
  */
 import type { Candle, TimeframeMatrix } from "./types";
-import { historyLimit } from "@/lib/market/history";
 
 export interface BTCCandles { macro: Candle[]; inter: Candle[]; micro: Candle[] }
 
@@ -23,20 +22,19 @@ export function needsBtcFilter(symbol: string, assetType?: string): boolean {
 }
 
 async function loadTf(tf: string, limit: number, fetchOhlcv: Fetcher): Promise<Candle[]> {
-  const key = `${tf}|${limit}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.candles;
-  const p0 = inflight.get(key);
+  const hit = cache.get(tf);
+  if (hit && Date.now() - hit.at < TTL && hit.candles.length >= Math.min(limit, 200)) return hit.candles;
+  const p0 = inflight.get(tf);
   if (p0) return p0;
   const p = fetchOhlcv({ data: { symbol: "BTC/USDT", assetType: "crypto", timeframe: tf, limit } })
     .then((r) => {
       const candles = r?.candles ?? [];
-      if (candles.length) cache.set(key, { at: Date.now(), candles });
+      if (candles.length) cache.set(tf, { at: Date.now(), candles });
       return candles.length ? candles : hit?.candles ?? [];
     })
     .catch(() => hit?.candles ?? [])
-    .finally(() => inflight.delete(key));
-  inflight.set(key, p);
+    .finally(() => inflight.delete(tf));
+  inflight.set(tf, p);
   return p;
 }
 
@@ -46,10 +44,10 @@ export async function loadBtcCandles(
   limits: { micro?: number; inter?: number; macro?: number } = {},
 ): Promise<BTCCandles | undefined> {
   const [micro, inter, macro] = await Promise.all([
-    loadTf(matrix.ltf, limits.micro ?? historyLimit(matrix.ltf), fetchOhlcv),
-    loadTf(matrix.mtf, limits.inter ?? historyLimit(matrix.mtf), fetchOhlcv),
-    loadTf(matrix.htf, limits.macro ?? historyLimit(matrix.htf), fetchOhlcv),
+    loadTf(matrix.ltf, limits.micro ?? 500, fetchOhlcv),
+    loadTf(matrix.mtf, limits.inter ?? 300, fetchOhlcv),
+    loadTf(matrix.htf, limits.macro ?? 300, fetchOhlcv),
   ]);
-  if (!macro.length || !micro.length) return undefined;
+  if (macro.length < 30 || micro.length < 30) return undefined;
   return { macro, inter, micro };
 }
