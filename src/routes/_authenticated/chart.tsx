@@ -4,7 +4,7 @@ import { SymbolPicker } from "@/components/SymbolPicker";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
-import { buildLiveAnalysis, loadSharedLiveSnapshot, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
+import { buildLiveAnalysis, loadSharedLiveSnapshot, readSharedVolumeMultiplier, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
 import type { BacktestResult } from "@/lib/smc/backtest";
 import { ledgerKey, loadLedger, clearLedger, mergeIntoLedger, statsFromTrades } from "@/lib/smc/backtest-cache";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
@@ -78,7 +78,7 @@ function ChartPage() {
   }, [symbol, matrix, asset.type]);
 
   const analysis = useMemo(() => snapshot ? buildLiveAnalysis(snapshot, {
-    symbol, matrix, mode, assetType: asset.type, volumeMultiplier: 1,
+    symbol, matrix, mode, assetType: asset.type, volumeMultiplier: readSharedVolumeMultiplier(),
   }) : null, [snapshot, symbol, matrix, mode, asset.type]);
 
   // Render lightweight-chart
