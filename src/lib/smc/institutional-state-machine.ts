@@ -130,9 +130,16 @@ export function evaluateInstitutionalEngine(
     suffixMinClose[i] = Math.min(htf[i].close, suffixMinClose[i + 1]);
     suffixMaxClose[i] = Math.max(htf[i].close, suffixMaxClose[i + 1]);
   }
-  // A protected swing must raid a prior same-side pivot and subsequently close beyond
-  // the intervening opposite-side pivot. Both pivots are already confirmed.
-  for (const candidate of sweeps) {
+  // Select the newest COMPLETE protected-level chain. Do not commit to a later
+  // swept swing until its external target, OB origin, FVG and OB validity have
+  // all been checked: a later incomplete candidate must not mask an earlier
+  // fully-qualified structure.
+  let external: Pivot | undefined;
+  let obIndex = -1;
+  let fvgIndex = -1;
+  let candidateFailure: string | undefined;
+
+  for (const candidate of [...sweeps].reverse()) {
     let previousPool: Pivot | undefined;
     for (let k = sweeps.length - 1; k >= 0; k--) {
       const p = sweeps[k];
@@ -145,6 +152,7 @@ export function evaluateInstitutionalEngine(
       }
     }
     if (!previousPool) continue;
+
     let breakPivot: Pivot | undefined;
     for (let k = opposing.length - 1; k >= 0; k--) {
       const p = opposing[k];
@@ -156,40 +164,64 @@ export function evaluateInstitutionalEngine(
       }
     }
     if (!breakPivot) continue;
+
     const firstBreakIndex = findFirstConfirmedBreakIndex(
       htf, candidate.index, breakPivot.price, candidate.price, direction,
       suffixMinClose, suffixMaxClose,
     );
-    if (firstBreakIndex >= 0) {
-      protectedPivot = candidate;
-      displacementIndex = firstBreakIndex;
+    if (firstBreakIndex < 0) continue;
+
+    const candidateExternal = opposing
+      .filter(p => p.index > candidate.index &&
+        (direction === "LONG" ? p.price > candidate.price : p.price < candidate.price))
+      .sort((a, b) => b.index - a.index)[0];
+    if (!candidateExternal) {
+      candidateFailure ??= "No confirmed opposing external liquidity target.";
+      continue;
     }
-  }
-  if (!protectedPivot || displacementIndex < 0) return fail("No swept swing followed by a confirmed body-close structure break.");
 
-  // External liquidity is the latest confirmed opposing swing beyond the protected level.
-  const external = opposing.filter(p => p.index > protectedPivot!.index &&
-    (direction === "LONG" ? p.price > protectedPivot!.price : p.price < protectedPivot!.price))
-    .sort((a, b) => b.index - a.index)[0];
-  if (!external) return fail("No confirmed opposing external liquidity target.");
+    let candidateObIndex = -1;
+    for (let i = firstBreakIndex - 1; i >= candidate.index; i--) {
+      const c = htf[i];
+      if (direction === "LONG" ? c.close < c.open : c.close > c.open) {
+        candidateObIndex = i;
+        break;
+      }
+    }
+    if (candidateObIndex < 0 || firstBreakIndex < 2) {
+      candidateFailure ??= "No qualifying origin candle for the displacement order block.";
+      continue;
+    }
 
-  // Find the last opposite-colour candle before displacement, then require a 3-candle FVG
-  // and the displacement body-close. OBs are never accepted from a wick-only break.
-  let obIndex = -1;
-  for (let i = displacementIndex - 1; i >= protectedPivot.index; i--) {
-    const c = htf[i];
-    if (direction === "LONG" ? c.close < c.open : c.close > c.open) { obIndex = i; break; }
+    const candidateFvgIndex = findDisplacementFvgIndex(htf, firstBreakIndex, direction);
+    if (candidateFvgIndex < 0) {
+      candidateFailure ??= "Displacement did not leave the required three-candle fair value gap.";
+      continue;
+    }
+
+    const candidateOb = htf[candidateObIndex];
+    const candidateObInvalidated = htf.slice(candidateObIndex + 1).some(c =>
+      direction === "LONG" ? c.close < candidateOb.low : c.close > candidateOb.high);
+    if (candidateObInvalidated) {
+      candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
+      continue;
+    }
+
+    protectedPivot = candidate;
+    displacementIndex = firstBreakIndex;
+    external = candidateExternal;
+    obIndex = candidateObIndex;
+    fvgIndex = candidateFvgIndex;
+    break;
   }
-  if (obIndex < 0 || displacementIndex < 2) return fail("No qualifying origin candle for the displacement order block.");
-  const fvgIndex = findDisplacementFvgIndex(htf, displacementIndex, direction);
-  if (fvgIndex < 0) return fail("Displacement did not leave the required three-candle fair value gap.");
+
+  if (!protectedPivot || displacementIndex < 0) {
+    return fail(candidateFailure ?? "No swept swing followed by a confirmed body-close structure break.");
+  }
 
   const ob = htf[obIndex];
   const obHigh = ob.high;
   const obLow = ob.low;
-  const invalidated = htf.slice(obIndex + 1).some(c =>
-    direction === "LONG" ? c.close < obLow : c.close > obHigh);
-  if (invalidated) return fail("The primary order block was invalidated by a candle-body close.");
 
   const equilibrium = protectedPivot.price + 0.5 * (external.price - protectedPivot.price);
   // Classify the proposed execution price, not the latest market close. The pipeline
