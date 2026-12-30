@@ -100,7 +100,8 @@ function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
  */
 export function selectExternalLiquidityPivot(
   pivots: Pivot[],
-  candles: Candle[],
+  suffixMinLow: number[],
+  suffixMaxHigh: number[],
   protectedIndex: number,
   protectedPrice: number,
   direction: Direction,
@@ -115,8 +116,8 @@ export function selectExternalLiquidityPivot(
     // A liquidity level already raided after its pivot formed is no longer a
     // valid forward target at this evaluation cutoff.
     const alreadySwept = direction === "LONG"
-      ? candles.slice(pivot.index + 1).some(c => c.high > pivot.price)
-      : candles.slice(pivot.index + 1).some(c => c.low < pivot.price);
+      ? suffixMaxHigh[pivot.index + 1] > pivot.price
+      : suffixMinLow[pivot.index + 1] < pivot.price;
     if (alreadySwept) continue;
     if (!selected || (direction === "LONG"
       ? pivot.price > selected.price
@@ -157,9 +158,13 @@ export function evaluateInstitutionalEngine(
   // inside the candidate loop during every backtest evaluation.
   const suffixMinClose = new Array<number>(htf.length + 1).fill(Infinity);
   const suffixMaxClose = new Array<number>(htf.length + 1).fill(-Infinity);
+  const suffixMinLow = new Array<number>(htf.length + 1).fill(Infinity);
+  const suffixMaxHigh = new Array<number>(htf.length + 1).fill(-Infinity);
   for (let i = htf.length - 1; i >= 0; i--) {
     suffixMinClose[i] = Math.min(htf[i].close, suffixMinClose[i + 1]);
     suffixMaxClose[i] = Math.max(htf[i].close, suffixMaxClose[i + 1]);
+    suffixMinLow[i] = Math.min(htf[i].low, suffixMinLow[i + 1]);
+    suffixMaxHigh[i] = Math.max(htf[i].high, suffixMaxHigh[i + 1]);
   }
   // Select the newest COMPLETE protected-level chain. Do not commit to a later
   // swept swing until its external target, OB origin, FVG and OB validity have
@@ -202,7 +207,7 @@ export function evaluateInstitutionalEngine(
     if (firstBreakIndex < 0) continue;
 
     const candidateExternal = selectExternalLiquidityPivot(
-      opposing, htf, candidate.index, candidate.price, direction,
+      opposing, suffixMinLow, suffixMaxHigh, candidate.index, candidate.price, direction,
     );
     if (!candidateExternal) {
       candidateFailure ??= "No confirmed opposing external liquidity target.";
