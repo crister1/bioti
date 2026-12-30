@@ -181,12 +181,19 @@ export function detectPostTapLtfConfirmation(
 ): InstitutionalLtfConfirmation | null {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
   const opposite = direction === "LONG" ? "HIGH" : "LOW";
+  // Keep the post-tap confirmation scan linear. The previous implementation
+  // rebuilt every growing prefix and re-filtered all pivots on each candle,
+  // producing quadratic copying/scanning inside every historical backtest step.
   const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
-  const postTap = candles.slice(tapIndex + 1);
+  let pivotCursor = 0;
   for (let i = tapIndex + 1; i < candles.length; i++) {
-    const ref = pivots.filter(p => p.index + 2 < i).at(-1);
+    while (pivotCursor < pivots.length && pivots[pivotCursor].index + 2 < i) pivotCursor++;
+    const ref = pivotCursor > 0 ? pivots[pivotCursor - 1] : undefined;
     if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return "CHOCH";
-    const scob = evaluateScob(postTap.slice(0, i - tapIndex), direction);
+    // evaluateScob only examines the last two or three closed candles. Passing
+    // that bounded tail preserves its exact decision while avoiding a growing
+    // post-tap slice on every iteration.
+    const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
     if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
   }
   return null;
