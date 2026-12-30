@@ -252,10 +252,12 @@ describe("Backtest POI identity / duplicate protection", () => {
     expect(scobPoi).toBe(chochPoi);
   });
 
-  it("keeps different POIs and opposite directions distinct", () => {
+  it("keeps different originating POIs and opposite directions distinct while ignoring recalculated bounds", () => {
     const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
+    // The originating OB candle timestamp is the stable identity. Recomputed
+    // bounds can drift as HTF history expands and must not create duplicate setups.
     expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
-    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).not.toBe(base);
+    expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).toBe(base);
     expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
   });
 });
