@@ -106,7 +106,7 @@ export interface BacktestTrade {
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
   tp1Touched: boolean;
-  /** True when the trade was closed AT TP1 (M1 / M15 fast-target rule). */
+  /** Legacy compatibility field; TP1 is tracked but does not close positions. */
   hitTP1: boolean;
   /** True when neither SL nor TP printed inside the holding window (closed at market). */
   timedOut: boolean;
@@ -263,7 +263,7 @@ export interface BacktestResult {
   /** Pending orders invalidated by TP2 before entry; never counted as trades or wins. */
   tp2BeforeEntry: number;
   slHits: number;
-  /** Trades closed AT TP1 (M1 / M15 timeframes). */
+  /** Legacy compatibility counter; new trades remain open after TP1 until TP2 or SL. */
   tp1Hits: number;
   /** Trades that traded through TP1 at any point during the hold. */
   tp1Touches: number;
@@ -374,7 +374,7 @@ export function closestNonTouchingPrice(candle: Candle, entry: number): number |
   return null;
 }
 
-/** Resolve one candle for an open position; SL wins ambiguous OHLC candles. */
+/** Resolve one candle for an open position; TP1 is tracked, TP2/SL close, and SL wins ambiguous OHLC candles. */
 export function evaluatePositionCandle(
   candle: Candle, direction: "LONG" | "SHORT", sl: number, tp1: number, tp2: number, fastTF: boolean,
 ): { exitReason: "SL" | "TP1" | "TP2"; exit: number; tp1Touched: boolean } | null {
@@ -382,8 +382,10 @@ export function evaluatePositionCandle(
   const tp1Print = direction === "LONG" ? candle.high >= tp1 : candle.low <= tp1;
   const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
   if (slPrint) return { exitReason: "SL", exit: sl, tp1Touched: tp1Print };
-  if (tp1Print && fastTF) return { exitReason: "TP1", exit: tp1, tp1Touched: true };
+  // TP1 is a milestone, not a terminal exit. Keep every filled position active
+  // until TP2 or SL so a later TP2 touch is always captured in the trade ledger.
   if (tp2Print) return { exitReason: "TP2", exit: tp2, tp1Touched: tp1Print };
+  if (tp1Print) return null;
   return null;
 }
 
@@ -429,7 +431,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   let tp2BeforeEntry = 0;
   const unfilledRunners = 0;
   const seenSetups = new Set<string>();
-  const fastTF = matrix.ltf === "M1" || matrix.ltf === "M5" || matrix.ltf === "M15";
+  const fastTF = false; // All timeframes track filled trades through TP2 or SL.
   const frictionR = (entry: number, risk: number, spread: number) => (spread + entry * ROUND_TRIP_FEE) / risk;
 
   type Setup = {
