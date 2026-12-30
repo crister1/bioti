@@ -163,12 +163,14 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = total >= res.confluence.threshold;
+  // BTC confluence may adjust the displayed score, but cannot override the independent
+  // Core SMC qualification gate restored from the Dec 26 rules.
+  const triggered = res.confluence.triggered;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
-    criticalFilterFailed: res.failureReasons.length > 0 && total < res.confluence.threshold,
+    criticalFilterFailed: res.failureReasons.length > 0 && !triggered,
     tradeStatus: triggered ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
@@ -689,7 +691,9 @@ function processCore(input: ProcessInput): AnalysisResult {
       : m,
   );
   const total = modules.reduce((a, m) => a + m.points, 0);
-  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: total >= crossRes.confluence.threshold };
+  // Supplemental points remain visible in the aggregate, but only the six-rule
+  // Core SMC result can authorize this cross-hierarchy setup.
+  const confluence = { modules, total, threshold: crossRes.confluence.threshold, triggered: coreValid };
   const failureReasons = crossRes.failureReasons.filter((f) => !f.startsWith("CHoCH did not break"));
 
   return {
