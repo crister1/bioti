@@ -12,9 +12,8 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
 import { loadPatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
-import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
 import { processSMCStream } from "@/lib/smc/pipeline";
-import { closedUpTo } from "@/lib/smc/backtest";
+import { closedUpTo, ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 
 export const Route = createFileRoute("/_authenticated/analysis")({
