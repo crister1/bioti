@@ -322,7 +322,8 @@ export function evaluateInstitutionalEngine(
     break;
   }
 
-  if (!protectedPivot || displacementIndex < 0) {
+  const selectedExternal = external;
+  if (!protectedPivot || !selectedExternal || displacementIndex < 0) {
     return fail(candidateFailure ?? "No swept swing followed by a confirmed body-close structure break.");
   }
 
@@ -330,7 +331,7 @@ export function evaluateInstitutionalEngine(
   const obHigh = ob.high;
   const obLow = ob.low;
 
-  const equilibrium = protectedPivot.price + 0.5 * (external.price - protectedPivot.price);
+  const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
   // Classify the proposed execution price, not the latest market close. The pipeline
   // reports current-price PD separately; authorization must match the actual entry.
   const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (obHigh + obLow) / 2;
@@ -377,7 +378,7 @@ export function evaluateInstitutionalEngine(
 
   const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
   const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
-  const tp2 = external.price;
+  const tp2 = selectedExternal.price;
   const tp1 = entry + (tp2 - entry) * 0.5;
   const risk = stopLoss != null ? Math.abs(entry - stopLoss) : 0;
   const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
@@ -392,7 +393,7 @@ export function evaluateInstitutionalEngine(
   if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
   const validStructure = true;
   return {
-    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: external.price,
+    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
     equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,

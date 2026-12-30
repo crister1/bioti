@@ -156,7 +156,6 @@ function ChartPage() {
       mtfCandles,
       htfCandles,
       assetType: asset.type,
-      btc: btcCtx,
     };
     const patternScope: PatternScope = { symbol, matrix: matrix.name, mode, source: "BACKTEST" };
     try {

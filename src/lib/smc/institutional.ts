@@ -140,28 +140,75 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
-    for (const pi of pivots) {
-      const tip = ext(candles[pi]);
-      // 1. Multi-point hunt: any prior same-side pool not already swept before this swing.
-      let swept = false;
-      let sweptLevel: number | undefined;
-      for (const qi of pivots) {
-        if (qi >= pi) break;
-        const pool = ext(candles[qi]);
-        if (!beyond(tip, pool)) continue;
-        const priorExtreme = rangeExtreme(qi + 1, pi);
-        if (beyond(priorExtreme, pool)) continue;
-        // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
-        for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
-          const cl = candles[k].close;
-          if (side === "LOW" ? cl > pool : cl < pool) {
-            swept = true;
-            sweptLevel = pool;
-            break;
-          }
-        }
-        if (swept) break;
+
+    // Keep only prior pools that have not been swept since their pivot formed.
+    // Each pool receives its first post-pivot sweep index using a logarithmic
+    // search over the segment tree. A price-priority heap then exposes the most
+    // extreme still-valid pool in O(log P), replacing the nested P × P scan.
+    type Pool = { index: number; price: number; expiresAt: number };
+    const heap: Pool[] = [];
+    const higherPriority = (a: Pool, b: Pool) => isLow ? a.price > b.price : a.price < b.price;
+    const pushPool = (pool: Pool) => {
+      heap.push(pool);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const parent = (i - 1) >>> 1;
+        if (!higherPriority(heap[i], heap[parent])) break;
+        [heap[i], heap[parent]] = [heap[parent], heap[i]];
+        i = parent;
       }
+    };
+    const popPool = () => {
+      const first = heap[0];
+      const last = heap.pop();
+      if (heap.length && last) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const left = i * 2 + 1;
+          const right = left + 1;
+          let best = i;
+          if (left < heap.length && higherPriority(heap[left], heap[best])) best = left;
+          if (right < heap.length && higherPriority(heap[right], heap[best])) best = right;
+          if (best === i) break;
+          [heap[i], heap[best]] = [heap[best], heap[i]];
+          i = best;
+        }
+      }
+      return first;
+    };
+    const firstSweepAfter = (pivotIndex: number, poolPrice: number): number => {
+      const from = pivotIndex + 1;
+      const threshold = isLow ? poolPrice - tol : poolPrice + tol;
+      const sweptAt = (to: number) => {
+        const extreme = rangeExtreme(from, to + 1);
+        return isLow ? extreme <= threshold : extreme >= threshold;
+      };
+      if (from >= candles.length || !sweptAt(candles.length - 1)) return Infinity;
+      let lo = from;
+      let hi = candles.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sweptAt(mid)) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    };
+
+    let addCursor = 0;
+    for (const pi of pivots) {
+      while (addCursor < pivots.length && pivots[addCursor] < pi) {
+        const qi = pivots[addCursor++];
+        const poolPrice = ext(candles[qi]);
+        pushPool({ index: qi, price: poolPrice, expiresAt: firstSweepAfter(qi, poolPrice) });
+      }
+      while (heap.length && heap[0].expiresAt < pi) popPool();
+
+      const tip = ext(candles[pi]);
+      const candidatePool = heap[0];
+      const swept = !!candidatePool && beyond(tip, candidatePool.price);
+      const sweptLevel = swept ? candidatePool.price : undefined;
+
       // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
       const oi = prevBefore(opp, pi);
       let bos = false;

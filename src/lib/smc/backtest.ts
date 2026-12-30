@@ -156,6 +156,7 @@ export interface BacktestNoFillReport {
   htfEquilibrium: number | null;
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   htfPdResult: "NO FILL" | "NOT QUALIFIED" | "N/A";
+  poiTs?: number;
   poiHigh: number;
   poiLow: number;
   ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
@@ -475,6 +476,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       entryFibPercent: p.entryFibPercent,
       entryPdZone: p.entryPdZone,
       entryPdQualified: p.entryPdQualified,
+      htfProtectedLevel: p.htfProtectedLevel,
+      htfExternalBoundary: p.htfExternalBoundary,
+      htfEquilibrium: p.htfEquilibrium,
       extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
