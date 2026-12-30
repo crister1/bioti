@@ -14,8 +14,8 @@ import { resolveBias } from "./bias";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, latestZone, pushedThrough, riskBuffer,
-  isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupModel, type SetupState,
+  candleOverlapsPoi, evaluateScob, estimatedSpread, pushedThrough, riskBuffer,
+  isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupState,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
@@ -447,12 +447,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // structurally selected protected POI as shared context; neither legacy
   // evaluator may select, activate, or authorize an entry.
   const poiTrack: POITrack = decisionalEligible ? "DECISIONAL" : "EXTREME";
-  let poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
+  const poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
   const poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
   const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
-  const setupModel: SetupModel = "NONE";
   const setupState: SetupState = "TRACKING";
-  const setupDetail = "Setup 1 and Setup 2 paused; Setup 3 Institutional State Machine is the only authorization model.";
   const poiActivationTs: number | undefined = undefined;
   const setupReady = false;
   // Checklist sweep is the raid that created the canonical HTF protected level.
