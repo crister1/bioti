@@ -604,17 +604,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
   const spread = estimatedSpread(last.close, symbol, input.assetType);
   const rb = riskBuffer(matrix, ltfCandles, views.mtf, spread);
-  // Local SafeAnchor: POI OB extreme + the LTF raid wick at the POI (bars since the tap/CHoCH
-  // window) + Setup 2 raid extreme. The distant macro protected level is no longer an anchor.
-  const obExtreme = direction === "LONG" ? poi.ob.low : poi.ob.high;
-  const raidWin = ltfCandles.slice(tapFrom);
-  const localRaid = raidWin.length
-    ? direction === "LONG" ? Math.min(...raidWin.map((c) => c.low)) : Math.max(...raidWin.map((c) => c.high))
-    : undefined;
-  const localRaidOk = localRaid != null && atr14 > 0 && Math.abs(localRaid - obExtreme) <= atr14 * 1.5;
-  const anchors = [obExtreme || undefined, localRaidOk ? localRaid : undefined, raidExtreme]
-    .filter((v): v is number => v != null && Number.isFinite(v));
-  const slAnchor = anchors.length ? (direction === "LONG" ? Math.min(...anchors) : Math.max(...anchors)) : obExtreme;
   const slBuffer = rb.total;
   // The final execution stop must sit beyond BOTH the primary POI OB boundary
   // and the HTF swept protected extreme. Never fall back to a stop on the
