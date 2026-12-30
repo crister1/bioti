@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backtestPoiIdentity, closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { backtestPoiIdentity, closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, isValidInstitutionalOb, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 import { validFibEntry } from "./fib";
 
@@ -41,6 +41,22 @@ describe("backtest execution lifecycle", () => {
     // The same captured metrics are used by filled and no-fill trade-report rows.
     expect(resolveClosestMissMetrics("LONG", 200, 20, 204)).toEqual({
       distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE",
+    });
+  });
+
+  it("rejects missing, zero-bound, inverted, and inconsistent institutional primary OBs", () => {
+    const valid = { high: 50600, low: 50400, mid: 50500, ts: 123456, direction: "SHORT" as const };
+    expect(isValidInstitutionalOb(valid, "SHORT")).toBe(true);
+    expect(isValidInstitutionalOb({ ...valid, high: 0, low: 0, mid: 0 }, "SHORT")).toBe(false);
+    expect(isValidInstitutionalOb({ ...valid, high: 50400, low: 50600 }, "SHORT")).toBe(false);
+    expect(isValidInstitutionalOb({ ...valid, mid: 50450 }, "SHORT")).toBe(false);
+    expect(isValidInstitutionalOb(valid, "LONG")).toBe(false);
+    expect(isValidInstitutionalOb(null, "SHORT")).toBe(false);
+  });
+
+  it("marks Fib unavailable when the captured HTF equilibrium is invalid", () => {
+    expect(resolveEntryFibReport(50500, "SHORT", { high: 50694.62, low: 49150, equilibrium: 0 })).toEqual({
+      entryFibPercent: null, entryPdZone: "UNAVAILABLE", entryPdQualified: null,
     });
   });
 
