@@ -888,6 +888,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     fibLevel: currentFibVal,
     fibZone: currentZone,
     entryPdZone: entryZone,
+    institutionalRejectionReasons: institutional.reasons,
     checklist,
     confluence,
     rr,
