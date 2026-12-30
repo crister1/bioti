@@ -420,9 +420,9 @@ function ChartPage() {
                           <span className="text-right font-mono">{item.entryFibPercent == null ? "N/A" : `${item.entryFibPercent.toFixed(2)}%`}</span>
                           <span className="text-muted-foreground">Entry PD zone / directional qualification</span>
                           <span className={`text-right font-medium ${item.entryPdQualified === true ? "text-emerald-400" : item.entryPdQualified === false ? "text-red-400" : "text-muted-foreground"}`}>{item.entryPdZone ?? "UNAVAILABLE"} · {item.entryPdQualified == null ? "N/A" : item.entryPdQualified ? "QUALIFIED" : "NOT QUALIFIED"}</span>
-                          <span className="text-muted-foreground">Extreme POI PD range (HTF protected → external)</span>
+                          <span className="text-muted-foreground">HTF reference dealing range used for POI qualification (protected → external)</span>
                           <span className="text-right font-mono">{item.extremePoiPdRange ? `${item.extremePoiPdRange.low.toPrecision(8)} – ${item.extremePoiPdRange.high.toPrecision(8)}` : "N/A"}</span>
-                          <span className="text-muted-foreground">Extreme POI equilibrium (50%)</span>
+                          <span className="text-muted-foreground">HTF reference range equilibrium (50%)</span>
                           <span className="text-right font-mono">{item.extremePoiPdRange ? item.extremePoiPdRange.equilibrium.toPrecision(8) : "N/A"}</span>
                           <span className="text-muted-foreground">Extreme POI PD result</span>
                           <span className={`text-right font-semibold ${item.htfPdResult === "WIN" ? "text-emerald-400" : item.htfPdResult === "LOSS" || item.htfPdResult === "NOT QUALIFIED" ? "text-red-400" : "text-muted-foreground"}`}>{item.htfPdResult ?? "N/A"}</span>
