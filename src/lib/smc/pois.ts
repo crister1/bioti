@@ -1,6 +1,7 @@
 import type { Candle, Direction, POI, OrderBlock, FairValueGap } from "./types";
 import { detectSMCZones, type SMCZone } from "./zones";
 import type { StructuralLevel } from "./institutional";
+import { findBestInducementForPOI } from "./idm";
 
 /**
  * Institutional Order Block — sourced from the zones engine: displacement with a body-close
@@ -82,13 +83,14 @@ export function detectFVG(candles: Candle[], direction: Direction): FairValueGap
  * SHORT → first internal swing high below the OB.
  */
 function internalInducement(candles: Candle[], zone: SMCZone, direction: Direction): number | undefined {
-  for (let i = zone.displacementIndex + 1; i < candles.length - 1; i++) {
-    const p = candles[i - 1], c = candles[i], n = candles[i + 1];
-    if (direction === "LONG") {
-      if (c.low < p.low && c.low < n.low && c.low > zone.high) return c.low;
-    } else if (c.high > p.high && c.high > n.high && c.high < zone.low) return c.high;
-  }
-  return undefined;
+  const selected = findBestInducementForPOI(
+    candles,
+    { top: zone.high, bottom: zone.low },
+    zone.displacementIndex,
+    direction,
+    2,
+  );
+  return selected?.price;
 }
 
 export function buildPOI(
