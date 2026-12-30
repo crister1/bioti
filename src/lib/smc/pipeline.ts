@@ -336,7 +336,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const canonicalProtected = direction === "LONG"
     ? canonicalLevels.protectedLow
     : canonicalLevels.protectedHigh;
-  const canonicalSwings = findSwings(views.htf);
+  // HTF prefixes only advance when a native HTF candle closes. Reuse the
+  // confirmed swing map across intervening LTF evaluations instead of rescanning
+  // the full HTF history on every backtest candle.
+  const canonicalSwings = measure("canonicalSwings", () =>
+    memoized(input, "canonicalSwings", [views.htf], "confirmed-htf", () => findSwings(views.htf)));
   const canonicalOpposing = direction === "LONG"
     ? canonicalSwings.highs
         .filter((i) => i > (canonicalProtected?.index ?? Infinity))
