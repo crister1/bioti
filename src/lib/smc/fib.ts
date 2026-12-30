@@ -6,11 +6,18 @@ import type { Direction } from "./types";
  * >0.50 = PREMIUM (expensive — sellers' zone)
  * <0.50 = DISCOUNT (cheap — buyers' zone)
  */
-export function fibLevel(price: number, swingHigh: number, swingLow: number): number {
+/** Shared normalized Fibonacci coordinate: 0 = range low, 1 = range high.
+ * Intentionally unbounded so consumers can distinguish price beyond either endpoint.
+ */
+export function fibRatio(price: number, swingHigh: number, swingLow: number): number {
   const range = swingHigh - swingLow;
-  if (!range || !Number.isFinite(range)) return 0.5;
-  // Clamp floating-point noise (e.g. -1e-16 at the exact range low) into [0, 1]
-  return Math.min(1, Math.max(0, (price - swingLow) / range));
+  if (!Number.isFinite(price) || !Number.isFinite(range) || range === 0) return 0.5;
+  return (price - swingLow) / range;
+}
+
+/** Clamped Fibonacci coordinate for premium/discount zone classification. */
+export function fibLevel(price: number, swingHigh: number, swingLow: number): number {
+  return Math.min(1, Math.max(0, fibRatio(price, swingHigh, swingLow)));
 }
 
 export type FibZone = "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM";
