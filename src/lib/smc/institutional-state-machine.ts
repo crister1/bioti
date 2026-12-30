@@ -343,8 +343,8 @@ export function evaluateInstitutionalEngine(
       if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
     }
   }
-  const idmSwept = sweepIndex >= 0;
-  const obTapped = tapIndex >= 0 && idmSwept && sweepIndex < tapIndex;
+  const idmSweepConfirmed = sweepIndex >= 0;
+  const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex < tapIndex;
 
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
   const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction) : null;
@@ -358,7 +358,7 @@ export function evaluateInstitutionalEngine(
   const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
   const reasons: string[] = [];
   if (pd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Entry is not in the required premium/discount array.");
-  if (!idmSwept) reasons.push("The inducement level has not been swept before the OB tap.");
+  if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the OB tap.");
   if (!obTapped) reasons.push("The OB has not been tapped after the IDM sweep.");
   if (!ltfConfirmed) reasons.push("No post-tap LTF CHoCH or Single Candle Order Block (SCOB) confirmation.");
   if (stopLoss == null) reasons.push(direction === "LONG"
@@ -368,7 +368,7 @@ export function evaluateInstitutionalEngine(
   const validStructure = true;
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: external.price,
-    equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept, obTapped,
+    equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
