@@ -25,7 +25,7 @@ export function backtestPoiIdentity(
   return [direction, poiTs].join("|");
 }
 
-export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
+export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "UNKNOWN";
 export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE";
 
 /** Entry Fib uses the actual conservative OB-mean entry and the captured HTF range. */
@@ -666,7 +666,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const setup: Setup = {
       direction: dir, entry, sl, tp1, tp, risk, spread,
       friction: frictionR(entry, risk, spread), key: setupKey, createdAt: candle.ts,
-      setupModel: res.setupModel === "SETUP_1_INDUCED_OB" || res.setupModel === "SETUP_2_LIQUIDITY_RAID" ? res.setupModel : "UNKNOWN",
+      setupModel: res.setupModel === "SETUP_3_INSTITUTIONAL" ? "SETUP_3_INSTITUTIONAL" : "UNKNOWN",
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
       extremePoiFibPercent: poiFibReport.entryFibPercent,
       ...entryFibReport,
