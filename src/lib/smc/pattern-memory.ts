@@ -88,7 +88,7 @@ function validOutcome(o: PatternOutcome, scope: PatternScope): boolean {
   return !!o && typeof o.id === "string" && o.id.length > 0 &&
     Number.isFinite(o.ts) && (o.outcome === "WIN" || o.outcome === "LOSS") &&
     !!o.signature && (o.signature.direction === "LONG" || o.signature.direction === "SHORT") &&
-    (o.signature.setupModel === "SETUP_1_INDUCED_OB" || o.signature.setupModel === "SETUP_2_LIQUIDITY_RAID" || o.signature.setupModel === "UNKNOWN") &&
+    (o.signature.setupModel === "SETUP_1_INDUCED_OB" || o.signature.setupModel === "SETUP_2_LIQUIDITY_RAID" || o.signature.setupModel === "SETUP_3_INSTITUTIONAL" || o.signature.setupModel === "UNKNOWN") &&
     (o.signature.poiType === "DECISIONAL" || o.signature.poiType === "EXTREME" || o.signature.poiType === "UNKNOWN") &&
     (o.signature.ltfConfirmation === "CHOCH" || o.signature.ltfConfirmation === "SCOB" || o.signature.ltfConfirmation === "BOTH" || o.signature.ltfConfirmation === "NONE") &&
     (o.signature.entryPdZone === "DISCOUNT" || o.signature.entryPdZone === "EQUILIBRIUM" || o.signature.entryPdZone === "PREMIUM" || o.signature.entryPdZone === "UNAVAILABLE") &&
