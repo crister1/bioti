@@ -213,6 +213,8 @@ export interface BacktestResult {
   signalsScored: number;
   /** First institutional rejection reason counted once per scored candle. */
   institutionalRejections: Record<string, number>;
+  /** Every institutional rejection condition counted once per failed scored candle. */
+  institutionalRejectionConditions: Record<string, number>;
   /** Scored candles that passed the independent 35/35 Core SMC gate at a valid POI. */
   qualifiedSignals: number;
   /** Qualified signals rejected before entry (score, geometry or non-finite risk). */
@@ -429,6 +431,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   let equity = 0;
   let scored = 0;
   const institutionalRejections: Record<string, number> = {};
+  const institutionalRejectionConditions: Record<string, number> = {};
   let qualified = 0;
   let filtered = 0;
   let noFill = 0;
@@ -645,6 +648,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       const reasons = res.institutionalRejectionReasons ?? [];
       const primaryReason = reasons[0] ?? "Institutional engine rejected without a reason";
       institutionalRejections[primaryReason] = (institutionalRejections[primaryReason] ?? 0) + 1;
+      for (const reason of new Set(reasons.length ? reasons : [primaryReason])) {
+        institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
+      }
       continue;
     }
 
@@ -757,6 +763,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     equityCurve,
     signalsScored: scored,
     institutionalRejections,
+    institutionalRejectionConditions,
     qualifiedSignals: qualified,
     filteredSetups: filtered,
     patternMemoryRejected,
