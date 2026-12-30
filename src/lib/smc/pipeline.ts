@@ -1,7 +1,7 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
-import { detectCHoCH, detectLatestCHoCH } from "./choch";
+import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { detectSMCZones } from "./zones";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
@@ -511,10 +511,24 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const choch = postPoiChoch.valid && postPoiChoch.index != null
     ? { ...postPoiChoch, index: postPoiChoch.index + poiActivationIndex!, ts: ltfCandles[postPoiChoch.index + poiActivationIndex!]?.ts }
     : postPoiChoch;
-  // Opposing structure is evaluated only after the actual POI tap.
-  const postPoiLatest = waitingForPoiTap
+  // Opposing structure is evaluated only after the actual POI tap. The
+  // directional CHoCH above is already available; evaluate only the opposite
+  // direction here instead of calling detectLatestCHoCH(), which recalculates
+  // both directions and repeats the full directional structure scan.
+  const oppositeDirection = direction === "LONG" ? "SHORT" : "LONG";
+  const postPoiOpposing = waitingForPoiTap
     ? { valid: false, validationType: "NONE" as const, message: "Waiting for price to tap the POI" }
-    : measure("latestChoch", () => detectLatestCHoCH(postPoiCandles, mode));
+    : measure("latestChoch", () => detectCHoCH(postPoiCandles, oppositeDirection, mode));
+  // Match detectLatestCHoCH's tie-break exactly: LONG wins equal-index ties.
+  const postPoiLatest = !postPoiChoch.valid
+    ? postPoiOpposing
+    : !postPoiOpposing.valid
+      ? postPoiChoch
+      : (() => {
+          const longResult = direction === "LONG" ? postPoiChoch : postPoiOpposing;
+          const shortResult = direction === "SHORT" ? postPoiChoch : postPoiOpposing;
+          return (longResult.index ?? -1) >= (shortResult.index ?? -1) ? longResult : shortResult;
+        })();
   const latestChoch = postPoiLatest.valid && postPoiLatest.index != null
     ? { ...postPoiLatest, index: postPoiLatest.index + poiActivationIndex!, ts: ltfCandles[postPoiLatest.index + poiActivationIndex!]?.ts }
     : postPoiLatest;
