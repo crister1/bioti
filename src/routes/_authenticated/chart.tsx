@@ -6,22 +6,11 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getOhlcvClient } from "@/lib/market/ohlcv-browser";
 import { historyLimit } from "@/lib/market/history";
-import {
-  ALL_MATRICES,
-  MATRIX_C,
-  formatMatrix,
-  processSMCStream,
-  type BacktestResult,
-  closedUpTo,
-  ledgerKey,
-  loadLedger,
-  clearLedger,
-  mergeIntoLedger,
-  statsFromTrades,
-  type Candle,
-  type Mode,
-  type TimeframeMatrix,
-} from "@/lib/smc";
+import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
+import { processSMCStream } from "@/lib/smc/pipeline";
+import { closedUpTo, type BacktestResult } from "@/lib/smc/backtest";
+import { ledgerKey, loadLedger, clearLedger, mergeIntoLedger, statsFromTrades } from "@/lib/smc/backtest-cache";
+import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react";
 import { runBacktestInWorker } from "@/lib/smc/backtest-worker-client";
 import { runCounterfactualStudy } from "@/lib/smc/counterfactual-execution";
