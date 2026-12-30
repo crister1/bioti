@@ -9,7 +9,7 @@ import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { listFavorites, addFavorite, removeFavorite } from "@/lib/market/favorites";
 import { RefreshCw, Star, TriangleAlert, CircleCheck, CircleX, ChevronDown } from "lucide-react";
 import { ALL_MATRICES, MATRIX_C, formatMatrix } from "@/lib/smc/matrix";
-import { buildLiveAnalysis, loadSharedLiveSnapshot, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
+import { buildLiveAnalysis, loadSharedLiveSnapshot, readSharedVolumeMultiplier, writeSharedVolumeMultiplier, type LiveMarketSnapshot } from "@/lib/smc/live-analysis";
 import type { Candle, Mode, TimeframeMatrix } from "@/lib/smc/types";
 
 export const Route = createFileRoute("/_authenticated/analysis")({
@@ -46,7 +46,7 @@ function AnalysisPage() {
   };
   const [matrix, setMatrix] = useState<TimeframeMatrix>(MATRIX_C);
   const [mode, setMode] = useState<Mode>("strict");
-  const [volumeMultiplier, setVolumeMultiplier] = useState(1);
+  const [volumeMultiplier, setVolumeMultiplier] = useState(readSharedVolumeMultiplier);
   const [engineOpen, setEngineOpen] = useState(true);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfCandles, setMtfCandles] = useState<Candle[]>([]);
@@ -293,7 +293,7 @@ function AnalysisPage() {
         </button>
         {engineOpen ? (
           <div className="px-4 pb-4 space-y-4 text-[12px]">
-            <SliderRow label={`Volume multiplier — ${volumeMultiplier.toFixed(2)}×`} value={volumeMultiplier} onChange={setVolumeMultiplier} min={0.5} max={3} step={0.05} />
+            <SliderRow label={`Volume multiplier — ${volumeMultiplier.toFixed(2)}×`} value={volumeMultiplier} onChange={(value) => { setVolumeMultiplier(value); writeSharedVolumeMultiplier(value); }} min={0.5} max={3} step={0.05} />
             <SliderRow label="Discount Fib window — 0.30 to 0.50" value={0.5} onChange={() => undefined} min={0.3} max={0.8} step={0.05} />
             <div className="grid grid-cols-2 gap-3">
               <SettingField label="London killzone" value="07:00 — 11:00 UTC" />
