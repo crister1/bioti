@@ -360,6 +360,27 @@ function ChartPage() {
                 OB mean-threshold limit entry only (no market fills) · one position at a time · TP1 touched on{" "}
                 {backtest.tp1Touches} trade(s) · a candle spanning SL and TP is resolved as SL first.
               </p>
+              <details className="mt-3 rounded-lg border border-border">
+                <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold">
+                  Institutional rejection diagnostics · {Object.values(backtest.institutionalRejections ?? {}).reduce((sum, count) => sum + count, 0)} rejected evaluations
+                </summary>
+                <div className="space-y-1 border-t border-border px-3 py-2">
+                  {Object.entries(backtest.institutionalRejections ?? {})
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([reason, count]) => (
+                      <div key={reason} className="flex items-start justify-between gap-3 text-[10px]">
+                        <span className="min-w-0 text-muted-foreground">{reason}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{count}</span>
+                      </div>
+                    ))}
+                  {Object.keys(backtest.institutionalRejections ?? {}).length === 0 ? (
+                    <p className="text-[10px] text-muted-foreground">No institutional rejection reasons were recorded for this run.</p>
+                  ) : null}
+                  <p className="pt-1 text-[9px] text-muted-foreground">
+                    Counts show the first (primary) institutional rejection reason per scored candle, not every failed condition.
+                  </p>
+                </div>
+              </details>
 
             </>
           ) : (
