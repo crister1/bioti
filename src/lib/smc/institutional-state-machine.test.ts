@@ -33,7 +33,7 @@ describe("institutional displacement chronology", () => {
   it("uses the bearish mirror for first confirmed BOS", () => {
     const candles = [candle(0, 100), candle(1, 99), candle(2, 98), candle(3, 94), candle(4, 92)];
     const suffix = suffixExtremes(candles);
-    expect(findFirstConfirmedBreakIndex(candles, 0, 95, 105, "SHORT", suffix.min, suffix.max)).toBe(1);
+    expect(findFirstConfirmedBreakIndex(candles, 0, 95, 105, "SHORT", suffix.min, suffix.max)).toBe(3);
   });
 });
 
