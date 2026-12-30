@@ -32,28 +32,26 @@ describe("Confirmed candle chronology", () => {
     expect(timeframeDurationMs("1D")).toBe(24 * 60 * 60_000);
   });
 
-  it("starts Setup 1 LTF eligibility only after the IDM feed candle has closed", () => {
+  it("uses the selected post-BOS IDM only after pivot confirmation, then requires a later POI tap", () => {
+    const step = 15 * 60_000;
     const poi: POI = {
       ob: { high: 102, low: 100, mid: 101, direction: "LONG", ts: 0 },
       status: "VALID_PROTECTED",
       label: "Protected Low",
+      inducementPrice: 104,
+      inducementAvailableTs: 2 * step,
+      inducementIndex: 4,
     };
-    const step = 15 * 60_000;
     const candles = [
       mk(0 * step, 101, 101.5, 100.5, 101),
-      mk(1 * step, 101, 102, 99.8, 100.5), // POI touch + reaction low
-      mk(2 * step, 100.5, 101, 100.5, 100.8),
-      mk(3 * step, 100.8, 101.2, 100.6, 101),
-      mk(4 * step, 101, 102.5, 100.9, 102.2), // displacement ≥ POI-width fallback ATR
-      mk(5 * step, 102.2, 102.4, 100.5, 101.5),
-      mk(6 * step, 101.5, 102, 100.4, 101),
-      mk(7 * step, 101, 101.8, 100.3, 101.2),
-      mk(8 * step, 101.2, 101.7, 100.2, 101),
-      mk(9 * step, 101, 101.5, 99.7, 100.5), // IDM sweep + POI body tap
+      mk(1 * step, 104, 104.5, 103.8, 104), // sweep before IDM confirmation: ignored
+      mk(2 * step, 104, 104.5, 103.5, 104), // confirmed IDM swept
+      mk(3 * step, 101.5, 102.5, 101, 102), // later primary POI tap
     ];
     const result = evaluateSetup1([{ tf: "M15", candles }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
-    expect(result.activationTs).toBe(10 * step);
+    expect(result.idm).toBe(104);
+    expect(result.activationTs).toBe(4 * step);
   });
 
   it.each(["M30", "1H", "4H", "1D"] as const)(
