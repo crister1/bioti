@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
-import { evaluateInstitutionalEngine } from "./institutional-state-machine";
+import { deriveProtectedStopLoss, evaluateInstitutionalEngine } from "./institutional-state-machine";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -615,10 +615,18 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const anchors = [obExtreme || undefined, localRaidOk ? localRaid : undefined, raidExtreme]
     .filter((v): v is number => v != null && Number.isFinite(v));
   const slAnchor = anchors.length ? (direction === "LONG" ? Math.min(...anchors) : Math.max(...anchors)) : obExtreme;
-  // SCOB payload: SL anchored on Candle 1's opposite extreme.
-  const safeAnchor = ltfTrigger === "SCOB" ? scob.anchor! : slAnchor;
   const slBuffer = rb.total;
-  const stopLoss = institutional.stopLoss ?? (direction === "LONG" ? safeAnchor - slBuffer : safeAnchor + slBuffer);
+  // The final execution stop must sit beyond BOTH the primary POI OB boundary
+  // and the HTF swept protected extreme. Never fall back to a stop on the
+  // wrong side of the entry when either structural anchor is unavailable.
+  const stopLoss = deriveProtectedStopLoss(
+    direction,
+    entryB,
+    institutional.protectedLevel ?? (direction === "LONG" ? poi.ob.low : poi.ob.high),
+    poi.ob.high,
+    poi.ob.low,
+    slBuffer,
+  ) ?? Number.NaN;
   // BSL = nearest un-swept buy-side pool ABOVE current price (institutional magnet above).
   // SSL = nearest un-swept sell-side pool BELOW current price (institutional magnet below).
   const bslPool = pools
@@ -749,7 +757,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // The un-swept-pools rule is advisory: a 5/6 pass where the ONLY failure is un-swept
   // liquidity beyond SL still validates the core engine and books the full 35 points.
-  const coreSMCValid = institutional.authorized;
+  const stopGeometryValid = Number.isFinite(stopLoss) &&
+    (direction === "LONG" ? stopLoss < entryB : stopLoss > entryB);
+  const coreSMCValid = institutional.authorized && stopGeometryValid;
 
   const crtActive = (() => {
     // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
@@ -849,6 +859,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   };
 
   const failureReasons: string[] = [];
+  if (!stopGeometryValid) failureReasons.push(direction === "LONG"
+    ? "Invalid LONG stop geometry: SL must be below the primary OB low and swept protected liquidity."
+    : "Invalid SHORT stop geometry: SL must be above the primary OB high and swept protected liquidity.");
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
