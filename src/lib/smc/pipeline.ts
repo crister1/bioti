@@ -589,7 +589,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf));
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode));
   // Setup 3 owns the canonical entry: midpoint of its qualified primary HTF OB.
   // Legacy execution-OB calculations remain supplementary diagnostics only.
   if (institutional.obHigh != null && institutional.obLow != null) {
