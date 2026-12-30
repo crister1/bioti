@@ -128,6 +128,23 @@ export function bodyBreaks(c: Candle, level: number, dir: Direction): boolean {
   return c.close > c.open && c.close > level;
 }
 
+/** First pivot index whose candle index is >= target. */
+function lowerBoundPivot(pivots: number[], target: number): number {
+  let lo = 0;
+  let hi = pivots.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (pivots[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Last pivot index whose candle index is < target, or -1 when none exists. */
+function lastPivotBefore(pivots: number[], target: number): number {
+  return lowerBoundPivot(pivots, target) - 1;
+}
+
 function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
   const { highs, lows } = findSwings(candles);
   const pivotConfirmationBars = 2;
@@ -142,11 +159,12 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
       const previousLow = lows[i - 1];
       if (candles[ll].low >= candles[previousLow].low) continue;
 
-      const priorHigh = highs.filter((index) => index < ll).at(-1);
-      if (priorHigh == null) continue;
-      const lhCandidates = highs.filter((index) => index >= ll + pivotConfirmationBars + 1);
-      for (let j = lhCandidates.length - 1; j >= 0; j--) {
-        const lh = lhCandidates[j];
+      const priorHighPosition = lastPivotBefore(highs, ll);
+      if (priorHighPosition < 0) continue;
+      const priorHigh = highs[priorHighPosition];
+      const firstEligibleHigh = lowerBoundPivot(highs, ll + pivotConfirmationBars + 1);
+      for (let j = highs.length - 1; j >= firstEligibleHigh; j--) {
+        const lh = highs[j];
         if (candles[lh].high < candles[priorHigh].high &&
             candles[lh].close < candles[priorHigh].close) {
           sequence = { ll, lh };
@@ -199,11 +217,12 @@ function chochStrict(candles: Candle[], direction: Direction): CHoCHResult {
     const previousHigh = highs[i - 1];
     if (candles[hh].high <= candles[previousHigh].high) continue;
 
-    const priorLow = lows.filter((index) => index < hh).at(-1);
-    if (priorLow == null) continue;
-    const hlCandidates = lows.filter((index) => index >= hh + pivotConfirmationBars + 1);
-    for (let j = hlCandidates.length - 1; j >= 0; j--) {
-      const hl = hlCandidates[j];
+    const priorLowPosition = lastPivotBefore(lows, hh);
+    if (priorLowPosition < 0) continue;
+    const priorLow = lows[priorLowPosition];
+    const firstEligibleLow = lowerBoundPivot(lows, hh + pivotConfirmationBars + 1);
+    for (let j = lows.length - 1; j >= firstEligibleLow; j--) {
+      const hl = lows[j];
       if (candles[hl].low > candles[priorLow].low &&
           candles[hl].close > candles[priorLow].close) {
         sequence = { hh, hl };
