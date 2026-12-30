@@ -17,20 +17,21 @@ function suffixExtremes(candles: Candle[]) {
 }
 
 describe("institutional displacement chronology", () => {
-  it("anchors BOS to the first qualifying body-close, not a later candle that remains beyond structure", () => {
-    const candles = [candle(0, 100), candle(1, 106), candle(2, 108), candle(3, 109)];
+  it("waits for protected-pivot confirmation, then anchors BOS to the first qualifying close", () => {
+    const candles = [candle(0, 100), candle(1, 106), candle(2, 108), candle(3, 109), candle(4, 110)];
     const suffix = suffixExtremes(candles);
-    expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(1);
+    // The close at index 1 is before the protected pivot's two right bars have closed.
+    expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(3);
   });
 
   it("rejects a first BOS whose protected origin is later invalidated", () => {
-    const candles = [candle(0, 100), candle(1, 106), candle(2, 94), candle(3, 108)];
+    const candles = [candle(0, 100), candle(1, 101), candle(2, 102), candle(3, 106), candle(4, 94), candle(5, 108)];
     const suffix = suffixExtremes(candles);
     expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(-1);
   });
 
   it("uses the bearish mirror for first confirmed BOS", () => {
-    const candles = [candle(0, 100), candle(1, 94), candle(2, 92), candle(3, 91)];
+    const candles = [candle(0, 100), candle(1, 99), candle(2, 98), candle(3, 94), candle(4, 92)];
     const suffix = suffixExtremes(candles);
     expect(findFirstConfirmedBreakIndex(candles, 0, 95, 105, "SHORT", suffix.min, suffix.max)).toBe(1);
   });
