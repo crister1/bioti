@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backtestPoiIdentity, closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, isValidInstitutionalOb, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
+import { backtestPoiIdentity, closestNonTouchingPrice, evaluatePendingOrderCandle, evaluatePositionCandle, resolveClosestMissMetrics, institutionalObEntryPrice, isValidInstitutionalOb, resolveEntryFibReport, resolveHtfPdReportResult, shouldMoveStopToBreakeven } from "./backtest";
 import type { Candle } from "./types";
 import { validFibEntry } from "./fib";
 
@@ -42,6 +42,12 @@ describe("backtest execution lifecycle", () => {
     expect(resolveClosestMissMetrics("LONG", 200, 20, 204)).toEqual({
       distancePct: 2, distanceR: 0.2, approach: "EXPECTED_SIDE",
     });
+  });
+
+  it("uses OB High for LONG entries and OB Low for SHORT entries", () => {
+    const ob = { high: 50600, low: 50400, mid: 50500, ts: 123456, direction: "LONG" as const };
+    expect(institutionalObEntryPrice(ob, "LONG")).toBe(50600);
+    expect(institutionalObEntryPrice({ ...ob, direction: "SHORT" }, "SHORT")).toBe(50400);
   });
 
   it("rejects missing, zero-bound, inverted, and inconsistent institutional primary OBs", () => {
