@@ -1,4 +1,4 @@
-import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
+import type { AnalysisResult, Candle, CHoCHResult, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH, detectLatestCHoCH } from "./choch";
@@ -341,19 +341,25 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 3: liquidity raid — SAME detector in both modes ---------------
   const sweep = measure("liquiditySweep", () => memoized(input, "liquiditySweep", [ck], direction, () => detectLiquiditySweep(ck, direction)));
-  const choch = measure("choch", () => detectCHoCH(ltfCandles, direction, mode));
+
+  // Structure detectors are POI-gated: do not scan LTF CHoCH structure when no
+  // valid HTF/MTF protected POI exists. This preserves the current backtest's
+  // short-circuit contract while retaining the PR259 CHoCH rules at a valid POI.
+  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
+  const noPoiChoch: CHoCHResult = { valid: false, validationType: "NONE", message: "No valid protected HTF/MTF POI" };
+  const choch = htfPoiValid
+    ? measure("choch", () => detectCHoCH(ltfCandles, direction, mode))
+    : noPoiChoch;
   // Direction-aware gate: an opposing CHoCH printed AFTER the bias-direction one, while the
   // bias itself has not flipped, cancels the CHoCH tick.
-  const latestChoch = measure("latestChoch", () => detectLatestCHoCH(ltfCandles, mode));
+  const latestChoch = htfPoiValid
+    ? measure("latestChoch", () => detectLatestCHoCH(ltfCandles, mode))
+    : noPoiChoch;
   const opposingChochLive =
     !directionForced &&
     latestChoch.valid &&
     latestChoch.direction !== direction &&
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
-
-  // A CHoCH only counts when the LTF confirms it WHILE price is working a valid
-  // HTF/MTF Point of Interest — an LTF shift in open space is noise.
-  const htfPoiValid = poi.status === "VALID_PROTECTED" && (poiOrigin === "HTF" || poiOrigin === "MTF");
   const poiTolerance = atr14 * 0.5;
   // The tap must be RECENT and at/after the CHoCH candle. Using the earlier of the two windows
   // let a tap from 150 candles ago keep validating a setup price had long abandoned: the card
