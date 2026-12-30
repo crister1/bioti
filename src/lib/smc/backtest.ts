@@ -28,6 +28,18 @@ export function backtestPoiIdentity(
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "UNKNOWN";
 export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE";
 
+/** A usable primary OB must have real positive bounds and a consistent midpoint. */
+export function isValidInstitutionalOb(
+  ob: { high: number; low: number; mid: number; ts: number; direction: "LONG" | "SHORT" } | null | undefined,
+  direction: "LONG" | "SHORT",
+): boolean {
+  if (!ob || ob.direction !== direction ||
+      ![ob.high, ob.low, ob.mid, ob.ts].every(Number.isFinite) ||
+      ob.low <= 0 || ob.high <= ob.low || ob.mid <= 0 || ob.ts <= 0) return false;
+  const midpoint = (ob.high + ob.low) / 2;
+  return Math.abs(ob.mid - midpoint) <= Math.max(1e-10, Math.abs(midpoint) * 1e-10);
+}
+
 /** Entry Fib uses the actual conservative OB-mean entry and the captured HTF range. */
 export function resolveEntryFibReport(
   entry: number,
@@ -35,7 +47,9 @@ export function resolveEntryFibReport(
   range: { high: number; low: number; equilibrium: number } | null | undefined,
 ): { entryFibPercent: number | null; entryPdZone: EntryPdZone; entryPdQualified: boolean | null } {
   if (!range || !Number.isFinite(entry) || !Number.isFinite(range.high) ||
-      !Number.isFinite(range.low) || range.high <= range.low) {
+      !Number.isFinite(range.low) || !Number.isFinite(range.equilibrium) ||
+      range.low <= 0 || range.high <= range.low ||
+      range.equilibrium < range.low || range.equilibrium > range.high) {
     return { entryFibPercent: null, entryPdZone: "UNAVAILABLE", entryPdQualified: null };
   }
   const entryFibPercent = ((entry - range.low) / (range.high - range.low)) * 100;
@@ -648,9 +662,28 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    // Both setup models originate from the same protected POI identity.
-    // Confirmation type and execution OB must not create a second identity.
-    const setupKey = backtestPoiIdentity(res.direction, res.poi.ob.ts, res.poi.ob.high, res.poi.ob.low);
+    // Setup 3 is authorized by the institutional state machine, so its primary
+    // OB must come from that same engine—not the parallel legacy POI detector,
+    // whose PENDING sentinel intentionally contains zero bounds.
+    const primaryOb = res.institutionalOb;
+    if (!isValidInstitutionalOb(primaryOb, res.direction)) {
+      filtered++;
+      const reason = "Institutional authorization returned a missing or invalid primary OB.";
+      institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
+      institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
+      continue;
+    }
+    const primaryObMid = (primaryOb.high + primaryOb.low) / 2;
+    const midpointTolerance = Math.max(1e-10, Math.abs(primaryObMid) * 1e-10);
+    if (!Number.isFinite(entry) || Math.abs(entry - primaryObMid) > midpointTolerance) {
+      filtered++;
+      const reason = "Institutional entry does not match the validated primary OB midpoint.";
+      institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
+      institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
+      continue;
+    }
+    // Stable identity must use the same authoritative OB that supplied entry/SL/TP.
+    const setupKey = backtestPoiIdentity(res.direction, primaryOb.ts, primaryOb.high, primaryOb.low);
     if (seenSetups.has(setupKey)) {
       duplicateSetupsSkipped++;
       continue;
@@ -666,7 +699,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // res.ltfTrigger is sourced from the institutional state machine and is the
     // authoritative post-tap confirmation; do not re-derive it from legacy detectors.
     const ltfConfirmation = res.ltfTrigger;
-    const poiMidpoint = (res.poi.ob.high + res.poi.ob.low) / 2;
+    const poiMidpoint = primaryObMid;
     // Keep POI and execution-entry Fib values on the same captured HTF range.
     const poiFibReport = resolveEntryFibReport(poiMidpoint, dir, res.extremePoiPdRange);
     const entryFibReport = resolveEntryFibReport(entry, dir, res.extremePoiPdRange);
@@ -681,7 +714,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       htfExternalBoundary: dir === "LONG" ? (res.extremePoiPdRange?.high ?? null) : (res.extremePoiPdRange?.low ?? null),
       htfEquilibrium: res.extremePoiPdRange?.equilibrium ?? null,
       extremePoiPdRange: res.extremePoiPdRange ?? null,
-      poiTs: res.poi.ob.ts, poiHigh: res.poi.ob.high, poiLow: res.poi.ob.low,
+      poiTs: primaryOb.ts, poiHigh: primaryOb.high, poiLow: primaryOb.low,
       ltfConfirmation,
       confluenceScore: res.confluence.total,
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
