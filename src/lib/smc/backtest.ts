@@ -16,10 +16,12 @@ export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 export function backtestPoiIdentity(
   direction: "LONG" | "SHORT",
   poiTs: number,
-  poiHigh: number,
-  poiLow: number,
+  _poiHigh: number,
+  _poiLow: number,
 ): string {
-  return [direction, poiTs, poiHigh, poiLow].join("|");
+  // The originating OB candle is the stable POI identity. Bounds may drift
+  // slightly as history expands and must not create a second trade identity.
+  return [direction, poiTs].join("|");
 }
 
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "UNKNOWN";
