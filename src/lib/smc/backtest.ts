@@ -710,8 +710,12 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       poiType: res.poiTrack ?? "UNKNOWN", htfPdQualified: res.htfPdQualified ?? null,
       extremePoiFibPercent: poiFibReport.entryFibPercent,
       ...entryFibReport,
-      htfProtectedLevel: dir === "LONG" ? (res.protectedLow ?? null) : (res.protectedHigh ?? null),
-      htfExternalBoundary: dir === "LONG" ? (res.extremePoiPdRange?.high ?? null) : (res.extremePoiPdRange?.low ?? null),
+      htfProtectedLevel: res.extremePoiPdRange
+        ? (dir === "LONG" ? res.extremePoiPdRange.low : res.extremePoiPdRange.high)
+        : null,
+      htfExternalBoundary: res.extremePoiPdRange
+        ? (dir === "LONG" ? res.extremePoiPdRange.high : res.extremePoiPdRange.low)
+        : null,
       htfEquilibrium: res.extremePoiPdRange?.equilibrium ?? null,
       extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiTs: primaryOb.ts, poiHigh: primaryOb.high, poiLow: primaryOb.low,
