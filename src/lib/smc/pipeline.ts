@@ -524,7 +524,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     !(bias.biasBosTs != null && latestChoch.ts != null && bias.biasBosTs > latestChoch.ts);
 
   // The POI must be touched first, then a new confirmed LTF structure/CHoCH must form.
-  const tapFrom = poiActivationIndex ?? ltfCandles.length;
   const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
   // Executable reach: price must still be within striking distance of the limit entry,
   // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
