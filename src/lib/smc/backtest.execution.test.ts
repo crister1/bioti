@@ -133,9 +133,15 @@ describe("backtest execution lifecycle", () => {
       .toEqual({ exitReason: "SL", exit: 90, tp1Touched: true });
   });
 
-  it("closes a fast-timeframe position at TP1", () => {
-    expect(evaluatePositionCandle(candle(2, 99, 106), "LONG", 90, 105, 110, true))
-      .toEqual({ exitReason: "TP1", exit: 105, tp1Touched: true });
+  it("keeps a fast-timeframe position open after TP1 and resolves it at TP2", () => {
+    expect(evaluatePositionCandle(candle(2, 99, 106), "LONG", 90, 105, 110, true)).toBeNull();
+    expect(evaluatePositionCandle(candle(3, 99, 111), "LONG", 90, 105, 110, true))
+      .toEqual({ exitReason: "TP2", exit: 110, tp1Touched: true });
+  });
+
+  it("counts TP2 when one candle reaches both TP1 and TP2", () => {
+    expect(evaluatePositionCandle(candle(2, 99, 112), "LONG", 90, 105, 110, true))
+      .toEqual({ exitReason: "TP2", exit: 110, tp1Touched: true });
   });
 
   it("keeps a slower-timeframe position open after TP1 until TP2", () => {
