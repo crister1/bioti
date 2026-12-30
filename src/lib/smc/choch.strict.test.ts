@@ -68,6 +68,11 @@ describe("Strict CHoCH — three-phase body-close structure", () => {
     candles[12] = mk(12, 102, 104.5, 96, 104);
     candles[13] = mk(13, 102, 104.8, 97, 104.5);
     candles[14] = mk(14, 104.5, 104.9, 101, 102);
+    candles[15] = mk(15, 109, 110.5, 104, 108);
+    candles[16] = mk(16, 108, 109.5, 105, 107);
+    candles[17] = mk(17, 107, 108.5, 106, 106.5);
+    candles[18] = mk(18, 108, 109, 107, 107.5);
+    candles[19] = mk(19, 109, 110, 108, 108.5);
     const result = detectCHoCH(candles, "LONG", "strict");
     expect(result.valid).toBe(false);
   });
