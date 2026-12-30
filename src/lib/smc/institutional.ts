@@ -205,9 +205,31 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       while (heap.length && heap[0].expiresAt < pi) popPool();
 
       const tip = ext(candles[pi]);
-      const candidatePool = heap[0];
-      const swept = !!candidatePool && beyond(tip, candidatePool.price);
-      const sweptLevel = swept ? candidatePool.price : undefined;
+      // Preserve the original wick-only raid + body rejection rule. If the
+      // most extreme active pool is not reclaimed within REJECT_BARS, inspect
+      // the next eligible pool; skipped heap entries are restored for later pivots.
+      const deferred: Pool[] = [];
+      let sweptLevel: number | undefined;
+      const rejectEnd = Math.min(candles.length, pi + 1 + REJECT_BARS);
+      while (heap.length) {
+        const candidatePool = heap[0];
+        if (!beyond(tip, candidatePool.price)) break;
+        let rejected = false;
+        for (let k = pi; k < rejectEnd; k++) {
+          const close = candles[k].close;
+          if (side === "LOW" ? close > candidatePool.price : close < candidatePool.price) {
+            rejected = true;
+            break;
+          }
+        }
+        if (rejected) {
+          sweptLevel = candidatePool.price;
+          break;
+        }
+        deferred.push(popPool()!);
+      }
+      for (const pool of deferred) pushPool(pool);
+      const swept = sweptLevel != null;
 
       // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
       const oi = prevBefore(opp, pi);
