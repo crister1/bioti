@@ -163,7 +163,7 @@ export interface AnalysisResult {
   htfPdQualified?: boolean | null;
   /** Authorized institutional primary OB midpoint location within the captured HTF dealing range (0=low, 100=high). */
   extremePoiFibPercent?: number | null;
-  /** Exact canonical HTF dealing range used by the Extreme POI PD/Fib gate. */
+  /** Exact protected→external HTF dealing range used by the institutional primary OB and entry qualification. */
   extremePoiPdRange?: { high: number; low: number; equilibrium: number } | null;
   /** Dual-POI track the setup was built on. */
   poiTrack?: "DECISIONAL" | "EXTREME";
