@@ -66,64 +66,23 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
   const { highs, lows } = findSwings(candles);
   const pip = pipSize(candles[candles.length - 1].close);
   const tol = 0.1 * pip;
-  // Binary-search the previous opposite swing instead of rescanning the pivot list.
   const prevBefore = (arr: number[], idx: number) => {
-    let lo = 0;
-    let hi = arr.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (arr[mid] < idx) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo > 0 ? arr[lo - 1] : -1;
+    let r = -1;
+    for (const i of arr) { if (i < idx) r = i; else break; }
+    return r;
   };
-
-  // Suffix extrema make the "was this protected level closed through?" check O(1).
-  const suffixMinClose = new Float64Array(candles.length + 1);
-  const suffixMaxClose = new Float64Array(candles.length + 1);
-  suffixMinClose[candles.length] = Infinity;
-  suffixMaxClose[candles.length] = -Infinity;
-  for (let i = candles.length - 1; i >= 0; i--) {
-    suffixMinClose[i] = Math.min(candles[i].close, suffixMinClose[i + 1]);
-    suffixMaxClose[i] = Math.max(candles[i].close, suffixMaxClose[i + 1]);
-  }
 
   const evalSide = (side: "LOW" | "HIGH") => {
     const pivots = side === "LOW" ? lows : highs;
     const opp = side === "LOW" ? highs : lows;
     const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
     const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
-
-    // Segment-tree range extrema answer whether any candle swept a prior pool in O(log n),
-    // replacing the old full candle scan inside every (prior pivot, current pivot) pair.
-    const size = 1 << Math.ceil(Math.log2(candles.length));
-    const tree = new Float64Array(size * 2);
-    const isLow = side === "LOW";
-    tree.fill(isLow ? Infinity : -Infinity);
-    for (let i = 0; i < candles.length; i++) tree[size + i] = ext(candles[i]);
-    for (let i = size - 1; i > 0; i--) {
-      tree[i] = isLow ? Math.min(tree[i * 2], tree[i * 2 + 1]) : Math.max(tree[i * 2], tree[i * 2 + 1]);
-    }
-    const rangeExtreme = (from: number, to: number): number => {
-      let left = from + size;
-      let right = to + size;
-      let result = isLow ? Infinity : -Infinity;
-      while (left < right) {
-        if (left & 1) {
-          result = isLow ? Math.min(result, tree[left]) : Math.max(result, tree[left]);
-          left++;
-        }
-        if (right & 1) {
-          --right;
-          result = isLow ? Math.min(result, tree[right]) : Math.max(result, tree[right]);
-        }
-        left >>= 1;
-        right >>= 1;
+    const closedThrough = (from: number, price: number) => {
+      for (let j = from; j < candles.length; j++) {
+        if (side === "LOW" ? candles[j].close < price : candles[j].close > price) return true;
       }
-      return result;
+      return false;
     };
-    const closedThrough = (from: number, price: number) =>
-      isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
     const protectedC: StructuralLevel[] = [];
     const bosOrigins: StructuralLevel[] = [];
     for (const pi of pivots) {
@@ -134,8 +93,9 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
         if (qi >= pi) break;
         const pool = ext(candles[qi]);
         if (!beyond(tip, pool)) continue;
-        const priorExtreme = rangeExtreme(qi + 1, pi);
-        if (beyond(priorExtreme, pool)) continue;
+        let alreadyTaken = false;
+        for (let k = qi + 1; k < pi; k++) if (beyond(ext(candles[k]), pool)) { alreadyTaken = true; break; }
+        if (alreadyTaken) continue;
         // Wick-only breach: a body closes back inside the pool within REJECT_BARS.
         for (let k = pi; k < Math.min(candles.length, pi + 1 + REJECT_BARS); k++) {
           const cl = candles[k].close;
@@ -230,16 +190,8 @@ export function evaluateSetup1(
     if (c.length < 10) continue;
     const a = atr(c, 14) || Math.abs(poi.ob.high - poi.ob.low) || 0;
     const pip = pipSize(c[c.length - 1].close);
-    // Candle feeds are chronological: binary-search the first bar at/after the POI.
-    let startLo = 0;
-    let startHi = c.length;
-    while (startLo < startHi) {
-      const mid = (startLo + startHi) >>> 1;
-      if (c[mid].ts < poi.ob.ts) startLo = mid + 1;
-      else startHi = mid;
-    }
-    const startIdx = startLo;
-    if (startIdx >= c.length) continue;
+    const startIdx = c.findIndex((k) => k.ts >= poi.ob.ts);
+    if (startIdx < 0) continue;
     // 1. First touch of the zone boundary after the zone formed.
     let touch = -1;
     for (let i = Math.max(startIdx + 1, 1); i < c.length; i++) {
@@ -303,21 +255,16 @@ export function evaluateSetup2(
   if (!zone) return { state: "TRACKING", detail: "no extreme OB" };
   const prot = direction === "LONG" ? levels.protectedLow?.price : levels.protectedHigh?.price;
   if (prot == null) return { state: "TRACKING", detail: "no validated protected level" };
-  // One chronological pass finds the first OB body breach and then tracks every
-  // subsequent protected-level wick raid. This preserves the original inclusive breach bar.
-  let breachTs: number | undefined;
+  const breachTs = ltf.find((c) => c.ts > zone.ts && (direction === "LONG" ? c.close < zone.low : c.close > zone.high))?.ts;
+  if (breachTs == null) return { state: "TRACKING", protectedLevel: prot, detail: "extreme OB holding" };
   let raidExtreme: number | undefined;
   for (const c of ltf) {
-    if (breachTs == null) {
-      if (c.ts <= zone.ts || !(direction === "LONG" ? c.close < zone.low : c.close > zone.high)) continue;
-      breachTs = c.ts;
-    }
+    if (c.ts < breachTs) continue;
     if (direction === "LONG" ? c.low <= prot : c.high >= prot) {
       raidExtreme = raidExtreme == null ? (direction === "LONG" ? c.low : c.high)
         : direction === "LONG" ? Math.min(raidExtreme, c.low) : Math.max(raidExtreme, c.high);
     }
   }
-  if (breachTs == null) return { state: "TRACKING", detail: "extreme OB holding" };
   if (raidExtreme == null) return { state: "TRACKING", protectedLevel: prot, detail: "OB breached · extending toward protected level" };
   // HTF candle lock — LTF/MTF body closes during the HTF bar never invalidate.
   const htfBreak = htf.some((c) => c.ts >= breachTs - 1 && (direction === "LONG" ? c.close < prot : c.close > prot));
