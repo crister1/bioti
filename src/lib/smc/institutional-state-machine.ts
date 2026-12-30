@@ -1,6 +1,6 @@
 import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
-import { evaluateScob } from "./institutional";
+import { evaluateScob, idmSwept, pipSize } from "./institutional";
 import { findBestInducementForPOI } from "./idm";
 
 export interface InstitutionalEngineResult {
@@ -332,9 +332,11 @@ export function evaluateInstitutionalEngine(
   let tapIndex = -1;
   let sweepIndex = -1;
   if (idmLevel != null) {
+    const sweepPip = pipSize(ltf[ltf.length - 1]?.close ?? idmLevel);
     for (let i = 0; i < ltf.length; i++) {
       if (ltf[i].ts < idmAvailableTs) continue;
-      if (sweepIndex < 0 && (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel)) {
+      const wickExtreme = direction === "LONG" ? ltf[i].low : ltf[i].high;
+      if (sweepIndex < 0 && idmSwept(idmLevel, wickExtreme, direction, sweepPip)) {
         sweepIndex = i;
         continue;
       }
