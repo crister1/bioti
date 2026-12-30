@@ -1,0 +1,183 @@
+import type { Candle, Direction } from "./types";
+
+export interface InstitutionalEngineResult {
+  validStructure: boolean;
+  protectedLevel: number | null;
+  externalLiquidity: number | null;
+  equilibrium: number | null;
+  premiumDiscount: "DISCOUNT" | "PREMIUM" | "EQUILIBRIUM" | "UNAVAILABLE";
+  obHigh: number | null;
+  obLow: number | null;
+  idmLevel: number | null;
+  idmSwept: boolean;
+  obTapped: boolean;
+  ltfConfirmed: boolean;
+  rr: number;
+  tp1: number | null;
+  tp2: number | null;
+  stopLoss: number | null;
+  authorized: boolean;
+  reasons: string[];
+}
+
+interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
+
+/** Confirm 2-left/2-right pivots. The pivot is only available after its right-hand bars close. */
+function confirmedPivots(candles: Candle[]): Pivot[] {
+  const out: Pivot[] = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    const c = candles[i];
+    if (c.high > candles[i - 1].high && c.high > candles[i - 2].high &&
+        c.high >= candles[i + 1].high && c.high >= candles[i + 2].high) {
+      out.push({ index: i, price: c.high, side: "HIGH" });
+    }
+    if (c.low < candles[i - 1].low && c.low < candles[i - 2].low &&
+        c.low <= candles[i + 1].low && c.low <= candles[i + 2].low) {
+      out.push({ index: i, price: c.low, side: "LOW" });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
+  for (let i = items.length - 1; i >= 0; i--) if (predicate(items[i])) return i;
+  return -1;
+}
+
+/**
+ * Closed-candle SMC state machine. It deliberately has no indicator dependencies.
+ * Sweeps use wicks; BOS/CHoCH and invalidation use candle closes.
+ */
+export function evaluateInstitutionalEngine(
+  htf: Candle[],
+  ltf: Candle[],
+  direction: Direction,
+  entryHint?: number,
+): InstitutionalEngineResult {
+  const fail = (reason: string): InstitutionalEngineResult => ({
+    validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
+    premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, idmLevel: null,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, rr: 0,
+    tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
+  });
+  if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
+
+  const pivots = confirmedPivots(htf);
+  const side = direction === "LONG" ? "LOW" : "HIGH";
+  const opposite = direction === "LONG" ? "HIGH" : "LOW";
+  const ext = (c: Candle) => direction === "LONG" ? c.low : c.high;
+  const sweeps = pivots.filter(p => p.side === side);
+  const opposing = pivots.filter(p => p.side === opposite);
+  let protectedPivot: Pivot | undefined;
+  let displacementIndex = -1;
+  // A protected swing must raid a prior same-side pivot and subsequently close beyond
+  // the intervening opposite-side pivot. Both pivots are already confirmed.
+  for (const candidate of sweeps) {
+    const prior = sweeps.filter(p => p.index < candidate.index && (direction === "LONG"
+      ? candidate.price < p.price : candidate.price > p.price));
+    if (!prior.length) continue;
+    const previousPool = prior[prior.length - 1];
+    const between = opposing.filter(p => p.index > previousPool.index && p.index < candidate.index);
+    if (!between.length) continue;
+    const breakPivot = between[between.length - 1];
+    for (let j = candidate.index + 1; j < htf.length; j++) {
+      const closedBreak = direction === "LONG"
+        ? htf[j].close > breakPivot.price
+        : htf[j].close < breakPivot.price;
+      const originViolated = direction === "LONG"
+        ? htf[j].close < candidate.price : htf[j].close > candidate.price;
+      if (originViolated) break;
+      if (closedBreak) { protectedPivot = candidate; displacementIndex = j; }
+    }
+  }
+  if (!protectedPivot || displacementIndex < 0) return fail("No swept swing followed by a confirmed body-close structure break.");
+
+  // External liquidity is the latest confirmed opposing swing beyond the protected level.
+  const external = opposing.filter(p => p.index > protectedPivot!.index &&
+    (direction === "LONG" ? p.price > protectedPivot!.price : p.price < protectedPivot!.price))
+    .sort((a, b) => b.index - a.index)[0];
+  if (!external) return fail("No confirmed opposing external liquidity target.");
+
+  // Find the last opposite-colour candle before displacement, then require a 3-candle FVG
+  // and the displacement body-close. OBs are never accepted from a wick-only break.
+  let obIndex = -1;
+  for (let i = displacementIndex - 1; i >= protectedPivot.index; i--) {
+    const c = htf[i];
+    if (direction === "LONG" ? c.close < c.open : c.close > c.open) { obIndex = i; break; }
+  }
+  if (obIndex < 0 || displacementIndex < 2) return fail("No qualifying origin candle for the displacement order block.");
+  const fvg = direction === "LONG"
+    ? htf[displacementIndex].low > htf[displacementIndex - 2].high
+    : htf[displacementIndex].high < htf[displacementIndex - 2].low;
+  if (!fvg) return fail("Displacement did not leave the required three-candle fair value gap.");
+
+  const ob = htf[obIndex];
+  const obHigh = ob.high;
+  const obLow = ob.low;
+  const invalidated = htf.slice(obIndex + 1).some(c =>
+    direction === "LONG" ? c.close < obLow : c.close > obHigh);
+  if (invalidated) return fail("The primary order block was invalidated by a candle-body close.");
+
+  const equilibrium = protectedPivot.price + 0.5 * (external.price - protectedPivot.price);
+  const price = ltf[ltf.length - 1].close;
+  const pd = direction === "LONG"
+    ? price < equilibrium ? "DISCOUNT" : price > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
+    : price > equilibrium ? "PREMIUM" : price < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
+
+  // IDM is the first confirmed internal pivot on the correct side of the OB.
+  const idmPivot = pivots.find(p => p.index > obIndex && p.index < displacementIndex + 1 &&
+    p.side === side && (direction === "LONG" ? p.price > obHigh : p.price < obLow));
+  // In some feeds the displacement pivot is confirmed later; include all post-OB pivots,
+  // but insist that IDM sweep precedes the first actual OB tap in the LTF sequence.
+  const internal = idmPivot ?? pivots.find(p => p.index > obIndex && p.side === side &&
+    (direction === "LONG" ? p.price > obHigh : p.price < obLow));
+  const idmLevel = internal?.price ?? null;
+  const tapIndex = ltf.findIndex(c => c.high >= obLow && c.low <= obHigh);
+  let sweepIndex = -1;
+  if (idmLevel != null) {
+    const limit = tapIndex < 0 ? ltf.length : tapIndex;
+    for (let i = 0; i < limit; i++) {
+      if (direction === "LONG" ? ltf[i].low < idmLevel : ltf[i].high > idmLevel) { sweepIndex = i; break; }
+    }
+  }
+  const idmSwept = sweepIndex >= 0;
+  const obTapped = tapIndex >= 0 && idmSwept && sweepIndex < tapIndex;
+
+  // LTF confirmation is a post-tap body close through the most recent confirmed opposite
+  // pivot, or a directionally-engulfing candle. No forming candle participates.
+  let ltfConfirmed = false;
+  if (obTapped) {
+    const postTap = ltf.slice(tapIndex + 1);
+    const ltfPivots = confirmedPivots(ltf.slice(0, Math.max(0, ltf.length - 0)));
+    const ref = ltfPivots.filter(p => p.side === opposite && p.index <= tapIndex).at(-1);
+    ltfConfirmed = postTap.some(c => {
+      const bodyBreak = ref && (direction === "LONG" ? c.close > ref.price : c.close < ref.price);
+      const prior = ltf[ltf.indexOf(c) - 1];
+      const engulf = prior && (direction === "LONG"
+        ? c.close > c.open && prior.close < prior.open && c.close > prior.open && c.open <= prior.close
+        : c.close < c.open && prior.close > prior.open && c.close < prior.open && c.open >= prior.close);
+      return !!bodyBreak || !!engulf;
+    });
+  }
+
+  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (obHigh + obLow) / 2;
+  const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
+  const stopLoss = direction === "LONG" ? protectedPivot.price - buffer : protectedPivot.price + buffer;
+  const tp2 = external.price;
+  const tp1 = entry + (tp2 - entry) * 0.5;
+  const risk = Math.abs(entry - stopLoss);
+  const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
+  const reasons: string[] = [];
+  if (pd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Entry is not in the required premium/discount array.");
+  if (!idmSwept) reasons.push("The inducement level has not been swept before the OB tap.");
+  if (!obTapped) reasons.push("The OB has not been tapped after the IDM sweep.");
+  if (!ltfConfirmed) reasons.push("No post-tap lower-timeframe body-close or engulfing confirmation.");
+  if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
+  const validStructure = true;
+  return {
+    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: external.price,
+    equilibrium, premiumDiscount: pd, obHigh, obLow, idmLevel, idmSwept, obTapped,
+    ltfConfirmed, rr, tp1, tp2, stopLoss,
+    authorized: reasons.length === 0, reasons,
+  };
+}
