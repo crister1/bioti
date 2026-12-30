@@ -52,6 +52,9 @@ function zoneFor(
   candles: Candle[],
   direction: Direction,
   protectedLevel?: StructuralLevel,
+  // Retained for API compatibility with matrix callers. Canonical anchoring is
+  // always enforced by selectProtectedPOIZone; this flag does not relax it.
+  _requireOriginIndexAnchor = false,
 ): SMCZone | null {
   return selectProtectedPOIZone(candles, detectSMCZones(candles).zones, direction, protectedLevel);
 }
