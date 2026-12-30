@@ -20,7 +20,7 @@ describe("post-BOS POI-aware IDM selection", () => {
 
   it("selects equal lows as the liquidity-concentration candidate", () => {
     const candles = [
-      candle(0, 91), candle(1, 92), candle(2, 90), candle(3, 93),
+      candle(0, 91), candle(1, 92), candle(2, 90), candle(3, 97),
       candle(4, 98), candle(5, 95), candle(6, 97), candle(7, 99),
       candle(8, 95), candle(9, 97), candle(10, 99), candle(11, 98),
       candle(12, 100), candle(13, 101), candle(14, 99), candle(15, 102),
