@@ -34,8 +34,15 @@ export function fibZone(level: number): FibZone {
  * SHORT bias => entry must sit in PREMIUM   (fib > 0.50)
  */
 export function validFibEntry(price: number, swingHigh: number, swingLow: number, direction: Direction): boolean {
-  const lvl = fibLevel(price, swingHigh, swingLow);
-  return direction === "LONG" ? lvl < 0.5 : lvl > 0.5;
+  // Use the UNCLAMPED coordinate for qualification. fibLevel() intentionally clamps
+  // for display, which otherwise lets prices beyond either dealing-range boundary
+  // masquerade as valid discount/premium entries.
+  if (!Number.isFinite(price) || !Number.isFinite(swingHigh) || !Number.isFinite(swingLow) || !(swingHigh > swingLow)) {
+    return false;
+  }
+  const ratio = fibRatio(price, swingHigh, swingLow);
+  return ratio >= 0 && ratio <= 1 &&
+    (direction === "LONG" ? ratio < 0.5 : ratio > 0.5);
 }
 
 /** Back-compat alias: retracement depth into the correct zone (0 = at equilibrium boundary). */
