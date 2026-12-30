@@ -82,7 +82,7 @@ export function detectFVG(candles: Candle[], direction: Direction): FairValueGap
  * expansion leg after the displacement candle. LONG → first internal swing low above the OB;
  * SHORT → first internal swing high below the OB.
  */
-function internalInducement(candles: Candle[], zone: SMCZone, direction: Direction): number | undefined {
+function internalInducement(candles: Candle[], zone: SMCZone, direction: Direction) {
   const selected = findBestInducementForPOI(
     candles,
     { top: zone.high, bottom: zone.low },
@@ -90,7 +90,14 @@ function internalInducement(candles: Candle[], zone: SMCZone, direction: Directi
     direction,
     2,
   );
-  return selected?.price;
+  if (!selected) return undefined;
+  const nextAfterConfirmation = candles[selected.index + 3];
+  const lastInterval = candles.length > 1
+    ? candles[candles.length - 1].ts - candles[candles.length - 2].ts
+    : 0;
+  const availableTs = nextAfterConfirmation?.ts ??
+    candles[selected.index + 2].ts + Math.max(0, lastInterval);
+  return { ...selected, availableTs };
 }
 
 export function buildPOI(
@@ -106,6 +113,13 @@ export function buildPOI(
   }
   const ob: OrderBlock = { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts };
   const fvg: FairValueGap = { high: z.fvg.high, low: z.fvg.low, mid: (z.fvg.high + z.fvg.low) / 2, direction, ts: candles[z.fvg.index]?.ts ?? z.ts };
-  const inducementPrice = internalInducement(candles, z, direction);
-  return { ob, fvg, status: "VALID_PROTECTED", label, inducementPrice };
+  const inducement = internalInducement(candles, z, direction);
+  return {
+    ob, fvg, status: "VALID_PROTECTED", label,
+    inducementPrice: inducement?.price,
+    inducementIndex: inducement?.index,
+    inducementAvailableTs: inducement?.availableTs,
+    inducementIsEqual: inducement?.isEqualLows,
+    inducementDistanceToPoiPercent: inducement?.distanceToPoiPercent,
+  };
 }
