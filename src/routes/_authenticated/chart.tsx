@@ -451,7 +451,7 @@ function ChartPage() {
                               <span className="text-muted-foreground">Closest miss distance (% / R)</span>
                               <span className="text-right font-mono">{report.closestMissDistancePct == null ? "—" : `${report.closestMissDistancePct.toFixed(3)}% / ${report.closestMissDistanceR?.toFixed(3) ?? "—"}R`}</span>
                               <span className="text-muted-foreground">Approach side</span>
-                              <span className="text-right font-medium">{typeof report.closestMissApproach === "string" ? report.closestMissApproach.replaceAll("_", " ") : "Not recorded"}</span>
+                              <span className="text-right font-medium">{report.closestMissApproach.replace("_", " ")}</span>
                             </>
                           )}
                           <span className="text-muted-foreground">Closest approach time</span>

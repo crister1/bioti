@@ -9,10 +9,15 @@
  */
 import type { Candle } from "./types";
 import { runPDArrayEngine } from "./pdArrayEngine";
+import { fibLevel } from "./fib";
 
 export type Direction = "LONG" | "SHORT";
 export type DirectionalVector = 1 | -1 | 0;
-export type HierarchyType = "SWING_1D_1H_15M" | "INTRADAY_4H_1H_5M" | "SCALP_1H_15M_1M";
+export type HierarchyType =
+  | "MATRIX_A_M30_M15_M5"
+  | "MATRIX_B_1H_M15_M5"
+  | "MATRIX_C_4H_1H_M15"
+  | "MATRIX_D_1D_4H_M15";
 export type BTCZone = "DEEP_DISCOUNT" | "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "DEEP_PREMIUM";
 
 export interface BTCMacroState {
@@ -44,10 +49,12 @@ export interface ModifierOutput {
   audit: { btcFib: number; btcZone: BTCZone; microSync: boolean; rvolDecoupled: boolean };
 }
 
+/** BTC context timeframes mirror the engine's native A–D matrix exactly. */
 export const HIERARCHY_TFS: Record<HierarchyType, { macro: string; inter: string; micro: string }> = {
-  SWING_1D_1H_15M: { macro: "1D", inter: "1H", micro: "M15" },
-  INTRADAY_4H_1H_5M: { macro: "4H", inter: "1H", micro: "M5" },
-  SCALP_1H_15M_1M: { macro: "1H", inter: "M15", micro: "M1" },
+  MATRIX_A_M30_M15_M5: { macro: "M30", inter: "M15", micro: "M5" },
+  MATRIX_B_1H_M15_M5: { macro: "1H", inter: "M15", micro: "M5" },
+  MATRIX_C_4H_1H_M15: { macro: "4H", inter: "1H", micro: "M15" },
+  MATRIX_D_1D_4H_M15: { macro: "1D", inter: "4H", micro: "M15" },
 };
 
 const EPS = 1e-9;
@@ -57,8 +64,7 @@ const RVOL_DECOUPLE = 2.0;
 export function btcFibLevel(s: BTCMacroState): number {
   const range = s.dealingRangeHigh - s.dealingRangeLow;
   if (!Number.isFinite(range) || Math.abs(range) <= EPS * Math.max(1, Math.abs(s.dealingRangeHigh))) return 0.5;
-  const f = (s.currentPrice - s.dealingRangeLow) / range;
-  return Math.min(1, Math.max(0, f));
+  return fibLevel(s.currentPrice, s.dealingRangeHigh, s.dealingRangeLow);
 }
 
 export function classifyZone(fib: number): BTCZone {
@@ -110,7 +116,7 @@ export function applyTwoTierBtcConfluence(btc: BTCMacroState, sig: AltcoinSignal
 // ---------------- BTC state builder + global cache ----------------
 
 function vectorOf(candles: Candle[]): DirectionalVector {
-  const r = candles.length >= 30 ? runPDArrayEngine(candles) : null;
+  const r = candles.length ? runPDArrayEngine(candles) : null;
   const ev = r?.lastStructureEvent;
   return ev ? (ev.direction === "bull" ? 1 : -1) : 0;
 }
@@ -119,7 +125,7 @@ export function buildBTCMacroState(
   hierarchy: HierarchyType,
   c: { macro: Candle[]; inter: Candle[]; micro: Candle[] },
 ): BTCMacroState | null {
-  const pd = c.macro.length >= 30 ? runPDArrayEngine(c.macro.slice(-500)) : null;
+  const pd = c.macro.length ? runPDArrayEngine(c.macro) : null;
   const last = c.micro[c.micro.length - 1] ?? c.macro[c.macro.length - 1];
   if (!pd || !last) return null;
   return {
@@ -127,9 +133,9 @@ export function buildBTCMacroState(
     dealingRangeHigh: pd.state.highestHigh,
     dealingRangeLow: pd.state.lowestLow,
     currentPrice: last.close,
-    macroVector: vectorOf(c.macro.slice(-500)),
-    interVector: vectorOf(c.inter.slice(-500)),
-    microVector: vectorOf(c.micro.slice(-500)),
+    macroVector: vectorOf(c.macro),
+    interVector: vectorOf(c.inter),
+    microVector: vectorOf(c.micro),
   };
 }
 
