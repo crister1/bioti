@@ -70,24 +70,49 @@ export function evaluateInstitutionalEngine(
   const opposing = pivots.filter(p => p.side === opposite);
   let protectedPivot: Pivot | undefined;
   let displacementIndex = -1;
+  // Precompute suffix close extremes once. The previous implementation allocated and
+  // rescanned htf.slice(j + 1) for every candidate break, creating quadratic work
+  // inside the candidate loop during every backtest evaluation.
+  const suffixMinClose = new Array<number>(htf.length + 1).fill(Infinity);
+  const suffixMaxClose = new Array<number>(htf.length + 1).fill(-Infinity);
+  for (let i = htf.length - 1; i >= 0; i--) {
+    suffixMinClose[i] = Math.min(htf[i].close, suffixMinClose[i + 1]);
+    suffixMaxClose[i] = Math.max(htf[i].close, suffixMaxClose[i + 1]);
+  }
   // A protected swing must raid a prior same-side pivot and subsequently close beyond
   // the intervening opposite-side pivot. Both pivots are already confirmed.
   for (const candidate of sweeps) {
-    const prior = sweeps.filter(p => p.index < candidate.index && (direction === "LONG"
-      ? candidate.price < p.price : candidate.price > p.price));
-    if (!prior.length) continue;
-    const previousPool = prior[prior.length - 1];
-    const between = opposing.filter(p => p.index > previousPool.index && p.index < candidate.index);
-    if (!between.length) continue;
-    const breakPivot = between[between.length - 1];
+    let previousPool: Pivot | undefined;
+    for (let k = sweeps.length - 1; k >= 0; k--) {
+      const p = sweeps[k];
+      if (p.index < candidate.index && (direction === "LONG"
+        ? candidate.price < p.price : candidate.price > p.price)) {
+        previousPool = p;
+        break;
+      }
+    }
+    if (!previousPool) continue;
+    let breakPivot: Pivot | undefined;
+    for (let k = opposing.length - 1; k >= 0; k--) {
+      const p = opposing[k];
+      if (p.index < candidate.index && p.index > previousPool.index) {
+        breakPivot = p;
+        break;
+      }
+    }
+    if (!breakPivot) continue;
     for (let j = candidate.index + 1; j < htf.length; j++) {
-      const closedBreak = direction === "LONG"
-        ? htf[j].close > breakPivot.price
-        : htf[j].close < breakPivot.price;
-      const originViolated = direction === "LONG"
-        ? htf[j].close < candidate.price : htf[j].close > candidate.price;
+      const close = htf[j].close;
+      const closedBreak = direction === "LONG" ? close > breakPivot.price : close < breakPivot.price;
+      const originViolated = direction === "LONG" ? close < candidate.price : close > candidate.price;
       if (originViolated) break;
-      if (closedBreak && !htf.slice(j + 1).some(c => direction === "LONG" ? c.close < candidate.price : c.close > candidate.price)) { protectedPivot = candidate; displacementIndex = j; }
+      const laterInvalidated = direction === "LONG"
+        ? suffixMinClose[j + 1] < candidate.price
+        : suffixMaxClose[j + 1] > candidate.price;
+      if (closedBreak && !laterInvalidated) {
+        protectedPivot = candidate;
+        displacementIndex = j;
+      }
     }
   }
   if (!protectedPivot || displacementIndex < 0) return fail("No swept swing followed by a confirmed body-close structure break.");
