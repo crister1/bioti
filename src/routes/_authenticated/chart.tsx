@@ -381,6 +381,24 @@ function ChartPage() {
                   </p>
                 </div>
               </details>
+              <details className="mt-2 rounded-lg border border-border">
+                <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold">
+                  All failed institutional conditions · {Object.values(backtest.institutionalRejectionConditions ?? {}).reduce((sum, count) => sum + count, 0)} condition failures
+                </summary>
+                <div className="space-y-1 border-t border-border px-3 py-2">
+                  {Object.entries(backtest.institutionalRejectionConditions ?? {})
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([reason, count]) => (
+                      <div key={reason} className="flex items-start justify-between gap-3 text-[10px]">
+                        <span className="min-w-0 text-muted-foreground">{reason}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{count}</span>
+                      </div>
+                    ))}
+                  <p className="pt-1 text-[9px] text-muted-foreground">
+                    A single evaluation can fail multiple conditions, so these totals can exceed rejected evaluations.
+                  </p>
+                </div>
+              </details>
 
             </>
           ) : (
