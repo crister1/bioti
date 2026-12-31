@@ -39,6 +39,7 @@ describe("replayPrimaryObFirstTouch", () => {
   it("arms breakeven after +1R before TP1 and applies it from the next candle", () => {
     const result = replayPrimaryObFirstTouch({
       ...base,
+      tp1: 115,
       candles: [candle(1, 111, 100), candle(2, 108, 99)],
     });
     expect(result.outcome).toBe("BREAKEVEN");
