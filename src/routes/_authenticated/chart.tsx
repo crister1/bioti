@@ -309,8 +309,9 @@ function ChartPage() {
                 {(() => {
                   const replay = backtest.primaryObReplay ?? [];
                   const filled = replay.filter((item) => item.status === "FILLED");
-                  const count = (outcome: "TP1" | "TP2" | "SL" | "BREAKEVEN") =>
+                  const count = (outcome: "TP2" | "SL" | "BREAKEVEN") =>
                     filled.filter((item) => item.outcome === outcome).length;
+                  const tp1Touched = filled.filter((item) => item.tp1Touched).length;
                   const average = (items: typeof filled) => {
                     const values = items.map((item) => item.rr).filter((value): value is number => value != null && Number.isFinite(value));
                     return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
@@ -321,7 +322,7 @@ function ChartPage() {
                     <>
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <Stat label="Tapped · filled" value={String(filled.length)} />
-                        <Stat label="TP1 / TP2" value={`${count("TP1")} / ${count("TP2")}`} accent="green" />
+                        <Stat label="TP1 touched / TP2" value={`${tp1Touched} / ${count("TP2")}`} accent="green" />
                         <Stat label="SL" value={String(count("SL"))} accent="red" />
                         <Stat label="Breakeven" value={String(count("BREAKEVEN"))} />
                         <Stat label="Breakeven RR" value={beRr == null ? "—" : `${beRr.toFixed(2)}R`} />
