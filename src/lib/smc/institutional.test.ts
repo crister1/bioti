@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation, hasStrictFourStageChoch } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -269,7 +269,7 @@ describe("Institutional LTF confirmation allowlist", () => {
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("CHOCH");
   });
   it("accepts SCOB independently without a separate CHoCH", () => {
-    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,101.5,103)];
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103),mk(3,103,103.5,100.5,102)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
   });
   it("does not reuse a SCOB sequence formed before the POI tap", () => {
@@ -279,6 +279,23 @@ describe("Institutional LTF confirmation allowlist", () => {
   it("does not accept a directional engulfing candle as a substitute", () => {
     const candles = [mk(0,100,100.5,99.5,100),mk(1,99.5,100,98.5,99),mk(2,99,102,98.8,101.5)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+  });
+});
+
+
+describe("Institutional confirmation lifecycle regressions", () => {
+  it("does not treat a two-candle PRE_ENTRY SCOB as confirmation", () => {
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+  });
+  it("rejects an expired Candle-3 SCOB", () => {
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103),mk(3,102.5,103.5,102,103)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+  });
+  it("requires actual prior reference swings for strict four-stage CHoCH", () => {
+    const candles = Array.from({length:12},(_,i)=>mk(i,100+i,101+i,99+i,100.5+i));
+    expect(hasStrictFourStageChoch(candles,0,"LONG")).toBe(false);
+    expect(hasStrictFourStageChoch(candles,0,"SHORT")).toBe(false);
   });
 });
 
