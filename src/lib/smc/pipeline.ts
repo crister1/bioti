@@ -617,7 +617,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // legacy setup1/setup2 POI path can be unset even after the state machine has
   // confirmed IDM sweep → primary OB tap → post-tap LTF structure. Do not let
   // that parallel detector veto an already-authorized institutional setup.
-  ltfTrigger = institutional.authorized ? (institutional.ltfConfirmation ?? undefined) : undefined;
+  ltfTrigger = institutional.ltfConfirmed ? (institutional.ltfConfirmation ?? undefined) : undefined;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
@@ -678,7 +678,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const entryFibVal = fibRangeValid ? fibLevel(entryB, swingHigh, swingLow) : 0.5;
   const entryZone = fibZone(entryFibVal);
   const fibValid = fibRangeValid &&
-    executionObValid &&
+    (executionObValid || institutional.ltfConfirmed) &&
     validFibEntry(entryB, swingHigh, swingLow, direction);
   // Report the Extreme POI PD gate applied to the MTF Decisional POI.
   // The qualification is independent of the selected execution track so the report
@@ -846,7 +846,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
   if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
+  if (!executionObValid && !institutional.ltfConfirmed) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
   else if (!fibValid) failureReasons.push(direction === "LONG"
     ? "Invalid LONG Fib positioning: execution OB mean entry must be in the HTF discount zone"
     : "Invalid SHORT Fib positioning: execution OB mean entry must be in the HTF premium zone");
@@ -889,7 +889,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: confluence.triggered && ltfTrigger != null ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
@@ -907,7 +907,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
     ltfTrigger,
-    scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
+    scob: { phase: institutional.ltfConfirmation === "SCOB" ? "TRIGGERED" : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: institutional.ltfConfirmation === "SCOB" ? "Institutional post-tap Candle-3 mitigation confirmed" : scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
