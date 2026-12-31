@@ -236,7 +236,10 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       let bos = false;
       if (oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        for (let j = pi + 1; j < candles.length; j++) {
+        // The protected pivot needs two right-hand closed candles before it
+        // is knowable. BOS must occur after that confirmation, not inside the
+        // pivot's confirmation window (which would introduce lookahead).
+        for (let j = pi + 3; j < candles.length; j++) {
           if (beyond(ext(candles[j]), tip)) break;
           if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
         }
