@@ -123,10 +123,17 @@ export function findFirstConfirmedBreakIndex(
   // A 2-right pivot is only confirmed after candidateIndex + 2 closes.
   // The first candle that can confirm BOS without same-bar ordering ambiguity is +3.
   for (let j = candidateIndex + 3; j < candles.length; j++) {
-    const close = candles[j].close;
-    const originViolated = direction === "LONG" ? close < protectedPrice : close > protectedPrice;
+    const candle = candles[j];
+    // Protected-origin integrity is wick-based, matching validateProtectedLevels.
+    // BOS itself remains a directional body-close event.
+    const originViolated = direction === "LONG"
+      ? candle.low < protectedPrice
+      : candle.high > protectedPrice;
     if (originViolated) return -1;
-    const closedBreak = direction === "LONG" ? close > breakPrice : close < breakPrice;
+    const close = candle.close;
+    const closedBreak = direction === "LONG"
+      ? close > breakPrice && close > candle.open
+      : close < breakPrice && close < candle.open;
     if (!closedBreak) continue;
     const laterInvalidated = direction === "LONG"
       ? suffixMinLow[j + 1] < protectedPrice
@@ -239,8 +246,13 @@ export function hasStrictFourStageChoch(
       if (breakdown < 0) continue;
       const reversal = candles.findIndex((c, i) => i > breakdown && c.close > lh.price && c.close > c.open);
       if (reversal < 0) continue;
-      const postReversalLow = lows.filter(p => p.index > reversal && p.index + 2 < candles.length).at(-1);
-      const invalidated = candles.some((c, i) => i > reversal && c.close < (postReversalLow?.price ?? ll.price) && c.close < c.open);
+      // Invalidate only on a later, confirmed bearish structure break. A pivot
+      // is usable at candle i only after its two right-hand candles have closed.
+      const invalidated = candles.some((c, i) => {
+        if (i <= reversal || c.close >= c.open) return false;
+        const latestProtectedLow = lows.filter(p => p.index > reversal && p.index + 2 < i).at(-1);
+        return !!latestProtectedLow && c.close < latestProtectedLow.price;
+      });
       if (!invalidated) return true;
     }
     return false;
@@ -258,8 +270,11 @@ export function hasStrictFourStageChoch(
     if (breakout < 0) continue;
     const reversal = candles.findIndex((c, i) => i > breakout && c.close < hl.price && c.close < c.open);
     if (reversal < 0) continue;
-    const postReversalHigh = highs.filter(p => p.index > reversal && p.index + 2 < candles.length).at(-1);
-    const invalidated = candles.some((c, i) => i > reversal && c.close > (postReversalHigh?.price ?? hh.price) && c.close > c.open);
+    const invalidated = candles.some((c, i) => {
+      if (i <= reversal || c.close <= c.open) return false;
+      const latestProtectedHigh = highs.filter(p => p.index > reversal && p.index + 2 < i).at(-1);
+      return !!latestProtectedHigh && c.close > latestProtectedHigh.price;
+    });
     if (!invalidated) return true;
   }
   return false;
@@ -275,7 +290,9 @@ export function detectPostTapLtfConfirmation(
     const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
     for (let i = tapIndex + 1; i < candles.length; i++) {
       const ref = pivots.filter(p => p.index + 2 < i).at(-1);
-      if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return true;
+      if (ref && (direction === "LONG"
+        ? candles[i].close > ref.price && candles[i].close > candles[i].open
+        : candles[i].close < ref.price && candles[i].close < candles[i].open)) return true;
     }
     return false;
   })()) return "CHOCH";
