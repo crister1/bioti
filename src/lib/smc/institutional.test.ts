@@ -145,8 +145,8 @@ describe("Protected High/Low validation", () => {
       mk(5, 100, 100.3, 99.6, 100.1),
       mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
       mk(7, 99, 99.5, 98.8, 99.2),
-      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
-      mk(9, 105.5, 107, 104, 106.5),
+      mk(8, 99.2, 101, 99, 100),     // confirms the protected low; BOS is not yet eligible
+      mk(9, 100, 107, 99, 106.5),    // first body-close BOS after pivot confirmation
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
@@ -156,6 +156,22 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedLow?.sweepIndex).toBe(6);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
   });
+  it("does not promote a protected swing when BOS occurs before its two right bars confirm", () => {
+    const c: Candle[] = [
+      mk(0, 102, 104, 101, 103),
+      mk(1, 103, 104.5, 102, 104),
+      mk(2, 104, 105, 99.5, 100.5),
+      mk(3, 100.5, 100.7, 99.8, 100.2),
+      mk(4, 100.2, 101, 99.7, 100),
+      mk(5, 100, 100.3, 99.6, 100.1),
+      mk(6, 100.1, 100.4, 98.5, 99), // protected low candidate
+      mk(7, 99, 99.5, 98.8, 99.2),
+      mk(8, 99.2, 106, 99, 105.5), // early BOS inside pivot confirmation window
+      mk(9, 105.5, 106, 104, 105.8),
+    ];
+    expect(validateProtectedLevels(c).protectedLow).toBeUndefined();
+  });
+
   it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
     const c: Candle[] = [
       mk(0, 105, 108, 103, 106),
