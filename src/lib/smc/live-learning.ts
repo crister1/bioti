@@ -80,12 +80,13 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
         if (pendingStopHit) { status = "INVALIDATED"; break; }
         continue;
       }
-      const stopSameBar = pendingStopHit;
-      const tp2SameBar = candleHit(c,s.tp2);
-      if (stopSameBar || tp2SameBar) {
+      if (pendingStopHit) {
         status = "STOPPED"; outcome = "LOSS"; resolvedAt = c.ts; filledAt = c.ts; break;
       }
+      // Do not award TP1/TP2 on the same OHLC candle as entry: intrabar ordering
+      // is unknowable. Start target/stop evaluation from the next closed candle.
       status = "FILLED"; filledAt = c.ts;
+      continue;
     }
     if (status === "FILLED" || status === "TP1_HIT") {
       const stopHit = candleHit(c,s.stopLoss);
