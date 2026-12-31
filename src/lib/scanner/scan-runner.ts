@@ -179,27 +179,13 @@ async function monitor(onlyPreEntry = false) {
         formingCandle,
         assetType: s.assetType,
       });
-      // Capture the exact live analysis signature alongside the displayed setup outcome.
-      const liveExecutionStatus = await trackDisplayedSetup({
-        ...s,
-        patternSignature: {
-          direction: s.direction === "LONG" ? "LONG" : "SHORT",
-          setupModel: analysis.setupModel === "SETUP_1_INDUCED_OB" || analysis.setupModel === "SETUP_2_LIQUIDITY_RAID" || analysis.setupModel === "SETUP_3_INSTITUTIONAL" ? analysis.setupModel : "UNKNOWN",
-          poiType: analysis.poiTrack === "EXTREME" ? "EXTREME" : analysis.poiTrack === "DECISIONAL" ? "DECISIONAL" : "UNKNOWN",
-          ltfConfirmation: analysis.ltfTrigger === "CHOCH" ? "CHOCH" : analysis.ltfTrigger === "SCOB" ? "SCOB" : "NONE",
-          entryPdZone: analysis.entryPdZone ?? "UNAVAILABLE",
-          htfPdQualified: analysis.htfPdQualified ?? null,
-        },
-      }, l).catch((e) => { console.error("[scan-runner] live learning", e); return null; });
-      if (liveExecutionStatus === "TP2_HIT" || liveExecutionStatus === "STOPPED" || liveExecutionStatus === "INVALIDATED") {
-        await dropSetup(s);
-        continue;
-      }
+      let liveEntryEligible = s.phase !== "PRE_ENTRY";
       // SCOB lifecycle: Condition C → Confirmed; Condition D (or the sequence vanishing) → cancelled.
       if (s.phase === "PRE_ENTRY") {
         const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
         const stillPre = analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "PRE_ENTRY";
         if (triggered) {
+          liveEntryEligible = true;
           setPhase(s.setupKey, { phase: "CONFIRMED" });
           state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, phase: "CONFIRMED" } : p));
           emit();
@@ -211,6 +197,27 @@ async function monitor(onlyPreEntry = false) {
           continue;
         }
         if (onlyPreEntry && !triggered) continue;
+      }
+      let liveExecutionStatus: string | null = null;
+      if (liveEntryEligible) {
+        // Only begin outcome tracking once the displayed setup is confirmed.
+        // PRE_ENTRY setups start tracking from the confirmation candle, not earlier touches.
+        const trackingSetup = s.phase === "PRE_ENTRY" ? { ...s, at: l.at(-1)!.ts } : s;
+        liveExecutionStatus = await trackDisplayedSetup({
+          ...trackingSetup,
+          patternSignature: {
+            direction: s.direction === "LONG" ? "LONG" : "SHORT",
+            setupModel: analysis.setupModel === "SETUP_1_INDUCED_OB" || analysis.setupModel === "SETUP_2_LIQUIDITY_RAID" || analysis.setupModel === "SETUP_3_INSTITUTIONAL" ? analysis.setupModel : "UNKNOWN",
+            poiType: analysis.poiTrack === "EXTREME" ? "EXTREME" : analysis.poiTrack === "DECISIONAL" ? "DECISIONAL" : "UNKNOWN",
+            ltfConfirmation: analysis.ltfTrigger === "CHOCH" ? "CHOCH" : analysis.ltfTrigger === "SCOB" ? "SCOB" : "NONE",
+            entryPdZone: analysis.entryPdZone ?? "UNAVAILABLE",
+            htfPdQualified: analysis.htfPdQualified ?? null,
+          },
+        }, l).catch((e) => { console.error("[scan-runner] live learning", e); return null; });
+      }
+      if (liveExecutionStatus === "TP2_HIT" || liveExecutionStatus === "STOPPED" || liveExecutionStatus === "INVALIDATED") {
+        await dropSetup(s);
+        continue;
       }
       const score = analysis.confluence.total;
       if (!analysis.confluence.triggered) {
