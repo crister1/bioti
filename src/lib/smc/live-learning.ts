@@ -127,6 +127,8 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
       outcome,
     };
     savePatternOutcomes(scope,[evidence]);
+    await refreshLiveLearningInsights(s.symbol, s.matrix, s.mode).catch((e) =>
+      console.error("[live-learning] insight refresh", e));
   }
   return status;
 }
@@ -197,4 +199,25 @@ export async function getLiveLearningReport(symbol?: string, matrix?: string, mo
   const regimes: LiveMarketRegime[] = ["TREND_BULLISH","TREND_BEARISH","RANGING","HIGH_VOLATILITY","LOW_VOLATILITY","TRANSITIONAL"];
   const adaptiveShadow = regimes.map(regime=>assessAdaptiveShadow(regime,rows));
   return { outcomes:data ?? [], regimePerformance, patternPerformance, adaptiveShadow };
+}
+
+
+/** Persist the latest regime/pattern analytics and shadow-only suggestions for this scope. */
+export async function refreshLiveLearningInsights(symbol: string, matrix: string, mode: Mode): Promise<void> {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return;
+  const report = await getLiveLearningReport(symbol,matrix,mode);
+  const db = supabase as any;
+  const { error } = await db.from("live_learning_insights").upsert({
+    user_id: auth.user.id,
+    symbol,
+    matrix,
+    mode,
+    resolved_sample_count: report.outcomes.length,
+    regime_performance: report.regimePerformance,
+    pattern_performance: report.patternPerformance,
+    adaptive_shadow: report.adaptiveShadow,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "user_id,symbol,matrix,mode" });
+  if (error) throw error;
 }
