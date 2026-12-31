@@ -16,6 +16,17 @@ function fmt(n: number) {
   return formatPrice(n);
 }
 
+function formatTimeAgo(timestamp: number, now: number) {
+  const elapsedMs = Math.max(0, now - timestamp);
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
 export function ActiveExecution({
   favorites,
   mode,
@@ -33,6 +44,12 @@ export function ActiveExecution({
   const [auto, setAuto] = useState(false);
   const [universe, setUniverse] = useState<MarketSymbol[]>([]);
   const [queueStats, setQueueStats] = useState(() => getOhlcvDiagnostics());
+  const [relativeTimeNow, setRelativeTimeNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setRelativeTimeNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Keep profiling visible in the app; no browser-console inspection is required.
   useEffect(() => {
@@ -189,9 +206,14 @@ export function ActiveExecution({
                   <span className={`text-[10px] font-semibold ${s.direction === "SHORT" ? "text-bear" : "text-bull"}`}>{s.direction}</span>
                   <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[9px]">{s.ltf}</span>
                 </div>
-                <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${s.phase === "CANCELLED" ? "bg-bear/20 text-bear" : s.phase === "PRE_ENTRY" ? "bg-warn/20 text-warn" : "bg-bull/20 text-bull"}`}>
-                  {s.phase === "CANCELLED" ? "❌ ⚠️ CANCELLED TRADE" : s.phase === "PRE_ENTRY" ? "Pre-Entry" : "Confirmed"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[9px] text-muted-foreground" title={new Date(s.at).toLocaleString()}>
+                    {formatTimeAgo(s.at, relativeTimeNow)}
+                  </span>
+                  <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${s.phase === "CANCELLED" ? "bg-bear/20 text-bear" : s.phase === "PRE_ENTRY" ? "bg-warn/20 text-warn" : "bg-bull/20 text-bull"}`}>
+                    {s.phase === "CANCELLED" ? "❌ ⚠️ CANCELLED TRADE" : s.phase === "PRE_ENTRY" ? "Pre-Entry" : "Confirmed"}
+                  </span>
+                </div>
               </div>
               <div className="mt-1.5 grid grid-cols-4 gap-1 text-[10px] tabular-nums text-muted-foreground">
                 <div>Entry<div className="text-foreground">{fmt(s.entry)}</div></div>
