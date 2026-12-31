@@ -312,7 +312,6 @@ export function evaluateInstitutionalEngine(
   const pivots = confirmedPivots(htf);
   const side = direction === "LONG" ? "LOW" : "HIGH";
   const opposite = direction === "LONG" ? "HIGH" : "LOW";
-  const ext = (c: Candle) => direction === "LONG" ? c.low : c.high;
   const sweeps = pivots.filter(p => p.side === side);
   const opposing = pivots.filter(p => p.side === opposite);
   let protectedPivot: Pivot | undefined;
@@ -371,7 +370,7 @@ export function evaluateInstitutionalEngine(
     return fail("Displacement did not leave the required three-candle fair value gap.");
   }
   const candidateOb = htf[obIndex];
-  const obMid = (candidateOb.high + candidateOb.low) / 2;
+  const obMid = (Math.max(candidateOb.open, candidateOb.close) + Math.min(candidateOb.open, candidateOb.close)) / 2;
   const candidateObInvalidated = direction === "LONG"
     ? suffixMinClose[obIndex + 1] < obMid
     : suffixMaxClose[obIndex + 1] > obMid;
