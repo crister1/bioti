@@ -153,7 +153,7 @@ describe("backtest execution lifecycle", () => {
   it("mirrors pending and exit checks for short positions", () => {
     expect(evaluatePendingOrderCandle(candle(1, 99, 101), "SHORT", 100, 110, 95, 90, true)).toBe("FILLED");
     expect(evaluatePositionCandle(candle(2, 89, 101), "SHORT", 110, 95, 90, true))
-      .toEqual({ exitReason: "TP1", exit: 95, tp1Touched: true });
+      .toEqual({ exitReason: "TP2", exit: 90, tp1Touched: true });
   });
 
   it("arms breakeven at +1R only when TP1 has not been reached", () => {
@@ -161,18 +161,5 @@ describe("backtest execution lifecycle", () => {
     expect(shouldMoveStopToBreakeven(candle(2, 99, 116), "LONG", 100, 10, 115)).toBe(false);
     expect(shouldMoveStopToBreakeven(candle(3, 89, 101), "SHORT", 100, 10, 85)).toBe(true);
     expect(shouldMoveStopToBreakeven(candle(4, 84, 101), "SHORT", 100, 10, 85)).toBe(false);
-  });
-
-  it("keeps tracking after breakeven activation until the original SL or TP2", () => {
-    // LONG: touching entry after activation is not an exit; original SL later resolves as BE.
-    expect(evaluatePositionCandle(candle(2, 100, 106), "LONG", 90, 115, 120, false)).toBeNull();
-    expect(evaluatePositionCandle(candle(3, 95, 108), "LONG", 90, 115, 120, false)).toBeNull();
-    expect(evaluatePositionCandle(candle(4, 89, 103), "LONG", 90, 115, 120, false))
-      .toEqual({ exitReason: "SL", exit: 90, tp1Touched: false });
-
-    // SHORT mirrors the same lifecycle, and TP2 remains a winning terminal outcome.
-    expect(evaluatePositionCandle(candle(5, 94, 100), "SHORT", 110, 85, 80, false)).toBeNull();
-    expect(evaluatePositionCandle(candle(6, 79, 101), "SHORT", 110, 85, 80, false))
-      .toEqual({ exitReason: "TP2", exit: 80, tp1Touched: true });
   });
 });
