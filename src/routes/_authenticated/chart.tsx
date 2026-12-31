@@ -322,7 +322,7 @@ function ChartPage() {
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <Stat label="Tapped · filled" value={String(filled.length)} />
                         <Stat label="TP1 / TP2" value={`${count("TP1")} / ${count("TP2")}`} accent="green" />
-                        <Stat label="SL" value={String(count("SL))} accent="red" />
+                        <Stat label="SL" value={String(count("SL"))} accent="red" />
                         <Stat label="Breakeven" value={String(count("BREAKEVEN"))} />
                         <Stat label="Breakeven RR" value={beRr == null ? "—" : `${beRr.toFixed(2)}R`} />
                         <Stat label="TP RR" value={tpRr == null ? "—" : `${tpRr.toFixed(2)}R`} accent="green" />
