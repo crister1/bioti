@@ -21,7 +21,7 @@ import {
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
-import { trackDisplayedSetup } from "@/lib/smc/live-learning";
+import { invalidatePendingLiveSetup, trackDisplayedSetup } from "@/lib/smc/live-learning";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -57,6 +57,7 @@ function withPhase(r: ActiveSetupRow): ActiveSetupRow {
   return p ? { ...r, phase: p.phase, cancelledAt: p.cancelledAt } : { ...r, phase: r.phase ?? "CONFIRMED" };
 }
 async function dropSetup(s: ActiveSetupRow) {
+  await invalidatePendingLiveSetup(s.setupKey).catch((e) => console.error("[scan-runner] invalidate pending live setup", e));
   await removeActiveSetup(s.id).catch((e) => console.error("[scan-runner] remove", e));
   delete phases[s.setupKey];
   savePhases();
@@ -164,7 +165,7 @@ async function monitor(onlyPreEntry = false) {
       const btc = btcMacro?.length && btcMicro?.length
         ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
         : undefined;
-      // Automatically track the displayed setup against closed native LTF candles. This is market-observed execution, not an exchange fill claim.\n      await trackDisplayedSetup(s, l).catch((e) => console.error("[scan-runner] live learning", e));\n      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
+      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const analysis = processSMCStream({
         patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
         btc,
@@ -178,6 +179,18 @@ async function monitor(onlyPreEntry = false) {
         formingCandle,
         assetType: s.assetType,
       });
+      // Capture the exact live analysis signature alongside the displayed setup outcome.
+      const liveExecutionStatus = await trackDisplayedSetup({
+        ...s,
+        patternSignature: {
+          direction: s.direction === "LONG" ? "LONG" : "SHORT",
+          setupModel: analysis.setupModel === "SETUP_1_INDUCED_OB" || analysis.setupModel === "SETUP_2_LIQUIDITY_RAID" || analysis.setupModel === "SETUP_3_INSTITUTIONAL" ? analysis.setupModel : "UNKNOWN",
+          poiType: analysis.poiTrack === "EXTREME" ? "EXTREME" : analysis.poiTrack === "DECISIONAL" ? "DECISIONAL" : "UNKNOWN",
+          ltfConfirmation: analysis.ltfTrigger === "CHOCH" ? "CHOCH" : analysis.ltfTrigger === "SCOB" ? "SCOB" : "NONE",
+          entryPdZone: analysis.entryPdZone ?? "UNAVAILABLE",
+          htfPdQualified: analysis.htfPdQualified ?? null,
+        },
+      }, l).catch((e) => { console.error("[scan-runner] live learning", e); return null; });
       // SCOB lifecycle: Condition C → Confirmed; Condition D (or the sequence vanishing) → cancelled.
       if (s.phase === "PRE_ENTRY") {
         const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
@@ -197,6 +210,8 @@ async function monitor(onlyPreEntry = false) {
       }
       const score = analysis.confluence.total;
       if (!analysis.confluence.triggered) {
+        // Once entry is reached, keep monitoring its outcome even if pre-entry confluence changes.
+        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") continue;
         await dropSetup(s);
         continue;
       }

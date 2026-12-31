@@ -1,13 +1,14 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Candle, Mode } from "@/lib/smc/types";
-import { savePatternOutcomes, type PatternOutcome, type PatternScope } from "@/lib/smc/pattern-memory";
+import { savePatternOutcomes, type PatternOutcome, type PatternScope, type PatternSignature } from "@/lib/smc/pattern-memory";
 
 export type LiveMarketRegime = "TREND_BULLISH" | "TREND_BEARISH" | "RANGING" | "HIGH_VOLATILITY" | "LOW_VOLATILITY" | "TRANSITIONAL";
-export type LiveExecutionStatus = "PENDING" | "FILLED" | "TP1_HIT" | "TP2_HIT" | "STOPPED";
+export type LiveExecutionStatus = "PENDING" | "FILLED" | "TP1_HIT" | "TP2_HIT" | "STOPPED" | "INVALIDATED";
 
 export interface LiveSetupForLearning {
   setupKey: string; symbol: string; assetType: string; matrix: string; mode: Mode;
   direction: string; entry: number; stopLoss: number; tp1: number; tp2: number; at: number;
+  patternSignature?: PatternSignature;
 }
 export interface RegimeAssessment { regime: LiveMarketRegime; volatilityRatio: number; directionalEfficiency: number; }
 export interface AdaptiveShadowAssessment {
@@ -42,10 +43,10 @@ function isLong(s: LiveSetupForLearning): boolean { return s.direction.toUpperCa
  * A candle that crosses entry and SL/TP2 is treated conservatively as an SL
  * because OHLC data cannot establish the intrabar event order.
  */
-export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Candle[]): Promise<void> {
+export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Candle[]): Promise<LiveExecutionStatus | null> {
   const { data: auth } = await supabase.auth.getUser();
   const userId = auth.user?.id;
-  if (!userId || !candles.length) return;
+  if (!userId || !candles.length) return null;
   const db = supabase as any;
   const { data: existing, error: readError } = await db.from("live_execution_outcomes")
     .select("*").eq("user_id", userId).eq("setup_key", s.setupKey).maybeSingle();
@@ -56,13 +57,13 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
       user_id: userId, setup_key: s.setupKey, symbol: s.symbol, asset_type: s.assetType,
       matrix: s.matrix, mode: s.mode, direction: s.direction, entry: s.entry,
       stop_loss: s.stopLoss, tp1: s.tp1, tp2: s.tp2, setup_at: new Date(s.at).toISOString(),
-      status: "PENDING", regime_at_setup: regime, last_processed_ts: s.at,
+      status: "PENDING", regime_at_setup: regime, last_processed_ts: s.at, pattern_signature: s.patternSignature ?? null,
     });
     if (error && error.code !== "23505") throw error;
   }
   const row = existing ?? (await db.from("live_execution_outcomes").select("*")
     .eq("user_id", userId).eq("setup_key", s.setupKey).single()).data;
-  if (!row || row.status === "TP2_HIT" || row.status === "STOPPED") return;
+  if (!row || row.status === "TP2_HIT" || row.status === "STOPPED" || row.status === "INVALIDATED") return row?.status ?? null;
   const fresh = candles.filter(c => c.ts > Number(row.last_processed_ts ?? s.at) && c.ts >= s.at);
   if (!fresh.length) return;
   let status: LiveExecutionStatus = row.status;
@@ -73,8 +74,13 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   const long = isLong(s);
   for (const c of fresh) {
     if (status === "PENDING") {
-      if (!candleHit(c,s.entry)) continue;
-      const stopSameBar = candleHit(c,s.stopLoss);
+      const entryHit = candleHit(c,s.entry);
+      const pendingStopHit = candleHit(c,s.stopLoss);
+      if (!entryHit) {
+        if (pendingStopHit) { status = "INVALIDATED"; break; }
+        continue;
+      }
+      const stopSameBar = pendingStopHit;
       const tp2SameBar = candleHit(c,s.tp2);
       if (stopSameBar || tp2SameBar) {
         status = "STOPPED"; outcome = "LOSS"; resolvedAt = c.ts; filledAt = c.ts; break;
@@ -91,10 +97,18 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     }
   }
   const lastTs = fresh.at(-1)!.ts;
+  const fillCandle = filledAt ? fresh.find(c => c.ts === filledAt) : undefined;
+  const fillRegime = filledAt && fillCandle
+    ? classifyLiveRegime(candles.filter(c => c.ts <= fillCandle.ts)).regime
+    : row.regime_at_entry;
+  const risk = Math.abs(s.entry - s.stopLoss);
+  const rMultiple = outcome === "WIN" && risk > 0
+    ? Math.abs(s.tp2 - s.entry) / risk
+    : outcome === "LOSS" ? -1 : row.r_multiple;
   const { error: updateError } = await db.from("live_execution_outcomes").update({
     status, filled_at: filledAt ? new Date(filledAt).toISOString() : null,
     tp1_hit: tp1Hit, resolved_at: resolvedAt ? new Date(resolvedAt).toISOString() : null,
-    outcome, regime_at_entry: filledAt ? (row.regime_at_entry ?? regime) : row.regime_at_entry,
+    outcome, r_multiple: rMultiple, regime_at_entry: fillRegime,
     regime_at_resolution: outcome ? regime : row.regime_at_resolution,
     last_processed_ts: lastTs, updated_at: new Date().toISOString(),
   }).eq("id",row.id).eq("user_id",userId);
@@ -103,12 +117,22 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     const scope: PatternScope = { symbol:s.symbol, matrix:s.matrix, mode:s.mode as "strict"|"frequency", source:"LIVE" };
     const evidence: PatternOutcome = {
       ...scope, id: "LIVE:"+s.setupKey, ts: resolvedAt,
-      signature: { direction: long ? "LONG" : "SHORT", setupModel:"UNKNOWN", poiType:"UNKNOWN",
+      signature: row.pattern_signature ?? s.patternSignature ?? { direction: long ? "LONG" : "SHORT", setupModel:"UNKNOWN", poiType:"UNKNOWN",
         ltfConfirmation:"NONE", entryPdZone:"UNAVAILABLE", htfPdQualified:null },
       outcome,
     };
     savePatternOutcomes(scope,[evidence]);
   }
+  return status;
+}
+
+export async function invalidatePendingLiveSetup(setupKey: string): Promise<void> {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return;
+  const db = supabase as any;
+  await db.from("live_execution_outcomes").update({
+    status: "INVALIDATED", updated_at: new Date().toISOString(),
+  }).eq("user_id",auth.user.id).eq("setup_key",setupKey).eq("status","PENDING");
 }
 
 /** Evidence-based regime report; only completed live outcomes are counted. */
@@ -131,4 +155,40 @@ export function assessAdaptiveShadow(regime: LiveMarketRegime, rows: Array<{regi
   const adjustment=sample.length<30?0:winRate!>=0.65?3:winRate!<=0.35?-3:0;
   return {regime,sampleSize:sample.length,wins,losses,winRate,suggestedScoreAdjustment:adjustment,applied:false,
     reason:sample.length<30?"Insufficient resolved live sample; remain neutral.":"Shadow recommendation only; institutional authorization is unchanged."};
+}
+
+
+export function buildLivePatternPerformance(rows: Array<{pattern_signature: PatternSignature | null; outcome: string | null; r_multiple: number | null}>) {
+  const groups = new Map<string,{signature:PatternSignature;sampleSize:number;wins:number;losses:number;netR:number}>();
+  for (const row of rows) {
+    if (!row.pattern_signature || (row.outcome !== "WIN" && row.outcome !== "LOSS")) continue;
+    const key = JSON.stringify(row.pattern_signature);
+    const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0};
+    group.sampleSize++;
+    if (row.outcome === "WIN") group.wins++; else group.losses++;
+    group.netR += Number(row.r_multiple ?? 0);
+    groups.set(key,group);
+  }
+  return [...groups.values()].map(group=>({...group,winRate:group.sampleSize?group.wins/group.sampleSize:null,averageR:group.sampleSize?group.netR/group.sampleSize:0}));
+}
+
+/** Read-only report for condition/regime analysis; adaptive suggestions remain shadow-only. */
+export async function getLiveLearningReport(symbol?: string, matrix?: string, mode?: Mode) {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return { outcomes: [], regimePerformance: [], adaptiveShadow: [] };
+  const db = supabase as any;
+  let query = db.from("live_execution_outcomes")
+    .select("symbol,matrix,mode,direction,outcome,r_multiple,regime_at_entry,regime_at_setup,pattern_signature,resolved_at")
+    .eq("user_id",auth.user.id).not("outcome","is",null).order("resolved_at",{ascending:false}).limit(5000);
+  if (symbol) query = query.eq("symbol",symbol);
+  if (matrix) query = query.eq("matrix",matrix);
+  if (mode) query = query.eq("mode",mode);
+  const { data, error } = await query;
+  if (error) throw error;
+  const rows = (data ?? []) as Array<{regime_at_entry:string|null;outcome:string|null;r_multiple:number|null;pattern_signature:PatternSignature|null}>;
+  const regimePerformance = buildRegimePerformance(rows);
+  const patternPerformance = buildLivePatternPerformance(rows);
+  const regimes: LiveMarketRegime[] = ["TREND_BULLISH","TREND_BEARISH","RANGING","HIGH_VOLATILITY","LOW_VOLATILITY","TRANSITIONAL"];
+  const adaptiveShadow = regimes.map(regime=>assessAdaptiveShadow(regime,rows));
+  return { outcomes:data ?? [], regimePerformance, patternPerformance, adaptiveShadow };
 }
