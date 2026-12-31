@@ -40,8 +40,8 @@ function isLong(s: LiveSetupForLearning): boolean { return s.direction.toUpperCa
 
 /**
  * Uses only closed native LTF candles after the displayed setup timestamp.
- * A candle that crosses entry and SL/TP2 is treated conservatively as an SL
- * because OHLC data cannot establish the intrabar event order.
+ * Intrabar order is unknowable from OHLC: same-candle entry/SL is excluded as
+ * unfilled/ambiguous, and targets are not credited on the entry candle.
  */
 export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Candle[]): Promise<LiveExecutionStatus | null> {
   const { data: auth } = await supabase.auth.getUser();
@@ -82,7 +82,9 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
         continue;
       }
       if (pendingStopHit) {
-        status = "STOPPED"; outcome = "LOSS"; resolvedAt = c.ts; filledAt = c.ts; break;
+        // The candle touched both entry and stop; without tick order we cannot prove
+        // the entry filled before the stop, so exclude it rather than invent a loss.
+        status = "INVALIDATED"; break;
       }
       // Do not award TP1/TP2 on the same OHLC candle as entry: intrabar ordering
       // is unknowable. Start target/stop evaluation from the next closed candle.
