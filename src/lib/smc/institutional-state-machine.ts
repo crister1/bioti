@@ -224,29 +224,40 @@ export function hasStrictFourStageChoch(
   const highs = pivots.filter(p => p.side === "HIGH");
 
   if (direction === "LONG") {
-    for (let a = 0; a < lows.length; a++) {
+    for (let a = 1; a < lows.length; a++) {
       const ll = lows[a];
-      // A confirmed lower low must follow a prior confirmed low.
       const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
       if (!priorLow || !(ll.price < priorLow.price)) continue;
-      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
+      const priorHigh = [...highs].filter(p => p.index < ll.index && p.index + 2 < ll.index).at(-1);
+      if (!priorHigh) continue;
+      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < priorHigh.price);
       if (!lh) continue;
-      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
+      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price && c.close < c.open);
       if (breakdown < 0) continue;
-      if (candles.some((c, i) => i > breakdown && c.close > lh.price && c.close > c.open)) return true;
+      const reversal = candles.findIndex((c, i) => i > breakdown && c.close > lh.price && c.close > c.open);
+      if (reversal < 0) continue;
+      const postReversalLow = lows.filter(p => p.index > reversal && p.index + 2 < candles.length).at(-1);
+      const invalidated = candles.some((c, i) => i > reversal && c.close < (postReversalLow?.price ?? ll.price) && c.close < c.open);
+      if (!invalidated) return true;
     }
     return false;
   }
 
-  for (let a = 0; a < highs.length; a++) {
+  for (let a = 1; a < highs.length; a++) {
     const hh = highs[a];
     const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
     if (!priorHigh || !(hh.price > priorHigh.price)) continue;
-    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
+    const priorLow = [...lows].filter(p => p.index < hh.index && p.index + 2 < hh.index).at(-1);
+    if (!priorLow) continue;
+    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > priorLow.price);
     if (!hl) continue;
-    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
+    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price && c.close > c.open);
     if (breakout < 0) continue;
-    if (candles.some((c, i) => i > breakout && c.close < hl.price && c.close < c.open)) return true;
+    const reversal = candles.findIndex((c, i) => i > breakout && c.close < hl.price && c.close < c.open);
+    if (reversal < 0) continue;
+    const postReversalHigh = highs.filter(p => p.index > reversal && p.index + 2 < candles.length).at(-1);
+    const invalidated = candles.some((c, i) => i > reversal && c.close > (postReversalHigh?.price ?? hh.price) && c.close > c.open);
+    if (!invalidated) return true;
   }
   return false;
 }
@@ -265,9 +276,11 @@ export function detectPostTapLtfConfirmation(
     }
     return false;
   })()) return "CHOCH";
-  for (let i = tapIndex + 1; i < candles.length; i++) {
-    const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
-    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
+  // PRE_ENTRY is an unfilled candidate, never execution authorization.
+  // Only a completed three-candle sequence whose Candle 3 mitigates Candle 1 qualifies.
+  for (let i = tapIndex + 3; i < candles.length; i++) {
+    const scob = evaluateScob(candles.slice(i - 2, i + 1), direction);
+    if (scob.phase === "TRIGGERED") return "SCOB";
   }
   return null;
 }
@@ -381,9 +394,11 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
+    // Rule 6 invalidates on a close beyond the 50% body midpoint, matching pois.ts.
+    const obMid = (candidateOb.open + candidateOb.close) / 2;
     const candidateObInvalidated = direction === "LONG"
-      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
-      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
+      ? suffixMinClose[candidateObIndex + 1] < obMid
+      : suffixMaxClose[candidateObIndex + 1] > obMid;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
@@ -436,11 +451,15 @@ export function evaluateInstitutionalEngine(
     for (let i = 0; i < ltf.length; i++) {
       if (ltf[i].ts < idmAvailableTs) continue;
       const wickExtreme = direction === "LONG" ? ltf[i].low : ltf[i].high;
-      if (sweepIndex < 0 && idmSwept(idmLevel, wickExtreme, direction, sweepPip)) {
-        sweepIndex = i;
+      if (sweepIndex < 0) {
+        if (idmSwept(idmLevel, wickExtreme, direction, sweepPip)) sweepIndex = i;
+        // Earlier taps and the sweep candle itself cannot activate the primary POI.
         continue;
       }
-      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
+      if (i > sweepIndex && ltf[i].high >= obLow && ltf[i].low <= obHigh) {
+        tapIndex = i;
+        break;
+      }
     }
   }
   const idmSweepConfirmed = sweepIndex >= 0;
