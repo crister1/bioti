@@ -131,9 +131,7 @@ export function findFirstConfirmedBreakIndex(
       : candle.high > protectedPrice;
     if (originViolated) return -1;
     const close = candle.close;
-    const closedBreak = direction === "LONG"
-      ? close > breakPrice && close > candle.open
-      : close < breakPrice && close < candle.open;
+    const closedBreak = direction === "LONG" ? close > breakPrice : close < breakPrice;
     if (!closedBreak) continue;
     const laterInvalidated = direction === "LONG"
       ? suffixMinLow[j + 1] < protectedPrice
