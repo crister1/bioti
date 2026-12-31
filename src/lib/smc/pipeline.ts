@@ -617,7 +617,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // legacy setup1/setup2 POI path can be unset even after the state machine has
   // confirmed IDM sweep → primary OB tap → post-tap LTF structure. Do not let
   // that parallel detector veto an already-authorized institutional setup.
-  ltfTrigger = institutional.authorized ? (institutional.ltfConfirmation ?? undefined) : undefined;
+  // Preserve the institutional confirmation as a diagnostic even when a later
+  // authorization gate (PD, stop geometry, or RR) blocks execution. This is
+  // reporting only; institutional.authorized remains the sole trade gate.
+  ltfTrigger = institutional.ltfConfirmed ? (institutional.ltfConfirmation ?? undefined) : undefined;
 
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
