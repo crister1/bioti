@@ -904,9 +904,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     scob: {
       phase: institutional.ltfConfirmation === "SCOB" ? "TRIGGERED" : "NONE",
       reason: institutional.ltfConfirmation === "SCOB" ? "Confirmed by the institutional state engine" : "No institutional SCOB confirmation",
-      entry: institutional.ltfConfirmation === "SCOB" ? entryB : undefined,
-      anchor: institutional.ltfConfirmation === "SCOB" ? stopLoss : undefined,
-      candle1Ts: institutional.ltfConfirmation === "SCOB" ? institutional.obTs ?? undefined : undefined,
+      entry: institutional.scobEntry ?? undefined,
+      anchor: institutional.scobAnchor ?? undefined,
+      candle1Ts: institutional.scobCandle1Ts ?? undefined,
     },
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
