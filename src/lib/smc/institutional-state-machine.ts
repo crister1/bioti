@@ -344,11 +344,23 @@ export function evaluateInstitutionalEngine(
       const p = sweeps[k];
       // The raided reference pool must itself have been confirmed before
       // the candidate swing forms; otherwise the sweep is not knowable in real time.
-      if (p.index + 2 < candidate.index && (direction === "LONG"
-        ? candidate.price < p.price : candidate.price > p.price)) {
-        previousPool = p;
-        break;
-      }
+      if (p.index + 2 >= candidate.index) continue;
+      const tolerance = 0.1 * pipSize(p.price);
+      const sweptByCandidate = direction === "LONG"
+        ? candidate.price <= p.price - tolerance
+        : candidate.price >= p.price + tolerance;
+      if (!sweptByCandidate) continue;
+      // The reference pool must still be unswept immediately before this raid.
+      const sweptEarlier = htf.slice(p.index + 1, candidate.index).some(c =>
+        direction === "LONG" ? c.low <= p.price - tolerance : c.high >= p.price + tolerance);
+      if (sweptEarlier) continue;
+      // Require a close back through the raided pool within the rejection window.
+      const rejectionEnd = Math.min(htf.length, candidate.index + 4);
+      const rejected = htf.slice(candidate.index, rejectionEnd).some(c =>
+        direction === "LONG" ? c.close > p.price : c.close < p.price);
+      if (!rejected) continue;
+      previousPool = p;
+      break;
     }
     if (!previousPool) continue;
 
