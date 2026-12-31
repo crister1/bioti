@@ -76,6 +76,7 @@ export function statsFromTrades(
   });
   return {
     trades: sorted,
+    primaryObReplay: [],
     reports: extras.reports ?? sorted.map((trade) => ({ status: "FILLED" as const, trade })),
     winRate: sorted.length ? (wins.length / sorted.length) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0,
