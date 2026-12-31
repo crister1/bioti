@@ -166,11 +166,11 @@ function confirmedPivots(candles: Candle[]): Pivot[] {
   for (let i = 2; i < candles.length - 2; i++) {
     const c = candles[i];
     if (c.high > candles[i - 1].high && c.high > candles[i - 2].high &&
-        c.high >= candles[i + 1].high && c.high >= candles[i + 2].high) {
+        c.high > candles[i + 1].high && c.high > candles[i + 2].high) {
       out.push({ index: i, price: c.high, side: "HIGH" });
     }
     if (c.low < candles[i - 1].low && c.low < candles[i - 2].low &&
-        c.low <= candles[i + 1].low && c.low <= candles[i + 2].low) {
+        c.low < candles[i + 1].low && c.low < candles[i + 2].low) {
       out.push({ index: i, price: c.low, side: "LOW" });
     }
   }
@@ -353,29 +353,30 @@ export function evaluateInstitutionalEngine(
   let obIndex = -1;
   let candidateFailure: string | undefined;
 
+  const sweepTolerance = 0.1 * pipSize(htf[htf.length - 1].close);
   for (const candidate of [...sweeps].reverse()) {
     let previousPool: Pivot | undefined;
-    for (let k = sweeps.length - 1; k >= 0; k--) {
-      const p = sweeps[k];
-      // The raided reference pool must itself have been confirmed before
-      // the candidate swing forms; otherwise the sweep is not knowable in real time.
-      if (p.index + 2 >= candidate.index) continue;
-      const tolerance = 0.1 * pipSize(p.price);
+    for (const p of sweeps) {
+      // A prior pivot is an eligible pool once it formed before the candidate;
+      // both pivots are confirmed by the time the candidate's +2 right bars close.
+      if (p.index >= candidate.index) continue;
       const sweptByCandidate = direction === "LONG"
-        ? candidate.price <= p.price - tolerance
-        : candidate.price >= p.price + tolerance;
+        ? candidate.price <= p.price - sweepTolerance
+        : candidate.price >= p.price + sweepTolerance;
       if (!sweptByCandidate) continue;
       // The reference pool must still be unswept immediately before this raid.
       const sweptEarlier = htf.slice(p.index + 1, candidate.index).some(c =>
-        direction === "LONG" ? c.low <= p.price - tolerance : c.high >= p.price + tolerance);
+        direction === "LONG" ? c.low <= p.price - sweepTolerance : c.high >= p.price + sweepTolerance);
       if (sweptEarlier) continue;
-      // Require a close back through the raided pool within the rejection window.
+      // Match validateProtectedLevels: close back inside within the three-bar rejection window.
       const rejectionEnd = Math.min(htf.length, candidate.index + 4);
       const rejected = htf.slice(candidate.index, rejectionEnd).some(c =>
         direction === "LONG" ? c.close > p.price : c.close < p.price);
       if (!rejected) continue;
-      previousPool = p;
-      break;
+      // The canonical validator prioritizes the most extreme still-unswept pool.
+      if (!previousPool || (direction === "LONG"
+        ? p.price < previousPool.price
+        : p.price > previousPool.price)) previousPool = p;
     }
     if (!previousPool) continue;
 
