@@ -157,7 +157,11 @@ export interface ProcessInput {
   /** Native HTF candles from the data provider. Falls back to aggregation when absent. */
   htfCandles?: Candle[];
   volumeMultiplier?: number;
-  /** @deprecated Proximity is evaluated after institutional confirmation; retained for caller compatibility. */
+  /**
+   * Require price to remain within 3x ATR of the OB mean. Both live analysis and backtests
+   * use this executable-reach gate so historical setups cannot be created far from entry.
+   * The backtester separately evaluates the first eligible candle and subsequent limit fills.
+   */
   requirePoiReach?: boolean;
   /** BTC candles (micro=LTF, inter=MTF, macro=HTF of this matrix), CLOSED up to the same cutoff. Altcoins only. */
   btc?: BTCCandles;
@@ -234,7 +238,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     confluence: { ...res.confluence, total, triggered },
     winRateProjection: Math.min(95, 40 + total * 0.55),
     criticalFilterFailed: res.failureReasons.length > 0 && !triggered,
-    tradeStatus: triggered && res.ltfTrigger != null && res.tradeStatus === "Execution Triggered" ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: triggered && res.ltfTrigger != null ? "Execution Triggered" : "Waiting For Entry",
     btcConfluence: out,
   };
 }
@@ -509,10 +513,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // The POI must be touched first, then a new confirmed LTF structure/CHoCH must form.
   const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
-  // Proximity must never suppress confirmation. A confirmed setup remains valid while
-  // price is distant; the 1 ATR gate is applied only after the institutional engine
-  // and independent Core SMC qualification have completed.
-  const priceAtPOI = tapped;
+  // Executable reach: price must still be within striking distance of the limit entry,
+  // otherwise the setup is historical, not tradable. Same rule live and in the backtest.
+  const entryReach = Math.abs(poi.ob.mid - last.close);
+  const poiInReach =
+    input.requirePoiReach === false ? true : atr14 > 0 ? entryReach <= atr14 * 3 : true;
+  const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
   // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
@@ -883,21 +889,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
-    // Only after LTF confirmation and Core SMC 35/35 pass may proximity authorize
-    // execution. Measure distance to the nearest edge of the primary institutional OB.
-    tradeStatus: (() => {
-      const ob = institutional.obHigh != null && institutional.obLow != null
-        ? { high: institutional.obHigh, low: institutional.obLow } : null;
-      const distance = !ob ? Number.POSITIVE_INFINITY
-        : last.close > ob.high ? last.close - ob.high
-        : last.close < ob.low ? ob.low - last.close : 0;
-      const withinOneAtr = atr14 > 0 && distance <= atr14;
-
-      return confluence.triggered && ltfTrigger != null &&
-        !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") &&
-        institutional.authorized && withinOneAtr
-        ? "Execution Triggered" : "Waiting For Entry";
-    })(),
+    tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
