@@ -167,7 +167,7 @@ describe("Protected High/Low validation", () => {
       mk(6, 100.1, 100.4, 98.5, 99), // protected low candidate
       mk(7, 99, 99.5, 98.8, 99.2),
       mk(8, 99.2, 106, 99, 105.5), // early BOS inside pivot confirmation window
-      mk(9, 105.5, 106, 104, 105.8),
+      mk(9, 105.5, 105, 104, 104.8), // no later BOS after pivot confirmation
     ];
     expect(validateProtectedLevels(c).protectedLow).toBeUndefined();
   });
@@ -191,7 +191,9 @@ describe("Protected High/Low validation", () => {
       mk(14, 96, 98, 93, 95),
     ];
     const lv = validateProtectedLevels(c);
-    expect(lv.protectedHigh?.price).toBe(110);
+    // The 110 pivot's apparent BOS occurred before its two right bars confirmed;
+    // the earlier 120 pivot is therefore the latest structurally valid fallback.
+    expect(lv.protectedHigh?.price).toBe(120);
     expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
   });
 });
