@@ -510,7 +510,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // The POI must be touched first, then a new confirmed LTF structure/CHoCH must form.
   const tapped = poiActivationIndex != null && choch.valid && poiActivationIndex <= (choch.index ?? -1);
   // Proximity must never suppress confirmation. A confirmed setup remains valid while
-  // price is distant; the 3 ATR gate is applied only after the institutional engine
+  // price is distant; the 1 ATR gate is applied only after the institutional engine
   // and independent Core SMC qualification have completed.
   const priceAtPOI = tapped;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
@@ -891,10 +891,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       const distance = !ob ? Number.POSITIVE_INFINITY
         : last.close > ob.high ? last.close - ob.high
         : last.close < ob.low ? ob.low - last.close : 0;
-      const withinThreeAtr = atr14 > 0 && distance <= atr14 * 3;
+      const withinOneAtr = atr14 > 0 && distance <= atr14;
+
       return confluence.triggered && ltfTrigger != null &&
         !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") &&
-        institutional.authorized && withinThreeAtr
+        institutional.authorized && withinOneAtr
         ? "Execution Triggered" : "Waiting For Entry";
     })(),
     choch,
