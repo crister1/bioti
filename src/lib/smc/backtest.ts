@@ -677,7 +677,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       if (!replayedPrimaryObs.has(replayKey)) {
         replayedPrimaryObs.add(replayKey);
         const replayEntry = institutionalObEntryPrice(replayOb, res.direction);
-        const replayLevelsValid = [res.stopLoss, res.tp1, res.tp2].every(Number.isFinite);
+        const replayLevelsValid = [res.stopLoss, res.tp1, res.tp2].every((value) => Number.isFinite(value) && value > 0) &&
+          (res.direction === "LONG"
+            ? res.stopLoss < replayEntry && res.tp1 > replayEntry && res.tp2 > replayEntry
+            : res.stopLoss > replayEntry && res.tp1 < replayEntry && res.tp2 < replayEntry);
         if (replayLevelsValid) {
           primaryObReplay.push(replayPrimaryObFirstTouch({
             direction: res.direction, entry: replayEntry, sl: res.stopLoss,
