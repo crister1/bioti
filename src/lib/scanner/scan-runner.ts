@@ -249,6 +249,9 @@ async function monitor(onlyPreEntry = false) {
       savePatternOutcomes(patternScope, bt.patternMemoryEvidence ?? []);
       const winRate = bt.totalTrades > 0 ? bt.winRate : 0;
       if (winRate < WIN_RATE_MIN) {
+        // Backtest revalidation may remove only pending setups; filled trades must
+        // remain on the live monitor until TP2 or SL resolves them.
+        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") continue;
         await dropSetup(s);
         continue;
       }
