@@ -23,6 +23,7 @@ describe("replayPrimaryObFirstTouch", () => {
     });
     expect(result.status).toBe("FILLED");
     expect(result.outcome).toBe("TP2");
+    expect(result.tp1Touched).toBe(true);
     expect(result.resolvedTs).toBe(2);
     expect(result.rr).toBe(2);
   });
