@@ -51,13 +51,14 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   const { data: existing, error: readError } = await db.from("live_execution_outcomes")
     .select("*").eq("user_id", userId).eq("setup_key", s.setupKey).maybeSingle();
   if (readError) throw readError;
-  const regime = classifyLiveRegime(candles).regime;
+  const regimeAtSetup = classifyLiveRegime(candles.filter(c => c.ts <= s.at)).regime;
+  const currentRegime = classifyLiveRegime(candles).regime;
   if (!existing) {
     const { error } = await db.from("live_execution_outcomes").insert({
       user_id: userId, setup_key: s.setupKey, symbol: s.symbol, asset_type: s.assetType,
       matrix: s.matrix, mode: s.mode, direction: s.direction, entry: s.entry,
       stop_loss: s.stopLoss, tp1: s.tp1, tp2: s.tp2, setup_at: new Date(s.at).toISOString(),
-      status: "PENDING", regime_at_setup: regime, last_processed_ts: s.at, pattern_signature: s.patternSignature ?? null,
+      status: "PENDING", regime_at_setup: regimeAtSetup, last_processed_ts: s.at, pattern_signature: s.patternSignature ?? null,
     });
     if (error && error.code !== "23505") throw error;
   }
@@ -110,7 +111,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     status, filled_at: filledAt ? new Date(filledAt).toISOString() : null,
     tp1_hit: tp1Hit, resolved_at: resolvedAt ? new Date(resolvedAt).toISOString() : null,
     outcome, r_multiple: rMultiple, regime_at_entry: fillRegime,
-    regime_at_resolution: outcome ? regime : row.regime_at_resolution,
+    regime_at_resolution: outcome ? currentRegime : row.regime_at_resolution,
     last_processed_ts: lastTs, updated_at: new Date().toISOString(),
   }).eq("id",row.id).eq("user_id",userId);
   if (updateError) throw updateError;
