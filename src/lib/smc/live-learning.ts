@@ -52,7 +52,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     .select("*").eq("user_id", userId).eq("setup_key", s.setupKey).maybeSingle();
   if (readError) throw readError;
   const regimeAtSetup = classifyLiveRegime(candles.filter(c => c.ts <= s.at)).regime;
-  const currentRegime = classifyLiveRegime(candles).regime;
+
   if (!existing) {
     const { error } = await db.from("live_execution_outcomes").insert({
       user_id: userId, setup_key: s.setupKey, symbol: s.symbol, asset_type: s.assetType,
@@ -98,11 +98,14 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
       if (!tp1Hit && candleHit(c,s.tp1)) { tp1Hit = true; status = "TP1_HIT"; }
     }
   }
-  const lastTs = fresh.at(-1)!.ts;
+  const lastTs = resolvedAt ?? fresh.at(-1)!.ts;
   const fillCandle = filledAt ? fresh.find(c => c.ts === filledAt) : undefined;
   const fillRegime = filledAt && fillCandle
     ? classifyLiveRegime(candles.filter(c => c.ts <= fillCandle.ts)).regime
     : row.regime_at_entry;
+  const resolutionRegime = resolvedAt
+    ? classifyLiveRegime(candles.filter(c => c.ts <= resolvedAt)).regime
+    : row.regime_at_resolution;
   const risk = Math.abs(s.entry - s.stopLoss);
   const rMultiple = outcome === "WIN" && risk > 0
     ? Math.abs(s.tp2 - s.entry) / risk
@@ -111,7 +114,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     status, filled_at: filledAt ? new Date(filledAt).toISOString() : null,
     tp1_hit: tp1Hit, resolved_at: resolvedAt ? new Date(resolvedAt).toISOString() : null,
     outcome, r_multiple: rMultiple, regime_at_entry: fillRegime,
-    regime_at_resolution: outcome ? currentRegime : row.regime_at_resolution,
+    regime_at_resolution: outcome ? resolutionRegime : row.regime_at_resolution,
     last_processed_ts: lastTs, updated_at: new Date().toISOString(),
   }).eq("id",row.id).eq("user_id",userId);
   if (updateError) throw updateError;
