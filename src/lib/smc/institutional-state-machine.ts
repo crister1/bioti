@@ -337,7 +337,7 @@ export function evaluateInstitutionalEngine(
     return fail("No canonical protected level with a qualifying liquidity sweep and rejection.");
   }
   protectedPivot = { index: validatedProtected.index, price: validatedProtected.price, side };
-  const previousPool = sweeps.find(p =>
+  const previousPool = [...sweeps].reverse().find(p =>
     p.index < protectedPivot!.index &&
     Math.abs(p.price - validatedProtected.sweptLevel!) <= pipSize(protectedPivot!.price) * 0.1);
   const breakPivot = [...opposing].reverse().find(p =>
