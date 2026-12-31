@@ -21,6 +21,7 @@ import {
 } from "./active-setups";
 import type { MarketSymbol } from "@/lib/market/symbol-types";
 import { loadPatternOutcomes, savePatternOutcomes, type PatternScope } from "@/lib/smc/pattern-memory";
+import { trackDisplayedSetup } from "@/lib/smc/live-learning";
 
 export interface RunnerState {
   setups: ActiveSetupRow[];
@@ -163,7 +164,7 @@ async function monitor(onlyPreEntry = false) {
       const btc = btcMacro?.length && btcMicro?.length
         ? { macro: btcMacro, inter: btcInter ?? [], micro: btcMicro }
         : undefined;
-      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
+      // Automatically track the displayed setup against closed native LTF candles. This is market-observed execution, not an exchange fill claim.\n      await trackDisplayedSetup(s, l).catch((e) => console.error("[scan-runner] live learning", e));\n      const patternScope: PatternScope = { symbol: s.symbol, matrix: matrix.name, mode: s.mode, source: "BACKTEST" };
       const analysis = processSMCStream({
         patternMemory: { scope: patternScope, outcomes: loadPatternOutcomes(patternScope) },
         btc,
