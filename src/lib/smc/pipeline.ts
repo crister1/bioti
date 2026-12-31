@@ -861,7 +861,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     direction,
     currentPrice: last.close,
     atr14,
-    entryAggressive: entryA,
+    // Setup 3 has one institutional primary-OB entry. Do not leak the
+    // discontinued legacy FVG/SCОB entry into the second displayed price.
+    entryAggressive: entryB,
     entryConservative: entryB,
     stopLoss,
     inducement: { price: institutional.idmLevel ?? 0, state: checklistLifecycle.idmSweep ? "swept" : "pending" },
