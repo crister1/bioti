@@ -895,8 +895,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
       ? { high: institutional.obHigh, low: institutional.obLow, mid: (institutional.obHigh + institutional.obLow) / 2, direction, ts: institutional.obTs }
       : null,
-    institutionalIdmSweepTs: institutional.idmSweepTs,
-    primaryObTapTs: institutional.primaryObTapTs,
     poiTrack,
     htfPdQualified,
     extremePoiFibPercent: institutional.obHigh != null && institutional.obLow != null && validInstitutionalPdRange

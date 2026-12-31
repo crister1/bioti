@@ -14,11 +14,7 @@ export interface InstitutionalEngineResult {
   obTs: number | null;
   idmLevel: number | null;
   idmSwept: boolean;
-  /** Exact closed-LTF candle timestamp that swept the confirmed IDM, when observed. */
-  idmSweepTs: number | null;
   obTapped: boolean;
-  /** Exact closed-LTF candle timestamp of the first primary-OB tap after the IDM sweep. */
-  primaryObTapTs: number | null;
   ltfConfirmed: boolean;
   ltfConfirmation: "CHOCH" | "SCOB" | null;
   rr: number;
@@ -473,8 +469,7 @@ export function evaluateInstitutionalEngine(
   const validStructure = true;
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
-    equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, idmSweepTs: sweepIndex >= 0 ? ltf[sweepIndex].ts : null,
-    obTapped, primaryObTapTs: obTapped ? ltf[tapIndex].ts : null,
+    equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };

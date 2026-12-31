@@ -4,7 +4,6 @@ export { barInterval, closedLtfCandleCutoff, closedUpTo } from "./matrix";
 import { createPipelineOptimizationCache, processSMCStream } from "./pipeline";
 import { ROUND_TRIP_FEE, estimatedSpread } from "./institutional";
 import { buildPatternOutcomes, type PatternOutcome, type PatternScope } from "./pattern-memory";
-import { replayPrimaryObFirstTouch, type PrimaryObReplayResult } from "./primary-ob-replay";
 
 export type ExitReason = "SL" | "BE" | "TP1" | "TP2" | "TIMEOUT";
 
@@ -230,8 +229,6 @@ export interface BacktestResult {
   /** Present only when BacktestOptions.profile is true. */
   diagnostics?: BacktestPerformanceDiagnostics;
   trades: BacktestTrade[];
-  /** Independent first-touch replay of institutional primary HTF OBs, without LTF confirmation gating. */
-  primaryObReplay: PrimaryObReplayResult[];
   /** Complete per-setup reports, including filled trades and orders that never filled. */
   reports: BacktestReport[];
   winRate: number;
@@ -418,8 +415,6 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   const window = opts.window;
   const step = opts.step ?? 1;
   const trades: BacktestTrade[] = [];
-  const primaryObReplay: PrimaryObReplayResult[] = [];
-  const replayedPrimaryObs = new Set<string>();
   let patternMemoryRejected = 0;
   const reports: BacktestReport[] = [];
   const equityCurve: { ts: number; equity: number }[] = [];
@@ -627,9 +622,14 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // rather than silently synthesizing MTF/HTF candles from the LTF stream.
     if ((opts.mtfCandles && !closedMtf?.length) || (opts.htfCandles && !closedHtf?.length)) continue;
 
-    // The institutional engine is also sampled while the normal execution path
-    // is busy so the independent primary-OB replay does not miss taps during a
-    // standard pending order or open position. Normal setup scoring remains gated below.
+    // Enforce the UI's one-position-at-a-time execution contract. This also
+    // prevents stacking duplicate pending limits while an earlier POI is live.
+    if (pending.length > 0 || positions.length > 0) {
+      busySkips++;
+      if (profiling) profile.busySkips++;
+      continue;
+    }
+    scored++;
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
@@ -651,40 +651,6 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.engineMs += Math.max(0, clock() - engineStarted - (profile.cutoffMs - cutoffBeforeEngine));
       profile.engineCalls++;
     }
-    // Research-only replay: use the engine-confirmed post-IDM primary-OB tap even
-    // when the normal execution path has no LTF confirmation. The replay scans
-    // provider-native candles after that timestamp and never feeds back into
-    // authorization, pending orders, positions, or the standard trade ledger.
-    const replayOb = res.institutionalOb;
-    const replayTapTs = res.primaryObTapTs;
-    if (replayTapTs != null && isValidInstitutionalOb(replayOb, res.direction)) {
-      const replayKey = backtestPoiIdentity(res.direction, replayOb.ts, replayOb.high, replayOb.low);
-      if (!replayedPrimaryObs.has(replayKey)) {
-        replayedPrimaryObs.add(replayKey);
-        const replayEntry = institutionalObEntryPrice(replayOb, res.direction);
-        const replayLevelsValid = [res.stopLoss, res.tp1, res.tp2].every((value) => Number.isFinite(value) && value > 0) &&
-          (res.direction === "LONG"
-            ? res.stopLoss < replayEntry && res.tp1 > replayEntry && res.tp2 > replayEntry
-            : res.stopLoss > replayEntry && res.tp1 < replayEntry && res.tp2 < replayEntry);
-        if (replayLevelsValid) {
-          primaryObReplay.push(replayPrimaryObFirstTouch({
-            direction: res.direction, entry: replayEntry, sl: res.stopLoss,
-            tp1: res.tp1, tp2: res.tp2, tapTs: replayTapTs, candles,
-          }));
-        }
-      }
-    }
-
-    // Preserve the normal one-position-at-a-time execution contract after the
-    // independent replay has observed this cutoff. No standard setup is scored
-    // or authorized while a pending order or position is active.
-    if (pending.length > 0 || positions.length > 0) {
-      busySkips++;
-      if (profiling) profile.busySkips++;
-      continue;
-    }
-    scored++;
-
     if (!res.confluence.triggered || !res.ltfTrigger) {
       const reasons = [...(res.institutionalRejectionReasons ?? [])];
       if (!res.ltfTrigger && !reasons.some((reason) => reason.includes("CHoCH") || reason.includes("SCOB"))) {
@@ -821,7 +787,6 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   return {
     ...(profiling ? { diagnostics: profile } : {}),
     trades,
-    primaryObReplay,
     reports: reports.sort((a, b) => {
       const aTs = a.status === "FILLED" ? a.trade.ts : a.ts;
       const bTs = b.status === "FILLED" ? b.trade.ts : b.ts;

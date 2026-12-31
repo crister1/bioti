@@ -139,10 +139,6 @@ export interface AnalysisResult {
   entryPdZone?: "PREMIUM" | "DISCOUNT" | "EQUILIBRIUM" | "UNAVAILABLE";
   /** First failing gate(s) reported by the institutional state machine for backtest diagnostics. */
   institutionalRejectionReasons?: string[];
-  /** Closed-LTF timestamp of the institutional IDM sweep (chronology audit/replay). */
-  institutionalIdmSweepTs?: number | null;
-  /** Closed-LTF timestamp of the first primary HTF OB tap after the IDM sweep. */
-  primaryObTapTs?: number | null;
   patternMemory?: { key: string; decision: "APPROVED" | "BLOCKED" | "UNPROVEN"; wins: number; losses: number; resolved: number; winRate: number | null; reason: string };
   patternMemoryPreference?: number;
   checklist: ChecklistRule[];
