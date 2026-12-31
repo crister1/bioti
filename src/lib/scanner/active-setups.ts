@@ -27,7 +27,9 @@ function toRow(r: Record<string, unknown>): ActiveSetupRow {
     tp1: Number(r.tp1),
     tp2: Number(r.tp2),
     rr: Number(r.rr),
-    at: new Date(String(r.updated_at ?? r.created_at)).getTime(),
+    // created_at is the original time the setup first passed; updated_at also changes
+    // during score refreshes and must not reset the setup age.
+    at: new Date(String(r.created_at ?? r.updated_at)).getTime(),
   };
 }
 
