@@ -65,7 +65,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
     .eq("user_id", userId).eq("setup_key", s.setupKey).single()).data;
   if (!row || row.status === "TP2_HIT" || row.status === "STOPPED" || row.status === "INVALIDATED") return row?.status ?? null;
   const fresh = candles.filter(c => c.ts > Number(row.last_processed_ts ?? s.at) && c.ts >= s.at);
-  if (!fresh.length) return;
+  if (!fresh.length) return row.status as LiveExecutionStatus;
   let status: LiveExecutionStatus = row.status;
   let filledAt = row.filled_at ? new Date(row.filled_at).getTime() : null;
   let tp1Hit = !!row.tp1_hit;
@@ -104,7 +104,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   const risk = Math.abs(s.entry - s.stopLoss);
   const rMultiple = outcome === "WIN" && risk > 0
     ? Math.abs(s.tp2 - s.entry) / risk
-    : outcome === "LOSS" ? -1 : row.r_multiple;
+    : outcome === "LOSS" && !tp1Hit ? -1 : null;
   const { error: updateError } = await db.from("live_execution_outcomes").update({
     status, filled_at: filledAt ? new Date(filledAt).toISOString() : null,
     tp1_hit: tp1Hit, resolved_at: resolvedAt ? new Date(resolvedAt).toISOString() : null,
@@ -137,14 +137,15 @@ export async function invalidatePendingLiveSetup(setupKey: string): Promise<void
 
 /** Evidence-based regime report; only completed live outcomes are counted. */
 export function buildRegimePerformance(rows: Array<{regime_at_entry:string|null; outcome:string|null; r_multiple:number|null}>) {
-  const groups = new Map<string,{sampleSize:number;wins:number;losses:number;netR:number}>();
+  const groups = new Map<string,{sampleSize:number;wins:number;losses:number;netR:number;rCount:number}>();
   for (const row of rows) {
     if (!row.outcome || !row.regime_at_entry) continue;
-    const g = groups.get(row.regime_at_entry) ?? {sampleSize:0,wins:0,losses:0,netR:0};
+    const g = groups.get(row.regime_at_entry) ?? {sampleSize:0,wins:0,losses:0,netR:0,rCount:0};
     g.sampleSize++; if (row.outcome === "WIN") g.wins++; else if (row.outcome === "LOSS") g.losses++;
-    g.netR += Number(row.r_multiple ?? 0); groups.set(row.regime_at_entry,g);
+    if (Number.isFinite(row.r_multiple)) { g.netR += Number(row.r_multiple); g.rCount++; }
+    groups.set(row.regime_at_entry,g);
   }
-  return [...groups.entries()].map(([regime,g])=>({regime,...g,winRate:g.sampleSize?g.wins/g.sampleSize:null,averageR:g.sampleSize?g.netR/g.sampleSize:0}));
+  return [...groups.entries()].map(([regime,g])=>({regime,...g,winRate:g.sampleSize?g.wins/g.sampleSize:null,averageR:g.rCount?g.netR/g.rCount:null}));
 }
 
 /** Shadow-only adaptive preference. It never changes authorization or execution. */
@@ -166,10 +167,10 @@ export function buildLivePatternPerformance(rows: Array<{pattern_signature: Patt
     const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0};
     group.sampleSize++;
     if (row.outcome === "WIN") group.wins++; else group.losses++;
-    group.netR += Number(row.r_multiple ?? 0);
+    if (Number.isFinite(row.r_multiple)) { group.netR += Number(row.r_multiple); group.rCount++; }
     groups.set(key,group);
   }
-  return [...groups.values()].map(group=>({...group,winRate:group.sampleSize?group.wins/group.sampleSize:null,averageR:group.sampleSize?group.netR/group.sampleSize:0}));
+  return [...groups.values()].map(group=>({...group,winRate:group.sampleSize?group.wins/group.sampleSize:null,averageR:group.rCount?group.netR/group.rCount:null}));
 }
 
 /** Read-only report for condition/regime analysis; adaptive suggestions remain shadow-only. */

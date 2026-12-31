@@ -191,6 +191,10 @@ async function monitor(onlyPreEntry = false) {
           htfPdQualified: analysis.htfPdQualified ?? null,
         },
       }, l).catch((e) => { console.error("[scan-runner] live learning", e); return null; });
+      if (liveExecutionStatus === "TP2_HIT" || liveExecutionStatus === "STOPPED" || liveExecutionStatus === "INVALIDATED") {
+        await dropSetup(s);
+        continue;
+      }
       // SCOB lifecycle: Condition C → Confirmed; Condition D (or the sequence vanishing) → cancelled.
       if (s.phase === "PRE_ENTRY") {
         const triggered = analysis.ltfTrigger === "CHOCH" || (analysis.ltfTrigger === "SCOB" && analysis.scob?.phase === "TRIGGERED");
