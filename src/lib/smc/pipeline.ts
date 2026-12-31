@@ -581,7 +581,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
         })()
       : null;
   const executionObValid = executionPoi?.status === "VALID_PROTECTED";
-  const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
   let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
