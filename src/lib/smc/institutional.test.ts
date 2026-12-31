@@ -44,9 +44,9 @@ describe("Confirmed candle chronology", () => {
     };
     const candles = [
       mk(0 * step, 101, 101.5, 100.5, 101),
-      mk(1 * step, 104, 104.5, 103.8, 104), // sweep before IDM confirmation: ignored
-      mk(2 * step, 104, 104.5, 103.5, 104), // confirmed IDM swept
-      mk(3 * step, 101.5, 102.5, 101, 102), // later primary POI tap
+      mk(1 * step, 104, 104.5, 103.8, 104),
+      mk(2 * step, 104, 104.5, 103.5, 104),
+      mk(3 * step, 101.5, 102.5, 101, 102),
     ];
     const result = evaluateSetup1([{ tf: "M15", candles }], poi, "LONG");
     expect(result.state).toBe("AWAITING_LTF_CONFIRMATION");
@@ -83,9 +83,9 @@ describe("Confirmed candle chronology", () => {
     };
     const result = evaluateSetup2(
       [
-        mk(15 * 60_000, 100, 100, 99, 100.5), // initial protected-low raid
-        mk(30 * 60_000, 100, 100, 98, 100.5), // deeper excursion before HTF close
-        mk(hour, 100, 100, 80, 100.5), // separate raid at/after HTF rejection close
+        mk(15 * 60_000, 100, 100, 99, 100.5),
+        mk(30 * 60_000, 100, 100, 98, 100.5),
+        mk(hour, 100, 100, 80, 100.5),
       ],
       [mk(0, 100.5, 102, 98.5, 101)],
       null,
@@ -122,36 +122,31 @@ describe("Confirmed candle chronology", () => {
 
 describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
   it("rejects equal-level touches and accepts wick-through", () => {
-    const pip = pipSize(2400); // XAUUSD → 0.1
+    const pip = pipSize(2400);
     expect(pip).toBe(0.1);
-    // SHORT sweeps an IDM high: the wick must reach ABOVE the pivot.
     expect(idmSwept(2400, 2400, "SHORT", pip)).toBe(false);
-    expect(idmSwept(2400, 2400.005, "SHORT", pip)).toBe(false); // 0.005 = 0.05 pip < 0.1 pip
-    expect(idmSwept(2400, 2400.01, "SHORT", pip)).toBe(true); // exactly 0.1 pip
+    expect(idmSwept(2400, 2400.005, "SHORT", pip)).toBe(false);
+    expect(idmSwept(2400, 2400.01, "SHORT", pip)).toBe(true);
     expect(idmSwept(2400, 2399.99, "LONG", pip)).toBe(true);
   });
 });
 
 describe("Protected High/Low validation", () => {
   it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
-    // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
-    // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
     const c: Candle[] = [
       mk(0, 102, 104, 101, 103),
       mk(1, 103, 104.5, 102, 104),
-      mk(2, 104, 105, 99.5, 100.5),  // high pivot 105 · low pivot 99.5
+      mk(2, 104, 105, 99.5, 100.5),
       mk(3, 100.5, 100.7, 99.8, 100.2),
       mk(4, 100.2, 101, 99.7, 100),
       mk(5, 100, 100.3, 99.6, 100.1),
-      mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
+      mk(6, 100.1, 100.4, 98.5, 99),
       mk(7, 99, 99.5, 98.8, 99.2),
-      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
+      mk(8, 99.2, 106, 99, 105.5),
       mk(9, 105.5, 107, 104, 106.5),
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
-    // The checklist sweep is the actual prior pool raided to create this
-    // canonical protected low, not an unrelated later swing raid.
     expect(lv.protectedLow?.sweptLevel).toBe(99.5);
     expect(lv.protectedLow?.sweepIndex).toBe(6);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
@@ -160,17 +155,17 @@ describe("Protected High/Low validation", () => {
     const c: Candle[] = [
       mk(0, 105, 108, 103, 106),
       mk(1, 106, 109, 102, 104),
-      mk(2, 103, 105, 100, 102), // prior low pivot
+      mk(2, 103, 105, 100, 102),
       mk(3, 102, 108, 101, 106),
       mk(4, 106, 115, 104, 112),
-      mk(5, 112, 120, 105, 115), // older high: BOS below 100 follows
+      mk(5, 112, 120, 105, 115),
       mk(6, 110, 116, 103, 108),
-      mk(7, 100, 104, 95, 99),   // first bearish BOS + later low pivot
+      mk(7, 100, 104, 95, 99),
       mk(8, 99, 105, 98, 101),
       mk(9, 101, 106, 97, 100),
-      mk(10, 100, 110, 98, 105), // more recent high: no prior-high sweep
+      mk(10, 100, 110, 98, 105),
       mk(11, 104, 108, 96, 99),
-      mk(12, 98, 100, 90, 94),   // second bearish BOS below 95
+      mk(12, 98, 100, 90, 94),
       mk(13, 94, 99, 92, 96),
       mk(14, 96, 98, 93, 95),
     ];
@@ -179,7 +174,6 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
   });
 });
-
 
 describe("Actual POI tap geometry", () => {
   const poi: POI = {
@@ -212,11 +206,11 @@ describe("3-Bar SCOB sequence", () => {
     expect(r.anchor).toBe(106);
   });
   it("triggers on a candle-3 live tap and cancels when it closes without mitigation", () => {
-    const forming = mk(2, 100.5, 104.5, 100.4, 102); // high ≥ candle1.low (104)
+    const forming = mk(2, 100.5, 104.5, 100.4, 102);
     expect(evaluateScob(bearClosed, "SHORT", forming).phase).toBe("TRIGGERED");
-    const breach = mk(2, 100.5, 103, 99.5, 100.5); // no tap, low below candle2.low (100)
+    const breach = mk(2, 100.5, 103, 99.5, 100.5);
     expect(evaluateScob(bearClosed, "SHORT", breach).phase).toBe("CANCELLED");
-    const expired = [mk(2, 100.2, 100.6, 99.5, 100)]; // closed, no tap
+    const expired = [mk(2, 100.2, 100.6, 99.5, 100)];
     expect(evaluateScob([...bearClosed, ...expired], "SHORT").phase).toBe("CANCELLED");
   });
   it("bullish mirror uses candle1.high as the limit entry", () => {
@@ -232,13 +226,13 @@ describe("Timeframe-adaptive risk routing", () => {
     const ltf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 101, 99, 100));
     const mtf = Array.from({ length: 30 }, (_, i) => mk(i, 100, 104, 96, 100));
     const spread = estimatedSpread(100, "XAU/USD", "commodity");
-    expect(spread).toBe(0.025); // 2.5 bps of 100
-    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread); // MTF TR=8 → 2.0×8
+    expect(spread).toBe(0.025);
+    const r1 = riskBuffer(MATRIX_B, ltf, mtf, spread);
     expect(r1.route).toBe(1);
     expect(r1.total).toBeCloseTo(16 + spread * 1.5, 6);
     const r2 = riskBuffer(MATRIX_D, ltf, mtf, spread);
     expect(r2.route).toBe(2);
-    expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6); // LTF TR=2 → 1.8×2
+    expect(r2.total).toBeCloseTo(3.6 + spread * 1.5, 6);
   });
   it("keeps the flat 4 bps round-trip fee", () => {
     expect(ROUND_TRIP_FEE).toBe(0.0004);
@@ -254,14 +248,11 @@ describe("Backtest POI identity / duplicate protection", () => {
 
   it("keeps different originating POIs and opposite directions distinct while ignoring recalculated bounds", () => {
     const base = backtestPoiIdentity("LONG", 1700000000, 102.5, 100.25);
-    // The originating OB candle timestamp is the stable identity. Recomputed
-    // bounds can drift as HTF history expands and must not create duplicate setups.
     expect(backtestPoiIdentity("LONG", 1700000001, 102.5, 100.25)).not.toBe(base);
     expect(backtestPoiIdentity("LONG", 1700000000, 102.6, 100.25)).toBe(base);
     expect(backtestPoiIdentity("SHORT", 1700000000, 102.5, 100.25)).not.toBe(base);
   });
 });
-
 
 describe("Institutional LTF confirmation allowlist", () => {
   it("accepts a confirmed body-close CHoCH formed after the POI tap", () => {
@@ -282,14 +273,15 @@ describe("Institutional LTF confirmation allowlist", () => {
   });
 });
 
-
 describe("Institutional confirmation lifecycle regressions", () => {
   it("does not treat a two-candle PRE_ENTRY SCOB as confirmation", () => {
     const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
   });
   it("rejects an expired Candle-3 SCOB", () => {
-    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103),mk(3,102.5,103.5,102,103)];
+    // Keep Candle 3 strictly above both bullish mitigation thresholds:
+    // c1.high = 100.5 and c2.low = 102. A low of 102 would count as a tap.
+    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,102,103),mk(3,102.5,103.5,102.1,103)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
   });
   it("requires actual prior reference swings for strict four-stage CHoCH", () => {
@@ -301,7 +293,6 @@ describe("Institutional confirmation lifecycle regressions", () => {
 
 describe("Backtester", () => {
   it("scores every closed candle and banks TP1 on the M5 fast tier with friction applied", () => {
-    // Deterministic synthetic run is not required here: friction must reduce any positive R.
     const candles = Array.from({ length: 320 }, (_, i) => mk(i, 100 + Math.sin(i / 5), 101 + Math.sin(i / 5), 99 + Math.sin(i / 5), 100 + Math.sin(i / 5)));
     const res = runBacktest({ symbol: "TEST/USD", matrix: MATRIX_B, mode: "strict", candles, assetType: "commodity" });
     expect(res.signalsScored).toBeGreaterThan(0);
