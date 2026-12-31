@@ -43,7 +43,7 @@ function isLong(s: LiveSetupForLearning): boolean { return s.direction.toUpperCa
  * Intrabar order is unknowable from OHLC: same-candle entry/SL is excluded as
  * unfilled/ambiguous, and targets are not credited on the entry candle.
  */
-export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Candle[]): Promise<LiveExecutionStatus | null> {
+export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Candle[], executionAuthorized = true): Promise<LiveExecutionStatus | null> {
   const { data: auth } = await supabase.auth.getUser();
   const userId = auth.user?.id;
   if (!userId || !candles.length) return null;
@@ -51,6 +51,9 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   const { data: existing, error: readError } = await db.from("live_execution_outcomes")
     .select("*").eq("user_id", userId).eq("setup_key", s.setupKey).maybeSingle();
   if (readError) throw readError;
+  // Do not create a new pending execution until the shared pipeline authorizes it.
+  // Existing rows must still be monitored so filled trades can reach their outcomes.
+  if (!existing && !executionAuthorized) return null;
   const regimeAtSetup = classifyLiveRegime(candles.filter(c => c.ts <= s.at)).regime;
 
   if (!existing) {
