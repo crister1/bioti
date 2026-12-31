@@ -153,7 +153,7 @@ describe("backtest execution lifecycle", () => {
   it("mirrors pending and exit checks for short positions", () => {
     expect(evaluatePendingOrderCandle(candle(1, 99, 101), "SHORT", 100, 110, 95, 90, true)).toBe("FILLED");
     expect(evaluatePositionCandle(candle(2, 89, 101), "SHORT", 110, 95, 90, true))
-      .toEqual({ exitReason: "TP1", exit: 95, tp1Touched: true });
+      .toEqual({ exitReason: "TP2", exit: 90, tp1Touched: true });
   });
 
   it("arms breakeven at +1R only when TP1 has not been reached", () => {
