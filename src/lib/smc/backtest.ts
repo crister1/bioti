@@ -189,7 +189,7 @@ export interface BacktestNoFillReport {
   closestMissDistanceR: number | null;
   /** Whether the closest approach came from the expected retracement side. */
   closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
-  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "END_OF_DATA";
+  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "INVALIDATED_BEFORE_ENTRY" | "END_OF_DATA";
   /** Timestamp of the candle that conclusively invalidated the pending order. */
   noFillResolvedTs?: number;
 }
@@ -568,10 +568,20 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       }
     }
 
-    // Existing pending orders remain live until filled, SL-before-entry, or TP2-before-entry.
+    // Pending orders remain live only while their originating primary OB and
+    // protected-level structure remain valid. Invalidation overrides proximity/fill.
     for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
+      const structurallyInvalidated = p.direction === "LONG"
+        ? candle.close < p.poiLow || (p.htfProtectedLevel != null && candle.close < p.htfProtectedLevel)
+        : candle.close > p.poiHigh || (p.htfProtectedLevel != null && candle.close > p.htfProtectedLevel);
+      if (structurallyInvalidated) {
+        pending.splice(pIdx, 1);
+        noFill++;
+        recordNoFill(p, "INVALIDATED_BEFORE_ENTRY", candle.ts);
+        continue;
+      }
       const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
       // Record the nearest edge of every candle that did not touch the OB mean,
       // including the candle that invalidates the pending order.
@@ -663,6 +673,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       }
       continue;
     }
+    // A structurally valid, Core-SMC-qualified setup stays eligible while distant.
+    // Re-evaluation on each closed candle authorizes it once it enters 3 ATR.
+    if (res.tradeStatus !== "Execution Triggered") continue;
 
     const entry = res.entryConservative;
     const sl = res.stopLoss;
