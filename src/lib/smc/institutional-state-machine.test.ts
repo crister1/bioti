@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -153,5 +153,35 @@ describe("protected stop-loss geometry", () => {
 
   it("rejects invalid or inverted order-block bounds", () => {
     expect(deriveProtectedStopLoss("LONG", 100, 98, 99, 101, 1)).toBeNull();
+  });
+});
+
+
+describe("adaptive price-based institutional SL buffer", () => {
+  it("uses 0.20% when recent and baseline volatility are equal", () => {
+    const candles = Array.from({ length: 30 }, (_, i) => ({
+      ts: i, open: 100, high: 101, low: 99, close: 100, volume: 100,
+    }));
+    expect(deriveAdaptiveInstitutionalBufferPercent(candles)).toBeCloseTo(0.002, 8);
+  });
+
+  it("widens the buffer as recent closed-candle volatility rises", () => {
+    const candles = Array.from({ length: 40 }, (_, i) => ({
+      ts: i, open: 100, high: i < 26 ? 101 : 104, low: i < 26 ? 99 : 96,
+      close: 100, volume: 100,
+    }));
+    expect(deriveAdaptiveInstitutionalBufferPercent(candles)).toBeCloseTo(0.005, 8);
+  });
+
+  it("narrows the buffer as recent closed-candle volatility falls", () => {
+    const candles = Array.from({ length: 40 }, (_, i) => ({
+      ts: i, open: 100, high: i < 26 ? 104 : 100.25, low: i < 26 ? 96 : 99.75,
+      close: 100, volume: 100,
+    }));
+    expect(deriveAdaptiveInstitutionalBufferPercent(candles)).toBeCloseTo(0.001, 8);
+  });
+
+  it("falls back to the 0.20% baseline when candle data is unavailable", () => {
+    expect(deriveAdaptiveInstitutionalBufferPercent([])).toBe(0.002);
   });
 });

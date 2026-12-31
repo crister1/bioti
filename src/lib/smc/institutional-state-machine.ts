@@ -50,6 +50,39 @@ interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
  * order-block boundary. Returns null when the resulting stop is on the wrong
  * side of entry or any required price is invalid.
  */
+/**
+ * Adaptive price-based institutional SL buffer.
+ * Uses only the supplied closed HTF candles: recent 14-bar mean true-range %
+ * is compared with the median true-range % of preceding candles. The baseline
+ * is 0.20%, bounded to 0.10%-0.50%; insufficient/degenerate data falls back
+ * to the 0.20% baseline.
+ */
+export function deriveAdaptiveInstitutionalBufferPercent(candles: Candle[]): number {
+  const BASE = 0.002;
+  const MIN = 0.001;
+  const MAX = 0.005;
+  const ranges: number[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const previousClose = i > 0 ? candles[i - 1].close : c.close;
+    if (![c.high, c.low, previousClose].every(Number.isFinite) || previousClose <= 0) continue;
+    const trueRange = Math.max(c.high - c.low, Math.abs(c.high - previousClose), Math.abs(c.low - previousClose));
+    ranges.push(trueRange / previousClose);
+  }
+  if (ranges.length === 0) return BASE;
+  const recent = ranges.slice(-14);
+  const baselineSource = ranges.slice(0, Math.max(0, ranges.length - recent.length));
+  const baseline = baselineSource.length > 0 ? baselineSource : ranges;
+  const sorted = [...baseline].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
+  const recentMean = recent.reduce((sum, value) => sum + value, 0) / recent.length;
+  if (!Number.isFinite(median) || median <= 0 || !Number.isFinite(recentMean)) return BASE;
+  return Math.min(MAX, Math.max(MIN, BASE * (recentMean / median)));
+}
+
 export function deriveProtectedStopLoss(
   direction: Direction,
   entry: number,
@@ -417,7 +450,8 @@ export function evaluateInstitutionalEngine(
   const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
   const ltfConfirmed = ltfConfirmation != null;
 
-  const buffer = Math.pow(10, Math.floor(Math.log10(Math.max(Math.abs(protectedPivot.price), 1))) - 5);
+  const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
+  const buffer = protectedPivot.price * bufferPercent;
   const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
   const tp2 = selectedExternal.price;
   const tp1 = entry + (tp2 - entry) * 0.5;
