@@ -17,6 +17,9 @@ export interface InstitutionalEngineResult {
   obTapped: boolean;
   ltfConfirmed: boolean;
   ltfConfirmation: "CHOCH" | "SCOB" | null;
+  scobEntry: number | null;
+  scobAnchor: number | null;
+  scobCandle1Ts: number | null;
   rr: number;
   tp1: number | null;
   tp2: number | null;
@@ -300,7 +303,8 @@ export function evaluateInstitutionalEngine(
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
-    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, rr: 0,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
+    scobEntry: null, scobAnchor: null, scobCandle1Ts: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
   if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
@@ -468,6 +472,15 @@ export function evaluateInstitutionalEngine(
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
   const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
   const ltfConfirmed = ltfConfirmation != null;
+  const confirmedScob = ltfConfirmation === "SCOB"
+    ? (() => {
+        for (let i = tapIndex + 3; i < ltf.length; i++) {
+          const candidate = evaluateScob(ltf.slice(i - 2, i + 1), direction);
+          if (candidate.phase === "TRIGGERED") return candidate;
+        }
+        return null;
+      })()
+    : null;
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const buffer = protectedPivot.price * bufferPercent;
@@ -489,7 +502,11 @@ export function evaluateInstitutionalEngine(
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
     equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
-    ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
+    ltfConfirmed, ltfConfirmation,
+    scobEntry: confirmedScob?.entry ?? null,
+    scobAnchor: confirmedScob?.anchor ?? null,
+    scobCandle1Ts: confirmedScob?.candle1?.ts ?? null,
+    rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
 }
