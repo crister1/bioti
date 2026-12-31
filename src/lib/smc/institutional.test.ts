@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation, hasStrictFourStageChoch } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -268,9 +268,32 @@ describe("Institutional LTF confirmation allowlist", () => {
     const candles = [mk(0,10,10.5,9.5,10),mk(1,10,11,9.8,10.5),mk(2,10.5,12,10,11.5),mk(3,11,11.5,10.5,11),mk(4,10.8,11.2,10,10.5),mk(5,11,13,10.8,12.5)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("CHOCH");
   });
-  it("accepts SCOB independently without a separate CHoCH", () => {
+  it("does not treat a two-candle PRE_ENTRY pattern as confirmed", () => {
     const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,101.5,103)];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+  });
+  it("accepts SCOB only after a completed third candle mitigates Candle 1", () => {
+    const candles = [
+      mk(0,100,100.5,99.5,100), // POI tap
+      mk(1,100,100.5,99.5,100.2), // Candle 1
+      mk(2,102,106,102,105.8), // Candle 2 displacement + FVG
+      mk(3,103,104,100.8,102), // Candle 3 mitigates Candle 1
+    ];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
+  });
+  it("rejects a SCOB whose third candle expires without mitigation", () => {
+    const candles = [
+      mk(0,100,100.5,99.5,100),
+      mk(1,100,100.5,99.5,100.2),
+      mk(2,102,106,102,105.8),
+      mk(3,105,106,103,104), // no mitigation of Candle 1
+    ];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+  });
+  it("rejects strict four-stage CHoCH when the required prior reference swing is absent", () => {
+    const candles = Array.from({length:12},(_,i)=>mk(i,10,10+i%3,9-i%2,10));
+    expect(hasStrictFourStageChoch(candles,0,"LONG")).toBe(false);
+    expect(hasStrictFourStageChoch(candles,0,"SHORT")).toBe(false);
   });
   it("does not reuse a SCOB sequence formed before the POI tap", () => {
     const candles = [mk(0,100,101,99,100.5),mk(1,102,104,101.5,103),mk(2,100,100.5,99,100)];
