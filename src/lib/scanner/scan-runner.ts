@@ -210,7 +210,7 @@ async function monitor(onlyPreEntry = false) {
           emit();
           continue;
         }
-        if (onlyPreEntry) continue;
+        if (onlyPreEntry && !triggered) continue;
       }
       const score = analysis.confluence.total;
       if (!analysis.confluence.triggered) {
