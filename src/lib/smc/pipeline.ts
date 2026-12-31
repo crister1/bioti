@@ -619,6 +619,20 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // that parallel detector veto an already-authorized institutional setup.
   ltfTrigger = institutional.ltfConfirmed ? (institutional.ltfConfirmation ?? undefined) : undefined;
 
+  // Reconstruct the exact completed institutional SCOB from the post-tap
+  // closed-candle stream. Do not expose the parallel legacy SCOB's entry,
+  // anchor or Candle-1 timestamp as if they belonged to the authorized setup.
+  const institutionalScob = (() => {
+    if (institutional.ltfConfirmation !== "SCOB" || institutional.primaryObTapTs == null) return null;
+    const tapIndex = ltfCandles.findIndex(c => c.ts === institutional.primaryObTapTs);
+    if (tapIndex < 0) return null;
+    for (let i = tapIndex + 3; i < ltfCandles.length; i++) {
+      const result = evaluateScob(ltfCandles.slice(i - 2, i + 1), direction);
+      if (result.phase === "TRIGGERED") return result;
+    }
+    return null;
+  })();
+
   // ---- Stop loss: SafeAnchor ± matrix-routed ATR buffer ± spread buffer -----
   // Route 1 (A/B): 2.0×ATR(MTF). Route 2 (C/D): 1.8×ATR(LTF).
   const spread = estimatedSpread(last.close, symbol, input.assetType);
@@ -907,7 +921,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
     ltfTrigger,
-    scob: { phase: institutional.ltfConfirmation === "SCOB" ? "TRIGGERED" : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: institutional.ltfConfirmation === "SCOB" ? "Institutional post-tap Candle-3 mitigation confirmed" : scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
+    scob: { phase: institutionalScob ? "TRIGGERED" : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: institutionalScob ? institutionalScob.reason : scob.reason, entry: institutionalScob?.entry, anchor: institutionalScob?.anchor, candle1Ts: institutionalScob?.candle1?.ts },
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
