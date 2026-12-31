@@ -380,7 +380,7 @@ export function evaluateInstitutionalEngine(
 
   const selectedExternal = external;
   if (!protectedPivot || !selectedExternal || displacementIndex < 0) {
-    return fail(candidateFailure ?? "No swept swing followed by a confirmed body-close structure break.");
+    return fail("No canonical protected sweep followed by a confirmed body-close structure break.");
   }
 
   const ob = htf[obIndex];
