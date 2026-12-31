@@ -3,7 +3,7 @@
  * so they survive navigation, refresh and new scans. Nothing here ever bulk-clears the table.
  */
 import { supabase } from "@/integrations/supabase/client";
-import type { ValidatedSetup } from "./orchestrator";
+import { isValidatedSetup, type ValidatedSetup } from "./orchestrator";
 
 export interface ActiveSetupRow extends ValidatedSetup {
   id: string;
@@ -43,6 +43,7 @@ export async function listActiveSetups(mode?: string): Promise<ActiveSetupRow[]>
 
 /** Upsert on the existing setup identity key — duplicates are impossible. */
 export async function persistActiveSetup(s: ValidatedSetup): Promise<ActiveSetupRow | null> {
+  if (!isValidatedSetup(s)) return null;
   const { data: auth } = await supabase.auth.getUser();
   const userId = auth.user?.id;
   if (!userId) return null;
