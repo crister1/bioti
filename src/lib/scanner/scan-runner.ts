@@ -88,8 +88,12 @@ async function loadOnce() {
   if (loaded) return;
   loaded = true;
   try {
-    state.setups = (await listActiveSetups(config?.mode)).map(withPhase);
+    // Persisted rows are withheld from the UI until the live Core SMC and backtest
+    // gates have both been re-evaluated. A database row is not proof of authorization.
+    const persisted = (await listActiveSetups(config?.mode)).map(withPhase);
+    state.setups = [];
     emit();
+    await monitor(false, persisted);
   } catch (e) {
     console.error("[scan-runner] load", e);
   }
@@ -129,13 +133,13 @@ export async function runScan() {
 }
 
 /** Real-time confluence monitoring of persisted setups — removal only below 35. */
-async function monitor(onlyPreEntry = false) {
+async function monitor(onlyPreEntry = false, candidates?: ActiveSetupRow[]) {
   if (!fetchOhlcv || !config) return;
   const { volumeMultiplier, mode } = config;
   // Only setups produced by the mode the user is currently running are monitored/shown.
   const current = onlyPreEntry
     ? state.setups.filter((s) => s.phase === "PRE_ENTRY")
-    : (await listActiveSetups(mode).catch(() => null))?.map(withPhase);
+    : candidates ?? (await listActiveSetups(mode).catch(() => null))?.map(withPhase);
   if (!current) return;
   for (const s of current) {
     if (s.phase === "CANCELLED") continue;
@@ -222,7 +226,11 @@ async function monitor(onlyPreEntry = false) {
       const score = analysis.confluence.total;
       if (!analysis.confluence.triggered) {
         // Once entry is reached, keep monitoring its outcome even if pre-entry confluence changes.
-        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") continue;
+        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") {
+          state.setups = [withPhase(s), ...state.setups.filter((p) => p.setupKey !== s.setupKey)];
+          emit();
+          continue;
+        }
         await dropSetup(s);
         continue;
       }
@@ -251,15 +259,21 @@ async function monitor(onlyPreEntry = false) {
       if (winRate < WIN_RATE_MIN) {
         // Backtest revalidation may remove only pending setups; filled trades must
         // remain on the live monitor until TP2 or SL resolves them.
-        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") continue;
+        if (liveExecutionStatus === "FILLED" || liveExecutionStatus === "TP1_HIT") {
+          state.setups = [withPhase(s), ...state.setups.filter((p) => p.setupKey !== s.setupKey)];
+          emit();
+          continue;
+        }
         await dropSetup(s);
         continue;
       }
       if (score !== s.score || winRate !== s.winRate) {
         await updateSetupScore(s.id, score, winRate);
-        state.setups = state.setups.map((p) => (p.id === s.id ? { ...p, score, winRate } : p));
-        emit();
       }
+      // Only a setup that has passed both live Core SMC and backtest checks is displayed.
+      const validated = { ...s, score, winRate };
+      state.setups = [withPhase(validated), ...state.setups.filter((p) => p.setupKey !== s.setupKey)];
+      emit();
     } catch (e) {
       console.error("[scan-runner] monitor", s.symbol, e);
     } finally {
