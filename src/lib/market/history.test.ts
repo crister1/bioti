@@ -10,7 +10,7 @@ describe("30-day native history limits", () => {
     expect(scanHistoryLimit("M1")).toBe(43_202);
     expect(scanHistoryLimit("M5")).toBe(8_642);
     expect(scanHistoryLimit("M15")).toBe(2_882);
-    expect(scanHistoryLimit("1D")).toBe(32);
+    expect(scanHistoryLimit("1D")).toBe(367);
   });
 
   it("rejects unsupported timeframes consistently", () => {
