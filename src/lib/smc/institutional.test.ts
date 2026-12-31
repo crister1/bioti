@@ -277,9 +277,19 @@ describe("Institutional LTF confirmation allowlist", () => {
       mk(0,100,100.5,99.5,100), // POI tap
       mk(1,100,100.5,99.5,100.2), // Candle 1
       mk(2,102,106,102,105.8), // Candle 2 displacement + FVG
-      mk(3,103,104,100.8,102), // Candle 3 mitigates Candle 1
+      mk(3,103,104,100.4,102), // Candle 3 reaches Candle 1 high (limit)
     ];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
+  });
+
+  it("does not trigger SCOB when Candle 3 only taps Candle 2 and misses Candle 1", () => {
+    const candles = [
+      mk(0,100,100.5,99.5,100),
+      mk(1,100,100.5,99.5,100.2),
+      mk(2,102,106,102,105.8),
+      mk(3,103,104,101.5,102), // above Candle 1 high, but below Candle 2 low
+    ];
+    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
   });
   it("rejects a SCOB whose third candle expires without mitigation", () => {
     const candles = [
