@@ -302,6 +302,38 @@ function ChartPage() {
                 <Stat label="TP2 hits" value={String(backtest.tp2Hits)} accent="green" />
                 <Stat label="No fill" value={String(backtest.noFillSetups)} />
               </div>
+              <div className="mt-3 rounded-lg border border-border p-2 text-[11px]">
+                <div className="mb-2 text-[9px] uppercase tracking-widest text-muted-foreground">
+                  Primary HTF OB first-touch replay · independent of LTF confirmation
+                </div>
+                {(() => {
+                  const replay = backtest.primaryObReplay ?? [];
+                  const filled = replay.filter((item) => item.status === "FILLED");
+                  const count = (outcome: "TP1" | "TP2" | "SL" | "BREAKEVEN") =>
+                    filled.filter((item) => item.outcome === outcome).length;
+                  const average = (items: typeof filled) => {
+                    const values = items.map((item) => item.rr).filter((value): value is number => value != null && Number.isFinite(value));
+                    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+                  };
+                  const beRr = average(filled.filter((item) => item.outcome === "BREAKEVEN"));
+                  const tpRr = average(filled.filter((item) => item.outcome === "TP1" || item.outcome === "TP2"));
+                  return (
+                    <>
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <Stat label="Tapped · filled" value={String(filled.length)} />
+                        <Stat label="TP1 / TP2" value={`${count("TP1")} / ${count("TP2")}`} accent="green" />
+                        <Stat label="SL" value={String(count("SL))} accent="red" />
+                        <Stat label="Breakeven" value={String(count("BREAKEVEN"))} />
+                        <Stat label="Breakeven RR" value={beRr == null ? "—" : `${beRr.toFixed(2)}R`} />
+                        <Stat label="TP RR" value={tpRr == null ? "—" : `${tpRr.toFixed(2)}R`} accent="green" />
+                      </div>
+                      <p className="mt-2 text-[9px] text-muted-foreground">
+                        {replay.length} engine-confirmed post-IDM primary-OB taps · stop takes priority on ambiguous OHLC candles · BE arms at +1R before TP1 and applies from the next candle. This replay does not change standard execution results.
+                      </p>
+                    </>
+                  );
+                })()}
+              </div>
               <p className="mt-2 text-[10px] text-muted-foreground">
                 {evaluatedLabel} · {backtest.signalsScored} scored → {backtest.qualifiedSignals} at ≥35 on a valid POI →{" "}
                 {backtest.filteredSetups} post-qualification filtered → {backtest.duplicateSetupsSkipped ?? 0} duplicate POI signals suppressed →{" "}
