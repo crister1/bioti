@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -49,6 +49,26 @@ describe("institutional displacement chronology", () => {
     expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(3);
   });
 
+  it("rejects a BOS candle that wicks through the protected origin even if it closes back inside", () => {
+    const candles = [
+      candle(0, 100), candle(1, 101), candle(2, 102),
+      { ts: 3, open: 104, high: 107, low: 94, close: 106, volume: 100 },
+      candle(4, 108),
+    ];
+    const suffix = suffixExtremes(candles);
+    expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(-1);
+  });
+
+  it("requires a directionally aligned candle body for the BOS close", () => {
+    const candles = [
+      candle(0, 100), candle(1, 101), candle(2, 102),
+      { ts: 3, open: 108, high: 109, low: 104, close: 106, volume: 100 },
+      candle(4, 108),
+    ];
+    const suffix = suffixExtremes(candles);
+    expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(-1);
+  });
+
   it("rejects a first BOS whose protected origin is later invalidated", () => {
     const candles = [candle(0, 100), candle(1, 101), candle(2, 102), candle(3, 106), candle(4, 94), candle(5, 108)];
     const suffix = suffixExtremes(candles);
@@ -59,6 +79,20 @@ describe("institutional displacement chronology", () => {
     const candles = [candle(0, 100), candle(1, 99), candle(2, 98), candle(3, 94), candle(4, 92)];
     const suffix = suffixExtremes(candles);
     expect(findFirstConfirmedBreakIndex(candles, 0, 95, 105, "SHORT", suffix.min, suffix.max)).toBe(3);
+  });
+});
+
+describe("frequency CHoCH candle direction", () => {
+  it("does not accept a bearish candle that merely closes above the bullish reference swing", () => {
+    const candles: Candle[] = [
+      { ts: 0, open: 10, high: 10.5, low: 9.5, close: 10, volume: 100 },
+      { ts: 1, open: 10, high: 11, low: 9.8, close: 10.5, volume: 100 },
+      { ts: 2, open: 11, high: 12, low: 10, close: 11, volume: 100 },
+      { ts: 3, open: 10, high: 11, low: 9.5, close: 10, volume: 100 },
+      { ts: 4, open: 10, high: 11, low: 9.5, close: 10, volume: 100 },
+      { ts: 5, open: 14, high: 14.5, low: 12.5, close: 13, volume: 100 },
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 0, "LONG", false)).toBeNull();
   });
 });
 
