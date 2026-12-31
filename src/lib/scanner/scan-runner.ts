@@ -217,7 +217,7 @@ async function monitor(onlyPreEntry = false, candidates?: ActiveSetupRow[]) {
             entryPdZone: analysis.entryPdZone ?? "UNAVAILABLE",
             htfPdQualified: analysis.htfPdQualified ?? null,
           },
-        }, l, analysis.tradeStatus === "Execution Triggered").catch((e) => { console.error("[scan-runner] live learning", e); return null; });
+        }, l).catch((e) => { console.error("[scan-runner] live learning", e); return null; });
       }
       if (liveExecutionStatus === "TP2_HIT" || liveExecutionStatus === "STOPPED" || liveExecutionStatus === "INVALIDATED") {
         await dropSetup(s);
