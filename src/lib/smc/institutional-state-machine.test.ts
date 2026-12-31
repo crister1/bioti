@@ -10,8 +10,8 @@ function suffixExtremes(candles: Candle[]) {
   const min = new Array<number>(candles.length + 1).fill(Infinity);
   const max = new Array<number>(candles.length + 1).fill(-Infinity);
   for (let i = candles.length - 1; i >= 0; i--) {
-    min[i] = Math.min(candles[i].close, min[i + 1]);
-    max[i] = Math.max(candles[i].close, max[i + 1]);
+    min[i] = Math.min(candles[i].low, min[i + 1]);
+    max[i] = Math.max(candles[i].high, max[i + 1]);
   }
   return { min, max };
 }
