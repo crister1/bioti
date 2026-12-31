@@ -637,14 +637,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // rather than silently synthesizing MTF/HTF candles from the LTF stream.
     if ((opts.mtfCandles && !closedMtf?.length) || (opts.htfCandles && !closedHtf?.length)) continue;
 
-    // Enforce the UI's one-position-at-a-time execution contract. This also
-    // prevents stacking duplicate pending limits while an earlier POI is live.
-    if (pending.length > 0 || positions.length > 0) {
-      busySkips++;
-      if (profiling) profile.busySkips++;
-      continue;
-    }
-    scored++;
+    // The institutional engine is also sampled while the normal execution path
+    // is busy so the independent primary-OB replay does not miss taps during a
+    // standard pending order or open position. Normal setup scoring remains gated below.
     const engineStarted = clock();
     const cutoffBeforeEngine = profile.cutoffMs;
     const res = processSMCStream({
@@ -689,6 +684,16 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         }
       }
     }
+
+    // Preserve the normal one-position-at-a-time execution contract after the
+    // independent replay has observed this cutoff. No standard setup is scored
+    // or authorized while a pending order or position is active.
+    if (pending.length > 0 || positions.length > 0) {
+      busySkips++;
+      if (profiling) profile.busySkips++;
+      continue;
+    }
+    scored++;
 
     if (!res.confluence.triggered || !res.ltfTrigger) {
       const reasons = [...(res.institutionalRejectionReasons ?? [])];
