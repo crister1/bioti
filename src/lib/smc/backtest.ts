@@ -446,7 +446,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
-  type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
+  type Position = Setup & { fillIdx: number; tp1Touched: boolean; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
   const positions: Position[] = [];
   const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"], resolvedTs: number) => {
@@ -487,7 +487,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const closestMissMetrics = resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice);
     const trade: BacktestTrade = {
       ts: candles[p.fillIdx].ts, resolvedTs: candles[exitIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
-      tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1: p.tp1, tp: p.tp, exit, outcome: exitReason === "BE" ? "BREAKEVEN" : r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
       reward: p.bestFavorablePrice,
@@ -550,7 +550,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       // Track the full favorable excursion on every post-fill candle, including the exit candle.
       if (p.direction === "LONG") p.bestFavorablePrice = Math.max(p.bestFavorablePrice, candle.high);
       else p.bestFavorablePrice = Math.min(p.bestFavorablePrice, candle.low);
-      const result = evaluatePositionCandle(candle, p.direction, p.activeSl, p.tp1, p.tp, fastTF);
+      // Breakeven is a tracking milestone only: keep the original SL active in this counterfactual replay.
+      const result = evaluatePositionCandle(candle, p.direction, p.sl, p.tp1, p.tp, fastTF);
       if (result) {
         p.tp1Touched = p.tp1Touched || result.tp1Touched;
         const resolvedReason = result.exitReason === "SL" && p.breakevenMoved ? "BE" : result.exitReason;
@@ -562,7 +563,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         // Arm after this candle closes; the moved stop becomes actionable from the next candle.
         if (!p.breakevenMoved && !p.tp1Touched &&
             shouldMoveStopToBreakeven(candle, p.direction, p.entry, p.risk, p.tp1)) {
-          p.activeSl = p.entry;
+          // Mark +1R breakeven activation without replacing the original SL.
           p.breakevenMoved = true;
         }
       }
@@ -588,7 +589,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       }
       if (decision === "FILLED") {
         pending.splice(pIdx, 1);
-        const position: Position = { ...p, fillIdx: i, tp1Touched: false, activeSl: p.sl, breakevenMoved: false, bestFavorablePrice: p.entry };
+        const position: Position = { ...p, fillIdx: i, tp1Touched: false, breakevenMoved: false, bestFavorablePrice: p.entry };
         // On the fill candle only the stop is actionable; target order is unknowable from OHLC.
         const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
         if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
@@ -743,7 +744,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     }
     if (firstDecision === "FILLED") {
       const position: Position = {
-        ...setup, fillIdx: i, tp1Touched: false, activeSl: setup.sl,
+        ...setup, fillIdx: i, tp1Touched: false,
         breakevenMoved: false, bestFavorablePrice: setup.entry,
       };
       const stoppedOnFill = setup.direction === "LONG" ? candle.low <= setup.sl : candle.high >= setup.sl;
