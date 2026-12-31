@@ -839,21 +839,17 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     rr: risk > 0 && Number.isFinite(tp2) ? Math.abs(tp2 - entryB) / risk : 0,
   };
 
-  const failureReasons: string[] = [];
-  if (!stopGeometryValid) failureReasons.push(direction === "LONG"
-    ? "Invalid LONG stop geometry: SL must be below the primary OB low and swept protected liquidity."
-    : "Invalid SHORT stop geometry: SL must be above the primary OB high and swept protected liquidity.");
-  if (!checklist[0].passed) failureReasons.push(`${matrix.htf} is ranging — the whales haven't picked a side. We wait.`);
-  if (!checklist[1].passed) failureReasons.push("The whales haven't raided the honey pot yet. We are staying in the boat.");
-  if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
-  if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
-  else if (!fibValid) failureReasons.push(direction === "LONG"
-    ? "Invalid LONG Fib positioning: execution OB mean entry must be in the HTF discount zone"
-    : "Invalid SHORT Fib positioning: execution OB mean entry must be in the HTF premium zone");
-  if (!volumeOK) failureReasons.push("Volume below average");
-  if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
+  // Setup 3 diagnostics are sourced exclusively from the institutional state engine.
+  // Discontinued POI/CHoCH/CRT/Fib paths may enrich presentation, but cannot veto,
+  // authorize, or contradict the institutional execution result.
+  const failureReasons: string[] = [...institutional.reasons];
+  if (!stopGeometryValid && !failureReasons.some(r => r.includes("stop"))) {
+    failureReasons.push(direction === "LONG"
+      ? "Invalid LONG stop geometry: SL must be below the primary OB low and swept protected liquidity."
+      : "Invalid SHORT stop geometry: SL must be above the primary OB high and swept protected liquidity.");
+  }
 
-  const criticalFilterFailed = failureReasons.length > 0 && !confluence.triggered;
+  const criticalFilterFailed = !institutional.authorized;
 
   return {
     symbol,
@@ -889,7 +885,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: institutional.authorized && institutional.ltfConfirmed ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
@@ -905,7 +901,13 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
     ltfTrigger,
-    scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
+    scob: {
+      phase: institutional.ltfConfirmation === "SCOB" ? "TRIGGERED" : "NONE",
+      reason: institutional.ltfConfirmation === "SCOB" ? "Confirmed by the institutional state engine" : "No institutional SCOB confirmation",
+      entry: institutional.ltfConfirmation === "SCOB" ? entryB : undefined,
+      anchor: institutional.ltfConfirmation === "SCOB" ? stopLoss : undefined,
+      candle1Ts: institutional.ltfConfirmation === "SCOB" ? institutional.obTs ?? undefined : undefined,
+    },
     protectedLow: levels.protectedLow?.price,
     protectedHigh: levels.protectedHigh?.price,
     spread,
