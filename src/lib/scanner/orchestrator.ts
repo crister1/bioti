@@ -17,6 +17,16 @@ import { getOhlcvDiagnostics, recordScannerCacheHit, recordScannerCoalescedReque
 
 export const CORE_SMC_MIN = 35;
 export const WIN_RATE_MIN = 70;
+
+/** A cached or persisted setup is not trusted without explicit Core SMC authorization. */
+export function isValidatedSetup(setup: Pick<ValidatedSetup, "score" | "winRate" | "coreSMCValid">): boolean {
+  return setup.coreSMCValid === true
+    && Number.isFinite(setup.score)
+    && setup.score >= CORE_SMC_MIN
+    && Number.isFinite(setup.winRate)
+    && setup.winRate >= WIN_RATE_MIN;
+}
+
 export const BATCH_SIZE = 100;
 export const DEFAULT_CONCURRENCY = 10;
 export const SCAN_PAIR_COMPLETION_GAP_MS = 500;
@@ -44,6 +54,8 @@ export interface ValidatedSetup {
   direction: string;
   score: number;
   winRate: number;
+  /** Explicit proof that the independent Core SMC 35/35 gate passed. */
+  coreSMCValid?: boolean;
   entry: number;
   stopLoss: number;
   tp1: number;
@@ -329,7 +341,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
             ? await withTimeout(opts.shared.read(cacheKey), SHARED_CACHE_READ_TIMEOUT_MS, `Shared scan cache read for ${asset.symbol}/${matrix.name}`).catch(() => null)
             : null;
           if (hit) {
-            if (hit.found && hit.setup) {
+            if (hit.found && hit.setup && isValidatedSetup(hit.setup)) {
               metrics.setupsEmitted++;
               if (metrics.timeToFirstSetup == null) metrics.timeToFirstSetup = Date.now() - metrics.startedAt;
               push({ type: "setup", metrics: snapshot(), setup: hit.setup });
@@ -472,6 +484,7 @@ export async function* scanUniverse(opts: ScanOptions): AsyncGenerator<ScanEvent
           direction: analysis.direction,
           score: analysis.confluence.total,
           winRate,
+          coreSMCValid: analysis.confluence.triggered,
           entry: analysis.entryConservative,
           stopLoss: analysis.stopLoss,
           tp1: analysis.tp1,
