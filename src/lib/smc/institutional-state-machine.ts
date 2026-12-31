@@ -117,8 +117,8 @@ export function findFirstConfirmedBreakIndex(
   breakPrice: number,
   protectedPrice: number,
   direction: Direction,
-  suffixMinClose: number[],
-  suffixMaxClose: number[],
+  suffixMinLow: number[],
+  suffixMaxHigh: number[],
 ): number {
   // A 2-right pivot is only confirmed after candidateIndex + 2 closes.
   // The first candle that can confirm BOS without same-bar ordering ambiguity is +3.
@@ -129,8 +129,8 @@ export function findFirstConfirmedBreakIndex(
     const closedBreak = direction === "LONG" ? close > breakPrice : close < breakPrice;
     if (!closedBreak) continue;
     const laterInvalidated = direction === "LONG"
-      ? suffixMinClose[j + 1] < protectedPrice
-      : suffixMaxClose[j + 1] > protectedPrice;
+      ? suffixMinLow[j + 1] < protectedPrice
+      : suffixMaxHigh[j + 1] > protectedPrice;
     return laterInvalidated ? -1 : j;
   }
   return -1;
@@ -366,7 +366,7 @@ export function evaluateInstitutionalEngine(
 
     const firstBreakIndex = findFirstConfirmedBreakIndex(
       htf, candidate.index, breakPivot.price, candidate.price, direction,
-      suffixMinClose, suffixMaxClose,
+      suffixMinLow, suffixMaxHigh,
     );
     if (firstBreakIndex < 0) continue;
 
