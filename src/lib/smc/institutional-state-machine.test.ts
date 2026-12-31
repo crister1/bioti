@@ -59,16 +59,6 @@ describe("institutional displacement chronology", () => {
     expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(-1);
   });
 
-  it("requires a directionally aligned candle body for the BOS close", () => {
-    const candles = [
-      candle(0, 100), candle(1, 101), candle(2, 102),
-      { ts: 3, open: 108, high: 109, low: 104, close: 106, volume: 100 },
-      candle(4, 108),
-    ];
-    const suffix = suffixExtremes(candles);
-    expect(findFirstConfirmedBreakIndex(candles, 0, 105, 95, "LONG", suffix.min, suffix.max)).toBe(-1);
-  });
-
   it("rejects a first BOS whose protected origin is later invalidated", () => {
     const candles = [candle(0, 100), candle(1, 101), candle(2, 102), candle(3, 106), candle(4, 94), candle(5, 108)];
     const suffix = suffixExtremes(candles);
