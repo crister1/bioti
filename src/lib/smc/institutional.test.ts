@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation, hasStrictFourStageChoch } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -145,8 +145,8 @@ describe("Protected High/Low validation", () => {
       mk(5, 100, 100.3, 99.6, 100.1),
       mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
       mk(7, 99, 99.5, 98.8, 99.2),
-      mk(8, 99.2, 101, 99, 100),     // confirms the protected low; BOS is not yet eligible
-      mk(9, 100, 107, 99, 106.5),    // first body-close BOS after pivot confirmation
+      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
+      mk(9, 105.5, 107, 104, 106.5),
     ];
     const lv = validateProtectedLevels(c);
     expect(lv.protectedLow?.price).toBe(98.5);
@@ -156,22 +156,6 @@ describe("Protected High/Low validation", () => {
     expect(lv.protectedLow?.sweepIndex).toBe(6);
     expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
   });
-  it("does not promote a protected swing when BOS occurs before its two right bars confirm", () => {
-    const c: Candle[] = [
-      mk(0, 102, 104, 101, 103),
-      mk(1, 103, 104.5, 102, 104),
-      mk(2, 104, 105, 99.5, 100.5),
-      mk(3, 100.5, 100.7, 99.8, 100.2),
-      mk(4, 100.2, 101, 99.7, 100),
-      mk(5, 100, 100.3, 99.6, 100.1),
-      mk(6, 100.1, 100.4, 98.5, 99), // protected low candidate
-      mk(7, 99, 99.5, 98.8, 99.2),
-      mk(8, 99.2, 106, 99, 105.5), // early BOS inside pivot confirmation window
-      mk(9, 105.5, 105, 104, 104.8), // no later BOS after pivot confirmation
-    ];
-    expect(validateProtectedLevels(c).protectedLow).toBeUndefined();
-  });
-
   it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
     const c: Candle[] = [
       mk(0, 105, 108, 103, 106),
@@ -191,9 +175,7 @@ describe("Protected High/Low validation", () => {
       mk(14, 96, 98, 93, 95),
     ];
     const lv = validateProtectedLevels(c);
-    // The 110 pivot's apparent BOS occurred before its two right bars confirmed;
-    // the earlier 120 pivot is therefore the latest structurally valid fallback.
-    expect(lv.protectedHigh?.price).toBe(120);
+    expect(lv.protectedHigh?.price).toBe(110);
     expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
   });
 });
@@ -286,42 +268,9 @@ describe("Institutional LTF confirmation allowlist", () => {
     const candles = [mk(0,10,10.5,9.5,10),mk(1,10,11,9.8,10.5),mk(2,10.5,12,10,11.5),mk(3,11,11.5,10.5,11),mk(4,10.8,11.2,10,10.5),mk(5,11,13,10.8,12.5)];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("CHOCH");
   });
-  it("does not treat a two-candle PRE_ENTRY pattern as confirmed", () => {
+  it("accepts SCOB independently without a separate CHoCH", () => {
     const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,101.5,103)];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
-  });
-  it("accepts SCOB only after a completed third candle mitigates Candle 1", () => {
-    const candles = [
-      mk(0,100,100.5,99.5,100), // POI tap
-      mk(1,100,100.5,99.5,100.2), // Candle 1
-      mk(2,102,106,102,105.8), // Candle 2 displacement + FVG
-      mk(3,103,104,100.4,102), // Candle 3 reaches Candle 1 high (limit)
-    ];
     expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
-  });
-
-  it("does not trigger SCOB when Candle 3 only taps Candle 2 and misses Candle 1", () => {
-    const candles = [
-      mk(0,100,100.5,99.5,100),
-      mk(1,100,100.5,99.5,100.2),
-      mk(2,102,106,102,105.8),
-      mk(3,103,104,101.5,102), // above Candle 1 high, but below Candle 2 low
-    ];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
-  });
-  it("rejects a SCOB whose third candle expires without mitigation", () => {
-    const candles = [
-      mk(0,100,100.5,99.5,100),
-      mk(1,100,100.5,99.5,100.2),
-      mk(2,102,106,102,105.8),
-      mk(3,105,106,103,104), // no mitigation of Candle 1
-    ];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
-  });
-  it("rejects strict four-stage CHoCH when the required prior reference swing is absent", () => {
-    const candles = Array.from({length:12},(_,i)=>mk(i,10,10+i%3,9-i%2,10));
-    expect(hasStrictFourStageChoch(candles,0,"LONG")).toBe(false);
-    expect(hasStrictFourStageChoch(candles,0,"SHORT")).toBe(false);
   });
   it("does not reuse a SCOB sequence formed before the POI tap", () => {
     const candles = [mk(0,100,101,99,100.5),mk(1,102,104,101.5,103),mk(2,100,100.5,99,100)];

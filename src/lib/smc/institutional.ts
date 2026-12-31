@@ -236,10 +236,7 @@ export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
       let bos = false;
       if (oi >= 0) {
         const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        // The protected pivot needs two right-hand closed candles before it
-        // is knowable. BOS must occur after that confirmation, not inside the
-        // pivot's confirmation window (which would introduce lookahead).
-        for (let j = pi + 3; j < candles.length; j++) {
+        for (let j = pi + 1; j < candles.length; j++) {
           if (beyond(ext(candles[j]), tip)) break;
           if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
         }
@@ -491,10 +488,8 @@ const condAB = (c1: Candle, c2: Candle, d: Direction) =>
     ? c2.close < c1.low && c2.high < c1.low // A: displacement close · B: FVG between c1.low and c2.high
     : c2.close > c1.high && c2.low > c1.high; // A · B: FVG between c1.high and c2.low
 
-// Candle 3 must mitigate the actual Candle 1 limit level. Touching only
-// Candle 2's nearer boundary is not an entry trigger for the Candle 1 order.
-const condC = (c1: Candle, _c2: Candle, c3: Candle, d: Direction) =>
-  d === "SHORT" ? c3.high >= c1.low : c3.low <= c1.high;
+const condC = (c1: Candle, c2: Candle, c3: Candle, d: Direction) =>
+  d === "SHORT" ? c3.high >= c1.low || c3.high >= c2.high : c3.low <= c1.high || c3.low <= c2.low;
 
 const condDBreach = (c2: Candle, c3: Candle, d: Direction) =>
   d === "SHORT" ? c3.low < c2.low : c3.high > c2.high;

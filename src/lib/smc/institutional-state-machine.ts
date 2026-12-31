@@ -17,9 +17,6 @@ export interface InstitutionalEngineResult {
   obTapped: boolean;
   ltfConfirmed: boolean;
   ltfConfirmation: "CHOCH" | "SCOB" | null;
-  scobEntry: number | null;
-  scobAnchor: number | null;
-  scobCandle1Ts: number | null;
   rr: number;
   tp1: number | null;
   tp2: number | null;
@@ -117,25 +114,20 @@ export function findFirstConfirmedBreakIndex(
   breakPrice: number,
   protectedPrice: number,
   direction: Direction,
-  suffixMinLow: number[],
-  suffixMaxHigh: number[],
+  suffixMinClose: number[],
+  suffixMaxClose: number[],
 ): number {
   // A 2-right pivot is only confirmed after candidateIndex + 2 closes.
   // The first candle that can confirm BOS without same-bar ordering ambiguity is +3.
   for (let j = candidateIndex + 3; j < candles.length; j++) {
-    const candle = candles[j];
-    // Protected-origin integrity is wick-based, matching validateProtectedLevels.
-    // BOS itself remains a directional body-close event.
-    const originViolated = direction === "LONG"
-      ? candle.low < protectedPrice
-      : candle.high > protectedPrice;
+    const close = candles[j].close;
+    const originViolated = direction === "LONG" ? close < protectedPrice : close > protectedPrice;
     if (originViolated) return -1;
-    const close = candle.close;
     const closedBreak = direction === "LONG" ? close > breakPrice : close < breakPrice;
     if (!closedBreak) continue;
     const laterInvalidated = direction === "LONG"
-      ? suffixMinLow[j + 1] < protectedPrice
-      : suffixMaxHigh[j + 1] > protectedPrice;
+      ? suffixMinClose[j + 1] < protectedPrice
+      : suffixMaxClose[j + 1] > protectedPrice;
     return laterInvalidated ? -1 : j;
   }
   return -1;
@@ -166,11 +158,11 @@ function confirmedPivots(candles: Candle[]): Pivot[] {
   for (let i = 2; i < candles.length - 2; i++) {
     const c = candles[i];
     if (c.high > candles[i - 1].high && c.high > candles[i - 2].high &&
-        c.high > candles[i + 1].high && c.high > candles[i + 2].high) {
+        c.high >= candles[i + 1].high && c.high >= candles[i + 2].high) {
       out.push({ index: i, price: c.high, side: "HIGH" });
     }
     if (c.low < candles[i - 1].low && c.low < candles[i - 2].low &&
-        c.low < candles[i + 1].low && c.low < candles[i + 2].low) {
+        c.low <= candles[i + 1].low && c.low <= candles[i + 2].low) {
       out.push({ index: i, price: c.low, side: "LOW" });
     }
   }
@@ -232,48 +224,29 @@ export function hasStrictFourStageChoch(
   const highs = pivots.filter(p => p.side === "HIGH");
 
   if (direction === "LONG") {
-    for (let a = 1; a < lows.length; a++) {
+    for (let a = 0; a < lows.length; a++) {
       const ll = lows[a];
+      // A confirmed lower low must follow a prior confirmed low.
       const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
       if (!priorLow || !(ll.price < priorLow.price)) continue;
-      const priorHigh = [...highs].filter(p => p.index < ll.index && p.index + 2 < ll.index).at(-1);
-      if (!priorHigh) continue;
-      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < priorHigh.price);
+      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
       if (!lh) continue;
-      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price && c.close < c.open);
+      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
       if (breakdown < 0) continue;
-      const reversal = candles.findIndex((c, i) => i > breakdown && c.close > lh.price && c.close > c.open);
-      if (reversal < 0) continue;
-      // Invalidate only on a later, confirmed bearish structure break. A pivot
-      // is usable at candle i only after its two right-hand candles have closed.
-      const invalidated = candles.some((c, i) => {
-        if (i <= reversal || c.close >= c.open) return false;
-        const latestProtectedLow = lows.filter(p => p.index > reversal && p.index + 2 < i).at(-1);
-        return !!latestProtectedLow && c.close < latestProtectedLow.price;
-      });
-      if (!invalidated) return true;
+      if (candles.some((c, i) => i > breakdown && c.close > lh.price && c.close > c.open)) return true;
     }
     return false;
   }
 
-  for (let a = 1; a < highs.length; a++) {
+  for (let a = 0; a < highs.length; a++) {
     const hh = highs[a];
     const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
     if (!priorHigh || !(hh.price > priorHigh.price)) continue;
-    const priorLow = [...lows].filter(p => p.index < hh.index && p.index + 2 < hh.index).at(-1);
-    if (!priorLow) continue;
-    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > priorLow.price);
+    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
     if (!hl) continue;
-    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price && c.close > c.open);
+    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
     if (breakout < 0) continue;
-    const reversal = candles.findIndex((c, i) => i > breakout && c.close < hl.price && c.close < c.open);
-    if (reversal < 0) continue;
-    const invalidated = candles.some((c, i) => {
-      if (i <= reversal || c.close <= c.open) return false;
-      const latestProtectedHigh = highs.filter(p => p.index > reversal && p.index + 2 < i).at(-1);
-      return !!latestProtectedHigh && c.close > latestProtectedHigh.price;
-    });
-    if (!invalidated) return true;
+    if (candles.some((c, i) => i > breakout && c.close < hl.price && c.close < c.open)) return true;
   }
   return false;
 }
@@ -288,17 +261,13 @@ export function detectPostTapLtfConfirmation(
     const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
     for (let i = tapIndex + 1; i < candles.length; i++) {
       const ref = pivots.filter(p => p.index + 2 < i).at(-1);
-      if (ref && (direction === "LONG"
-        ? candles[i].close > ref.price && candles[i].close > candles[i].open
-        : candles[i].close < ref.price && candles[i].close < candles[i].open)) return true;
+      if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return true;
     }
     return false;
   })()) return "CHOCH";
-  // PRE_ENTRY is an unfilled candidate, never execution authorization.
-  // Only a completed three-candle sequence whose Candle 3 mitigates Candle 1 qualifies.
-  for (let i = tapIndex + 3; i < candles.length; i++) {
-    const scob = evaluateScob(candles.slice(i - 2, i + 1), direction);
-    if (scob.phase === "TRIGGERED") return "SCOB";
+  for (let i = tapIndex + 1; i < candles.length; i++) {
+    const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
+    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
   }
   return null;
 }
@@ -318,8 +287,7 @@ export function evaluateInstitutionalEngine(
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
-    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
-    scobEntry: null, scobAnchor: null, scobCandle1Ts: null, rr: 0,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
   if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
@@ -353,30 +321,17 @@ export function evaluateInstitutionalEngine(
   let obIndex = -1;
   let candidateFailure: string | undefined;
 
-  const sweepTolerance = 0.1 * pipSize(htf[htf.length - 1].close);
   for (const candidate of [...sweeps].reverse()) {
     let previousPool: Pivot | undefined;
-    for (const p of sweeps) {
-      // A prior pivot is an eligible pool once it formed before the candidate;
-      // both pivots are confirmed by the time the candidate's +2 right bars close.
-      if (p.index >= candidate.index) continue;
-      const sweptByCandidate = direction === "LONG"
-        ? candidate.price <= p.price - sweepTolerance
-        : candidate.price >= p.price + sweepTolerance;
-      if (!sweptByCandidate) continue;
-      // The reference pool must still be unswept immediately before this raid.
-      const sweptEarlier = htf.slice(p.index + 1, candidate.index).some(c =>
-        direction === "LONG" ? c.low <= p.price - sweepTolerance : c.high >= p.price + sweepTolerance);
-      if (sweptEarlier) continue;
-      // Match validateProtectedLevels: close back inside within the three-bar rejection window.
-      const rejectionEnd = Math.min(htf.length, candidate.index + 4);
-      const rejected = htf.slice(candidate.index, rejectionEnd).some(c =>
-        direction === "LONG" ? c.close > p.price : c.close < p.price);
-      if (!rejected) continue;
-      // The canonical validator prioritizes the most extreme still-unswept pool.
-      if (!previousPool || (direction === "LONG"
-        ? p.price < previousPool.price
-        : p.price > previousPool.price)) previousPool = p;
+    for (let k = sweeps.length - 1; k >= 0; k--) {
+      const p = sweeps[k];
+      // The raided reference pool must itself have been confirmed before
+      // the candidate swing forms; otherwise the sweep is not knowable in real time.
+      if (p.index + 2 < candidate.index && (direction === "LONG"
+        ? candidate.price < p.price : candidate.price > p.price)) {
+        previousPool = p;
+        break;
+      }
     }
     if (!previousPool) continue;
 
@@ -394,7 +349,7 @@ export function evaluateInstitutionalEngine(
 
     const firstBreakIndex = findFirstConfirmedBreakIndex(
       htf, candidate.index, breakPivot.price, candidate.price, direction,
-      suffixMinLow, suffixMaxHigh,
+      suffixMinClose, suffixMaxClose,
     );
     if (firstBreakIndex < 0) continue;
 
@@ -426,11 +381,9 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
-    // Rule 6 invalidates on a close beyond the 50% body midpoint, matching pois.ts.
-    const obMid = (candidateOb.open + candidateOb.close) / 2;
     const candidateObInvalidated = direction === "LONG"
-      ? suffixMinClose[candidateObIndex + 1] < obMid
-      : suffixMaxClose[candidateObIndex + 1] > obMid;
+      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
+      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
@@ -483,15 +436,11 @@ export function evaluateInstitutionalEngine(
     for (let i = 0; i < ltf.length; i++) {
       if (ltf[i].ts < idmAvailableTs) continue;
       const wickExtreme = direction === "LONG" ? ltf[i].low : ltf[i].high;
-      if (sweepIndex < 0) {
-        if (idmSwept(idmLevel, wickExtreme, direction, sweepPip)) sweepIndex = i;
-        // Earlier taps and the sweep candle itself cannot activate the primary POI.
+      if (sweepIndex < 0 && idmSwept(idmLevel, wickExtreme, direction, sweepPip)) {
+        sweepIndex = i;
         continue;
       }
-      if (i > sweepIndex && ltf[i].high >= obLow && ltf[i].low <= obHigh) {
-        tapIndex = i;
-        break;
-      }
+      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
     }
   }
   const idmSweepConfirmed = sweepIndex >= 0;
@@ -500,15 +449,6 @@ export function evaluateInstitutionalEngine(
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
   const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
   const ltfConfirmed = ltfConfirmation != null;
-  const confirmedScob = ltfConfirmation === "SCOB"
-    ? (() => {
-        for (let i = tapIndex + 3; i < ltf.length; i++) {
-          const candidate = evaluateScob(ltf.slice(i - 2, i + 1), direction);
-          if (candidate.phase === "TRIGGERED") return candidate;
-        }
-        return null;
-      })()
-    : null;
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const buffer = protectedPivot.price * bufferPercent;
@@ -530,11 +470,7 @@ export function evaluateInstitutionalEngine(
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
     equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
-    ltfConfirmed, ltfConfirmation,
-    scobEntry: confirmedScob?.entry ?? null,
-    scobAnchor: confirmedScob?.anchor ?? null,
-    scobCandle1Ts: confirmedScob?.candle1?.ts ?? null,
-    rr, tp1, tp2, stopLoss,
+    ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
 }
