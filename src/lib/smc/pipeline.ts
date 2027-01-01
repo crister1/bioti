@@ -580,8 +580,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           };
         })()
       : null;
-  const executionObValid = executionPoi?.status === "VALID_PROTECTED";
-  const entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
+  let executionObValid = executionPoi?.status === "VALID_PROTECTED";
+  let entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
   let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
@@ -606,12 +606,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     institutionalPdRange.high > institutionalPdRange.low &&
     institutionalPdRange.equilibrium >= institutionalPdRange.low &&
     institutionalPdRange.equilibrium <= institutionalPdRange.high;
-  // Setup 3 uses the directional edge of its qualified primary HTF OB:
-  // LONG enters at OB High; SHORT enters at OB Low.
-  // Legacy execution-OB calculations remain supplementary diagnostics only.
-  if (institutional.obHigh != null && institutional.obLow != null) {
-    entryB = direction === "LONG" ? institutional.obHigh : institutional.obLow;
-  }
+  // The institutional engine's post-tap LTF Execution OB is the sole executable
+  // entry source. The Primary HTF OB remains the parent POI and is never used as
+  // a fallback entry when the mandatory-FVG execution candidate is unavailable.
+  executionObValid = institutional.executionEntry != null &&
+    institutional.executionObHigh != null && institutional.executionObLow != null &&
+    institutional.executionFvgHigh != null && institutional.executionFvgLow != null;
+  entryB = institutional.executionEntry ?? Number.NaN;
+  entryA = institutional.executionFvgHigh != null && institutional.executionFvgLow != null
+    ? (institutional.executionFvgHigh + institutional.executionFvgLow) / 2
+    : Number.NaN;
   const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
   // The institutional engine is the single authority for setup confirmation. The
   // legacy setup1/setup2 POI path can be unset even after the state machine has
@@ -714,11 +718,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "choch",
-      label: `CHoCH / 3-Bar SCOB (LTF @ ${poiOrigin} POI · ${mode})`,
+      label: `LTF CHoCH + Mandatory FVG (${mode})`,
       passed: checklistLifecycle.ltfConfirmed,
       detail: checklistLifecycle.ltfConfirmed
-        ? `Institutional ${institutional.ltfConfirmation ?? "LTF"} confirmation followed the IDM sweep and primary OB tap.`
-        : institutional.reasons.find(r => r.includes("LTF")) ?? "Waiting for post-IDM-sweep primary OB tap and LTF confirmation",
+        ? `Confirmed post-tap CHoCH, displacement-linked FVG and fresh LTF Execution OB · proximal entry ${institutional.executionEntry}.`
+        : institutional.reasons.find(r => r.includes("CHoCH") || r.includes("Execution OB")) ?? "Waiting for post-IDM-sweep Primary OB tap, CHoCH displacement and mandatory FVG",
     },
     {
       key: "loading_zone",
@@ -848,8 +852,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   if (!checklist[2].passed) failureReasons.push("CHoCH did not break the pre-raid level");
   if (!executionObValid) failureReasons.push("No distinct confirmed LTF execution Order Block formed after the primary POI tap");
   else if (!fibValid) failureReasons.push(direction === "LONG"
-    ? "Invalid LONG Fib positioning: execution OB mean entry must be in the HTF discount zone"
-    : "Invalid SHORT Fib positioning: execution OB mean entry must be in the HTF premium zone");
+    ? "Invalid LONG Fib positioning: proximal LTF execution OB entry must be in the HTF discount zone"
+    : "Invalid SHORT Fib positioning: proximal LTF execution OB entry must be in the HTF premium zone");
   if (!volumeOK) failureReasons.push("Volume below average");
   if (unsweptBeyond.length > 0) failureReasons.push(`${unsweptBeyond.length} un-swept pool(s) beyond SL — manage risk if hit after entry`);
 
@@ -894,6 +898,12 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     poi,
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
       ? { high: institutional.obHigh, low: institutional.obLow, mid: (institutional.obHigh + institutional.obLow) / 2, direction, ts: institutional.obTs }
+      : null,
+    institutionalExecutionOb: institutional.executionObHigh != null && institutional.executionObLow != null && institutional.executionObTs != null
+      ? { high: institutional.executionObHigh, low: institutional.executionObLow, mid: (institutional.executionObHigh + institutional.executionObLow) / 2, direction, ts: institutional.executionObTs }
+      : null,
+    institutionalExecutionFvg: institutional.executionFvgHigh != null && institutional.executionFvgLow != null && institutional.executionFvgTs != null
+      ? { high: institutional.executionFvgHigh, low: institutional.executionFvgLow, mid: (institutional.executionFvgHigh + institutional.executionFvgLow) / 2, direction, ts: institutional.executionFvgTs }
       : null,
     poiTrack,
     htfPdQualified,
