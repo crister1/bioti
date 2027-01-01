@@ -7,6 +7,26 @@ import { detectSMCZones } from "./zones";
 /** Minimum external-liquidity reward relative to structural stop risk. */
 export const MIN_INSTITUTIONAL_RR = 1;
 
+export interface InstitutionalStageStatus {
+  idmCandidateFound: boolean;
+  idmSweepFound: boolean;
+  primaryObTapFound: boolean;
+  chochEvaluated: boolean;
+  chochConfirmed: boolean;
+  executionObFound: boolean;
+}
+
+/** Return only the earliest unmet stage so downstream diagnostics never count stages that were not reached. */
+export function firstInstitutionalStageRejection(status: InstitutionalStageStatus): string | null {
+  if (!status.idmCandidateFound) return "No qualifying IDM candidate was found after the Primary OB formed.";
+  if (!status.idmSweepFound) return "The confirmed IDM has not been swept.";
+  if (!status.primaryObTapFound) return "The Primary OB has not been tapped after the IDM sweep.";
+  if (!status.chochEvaluated) return "Post-tap CHoCH evaluation was not reached despite a recorded Primary OB tap.";
+  if (!status.chochConfirmed) return "No confirmed post-tap LTF CHoCH.";
+  if (!status.executionObFound) return "No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.";
+  return null;
+}
+
 export interface InstitutionalEngineResult {
   validStructure: boolean;
   protectedLevel: number | null;
@@ -825,11 +845,16 @@ export function evaluateInstitutionalEngine(
   const stopLoss = activeStopLoss;
   const tp1 = activeEntry == null ? null : activeEntry + (tp2 - activeEntry) * 0.5;
   const reasons: string[] = [];
+  const stageRejection = firstInstitutionalStageRejection({
+    idmCandidateFound: idmLevel != null,
+    idmSweepFound: idmSweepConfirmed,
+    primaryObTapFound: obTapped,
+    chochEvaluated: obTapped,
+    chochConfirmed: chochIndex >= 0,
+    executionObFound: executionOb != null,
+  });
+  if (stageRejection) reasons.push(stageRejection);
   if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
-  if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the Primary OB tap.");
-  if (!obTapped) reasons.push("The Primary OB has not been tapped after the IDM sweep.");
-  if (chochIndex < 0) reasons.push("No confirmed post-tap LTF CHoCH.");
-  else if (!executionOb) reasons.push("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
   if (executionRisk.stopFailure) {
     const stopFailureReasons: Record<ProtectedStopLossFailure, string> = {
       MISSING_OR_NONFINITE_STOP_INPUT: "LTF execution stop unavailable: qualifying sweep or execution-OB anchor is missing or non-finite.",
