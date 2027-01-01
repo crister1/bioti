@@ -283,9 +283,17 @@ describe("causally anchored LTF execution OB", () => {
     expect(selectLtfExecutionOb(bullishDisplacement(), 9, 10, "LONG")).toBeNull();
   });
 
-  it("rejects an execution OB mitigated after its FVG but before evaluation", () => {
+  it("keeps an execution OB eligible when a post-FVG wick touch can fill its proximal limit", () => {
     const candles = bullishDisplacement();
     candles.push({ ts: 13, open: 100, high: 101, low: 98, close: 100, volume: 100 });
+    const selected = selectLtfExecutionOb(candles, 6, 10, "LONG");
+    expect(selected).not.toBeNull();
+    expect(selected?.obHigh).toBe(99.4);
+  });
+
+  it("rejects an execution OB invalidated by a later body close beyond its distal boundary", () => {
+    const candles = bullishDisplacement();
+    candles.push({ ts: 13, open: 94, high: 96, low: 92, close: 94, volume: 100 });
     expect(selectLtfExecutionOb(candles, 6, 10, "LONG")).toBeNull();
   });
 });
