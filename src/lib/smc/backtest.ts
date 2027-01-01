@@ -189,7 +189,7 @@ export interface BacktestNoFillReport {
   closestMissDistanceR: number | null;
   /** Whether the closest approach came from the expected retracement side. */
   closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
-  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "END_OF_DATA";
+  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "EXECUTION_OB_INVALIDATED" | "END_OF_DATA";
   /** Timestamp of the candle that conclusively invalidated the pending order. */
   noFillResolvedTs?: number;
 }
@@ -327,19 +327,23 @@ export interface ResolvedExecution {
   tp1Touched: boolean;
 }
 
-export type PendingOrderDecision = "PENDING" | "FILLED" | "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY";
+export type PendingOrderDecision = "PENDING" | "FILLED" | "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "EXECUTION_OB_INVALIDATED";
 
 /**
- * A pending OB limit remains live until entry is traded or invalidated by the original SL
- * or TP2. TP1 is informational only before fill and never cancels a pending order.
+ * A pending limit remains live until entry is traded or invalidated by the execution
+ * OB's distal close, original SL, or TP2. TP1 never cancels a pending order.
  */
 export function evaluatePendingOrderCandle(
   candle: Candle, direction: "LONG" | "SHORT", entry: number, sl: number,
   _tp1: number, tp2: number, _fastTF: boolean,
+  executionObHigh?: number, executionObLow?: number,
 ): PendingOrderDecision {
   // Entry has priority when the same OHLC candle spans entry and an invalidation level:
   // once the limit is touched, the order is considered filled and post-fill SL logic applies.
   if (candle.low <= entry && candle.high >= entry) return "FILLED";
+  const executionObInvalidated = Number.isFinite(executionObHigh) && Number.isFinite(executionObLow) &&
+    (direction === "LONG" ? candle.close < executionObLow! : candle.close > executionObHigh!);
+  if (executionObInvalidated) return "EXECUTION_OB_INVALIDATED";
   const slPrint = direction === "LONG" ? candle.low <= sl : candle.high >= sl;
   if (slPrint) return "SL_BEFORE_ENTRY";
   const tp2Print = direction === "LONG" ? candle.high >= tp2 : candle.low <= tp2;
@@ -443,6 +447,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     htfProtectedLevel: number | null; htfExternalBoundary: number | null; htfEquilibrium: number | null;
     extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiTs: number; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
+    executionObHigh: number; executionObLow: number;
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
   };
@@ -568,11 +573,11 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       }
     }
 
-    // Existing pending orders remain live until filled, SL-before-entry, or TP2-before-entry.
+    // Existing pending orders remain live until filled, SL/TP2-before-entry, or execution-OB close invalidation.
     for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
-      const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF);
+      const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF, p.executionObHigh, p.executionObLow);
       // Record the nearest edge of every candle that did not touch the OB mean,
       // including the candle that invalidates the pending order.
       if (decision !== "FILLED") {
@@ -593,11 +598,11 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
         if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
         else positions.push(position);
-      } else if (decision === "SL_BEFORE_ENTRY" || decision === "TP2_BEFORE_ENTRY") {
+      } else if (decision === "SL_BEFORE_ENTRY" || decision === "TP2_BEFORE_ENTRY" || decision === "EXECUTION_OB_INVALIDATED") {
         pending.splice(pIdx, 1);
         noFill++;
         if (decision === "SL_BEFORE_ENTRY") slBeforeEntry++;
-        else tp2BeforeEntry++;
+        else if (decision === "TP2_BEFORE_ENTRY") tp2BeforeEntry++;
         recordNoFill(p, decision, candle.ts);
       }
     }
@@ -747,6 +752,8 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiTs: primaryOb.ts, poiHigh: primaryOb.high, poiLow: primaryOb.low,
       ltfConfirmation,
+      executionObHigh: executionOb.high,
+      executionObLow: executionOb.low,
       confluenceScore: res.confluence.total,
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
@@ -755,7 +762,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     // Every setup accepted by Core SMC proceeds through the normal fill/outcome rules.
     // The signal is calculated from candles ending at i-1, so this order becomes active
     // at candle i. Evaluate that first eligible candle now instead of skipping it until i+1.
-    const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF);
+    const firstDecision = evaluatePendingOrderCandle(candle, setup.direction, setup.entry, setup.sl, setup.tp1, setup.tp, fastTF, setup.executionObHigh, setup.executionObLow);
     const firstMissPrice = firstDecision === "FILLED" ? null : closestNonTouchingPrice(candle, setup.entry);
     if (firstMissPrice != null) {
       setup.closestMissPrice = firstMissPrice;
@@ -774,9 +781,9 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       noFill++;
       slBeforeEntry++;
       recordNoFill(setup, firstDecision, candle.ts);
-    } else if (firstDecision === "TP2_BEFORE_ENTRY") {
+    } else if (firstDecision === "TP2_BEFORE_ENTRY" || firstDecision === "EXECUTION_OB_INVALIDATED") {
       noFill++;
-      tp2BeforeEntry++;
+      if (firstDecision === "TP2_BEFORE_ENTRY") tp2BeforeEntry++;
       recordNoFill(setup, firstDecision, candle.ts);
     } else {
       pending.push(setup);
