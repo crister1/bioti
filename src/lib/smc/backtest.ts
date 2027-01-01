@@ -44,7 +44,7 @@ export function isValidInstitutionalOb(
   return Math.abs(ob.mid - midpoint) <= Math.max(1e-10, Math.abs(midpoint) * 1e-10);
 }
 
-/** Entry Fib uses the actual conservative OB-mean entry and the captured HTF range. */
+/** Entry Fib uses the actual proximal LTF Execution OB entry and captured HTF range. */
 export function resolveEntryFibReport(
   entry: number,
   direction: "LONG" | "SHORT",
