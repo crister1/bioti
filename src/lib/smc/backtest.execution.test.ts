@@ -163,3 +163,23 @@ describe("backtest execution lifecycle", () => {
     expect(shouldMoveStopToBreakeven(candle(4, 84, 101), "SHORT", 100, 10, 85)).toBe(false);
   });
 });
+
+describe("pending LTF execution OB invalidation", () => {
+  it("cancels a LONG pending order when a closed candle invalidates the OB distal boundary", () => {
+    const invalidation = { ...candle(5, 93, 99), close: 94 };
+    expect(evaluatePendingOrderCandle(invalidation, "LONG", 100, 90, 110, 120, false, 105, 95))
+      .toBe("EXECUTION_OB_INVALIDATED");
+  });
+
+  it("cancels a SHORT pending order when a closed candle invalidates the OB distal boundary", () => {
+    const invalidation = { ...candle(6, 106, 109), close: 106 };
+    expect(evaluatePendingOrderCandle(invalidation, "SHORT", 100, 110, 90, 80, false, 105, 95))
+      .toBe("EXECUTION_OB_INVALIDATED");
+  });
+
+  it("keeps entry-touch priority when the same OHLC candle spans entry and the invalidation boundary", () => {
+    const ambiguous = { ...candle(7, 90, 110), close: 94 };
+    expect(evaluatePendingOrderCandle(ambiguous, "LONG", 100, 85, 110, 120, false, 105, 95))
+      .toBe("FILLED");
+  });
+});
