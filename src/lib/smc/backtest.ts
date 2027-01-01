@@ -28,6 +28,14 @@ export function backtestPoiIdentity(
 export type BacktestSetupModel = "SETUP_1_INDUCED_OB" | "SETUP_2_LIQUIDITY_RAID" | "SETUP_3_INSTITUTIONAL" | "UNKNOWN";
 export type EntryPdZone = "DISCOUNT" | "EQUILIBRIUM" | "PREMIUM" | "UNAVAILABLE";
 
+/** Minimum executable reward-to-risk accepted by the backtest entry routes. */
+export const MINIMUM_ENTRY_REWARD_RISK = 1;
+
+export function meetsMinimumRewardRisk(reward: number, risk: number): boolean {
+  return Number.isFinite(reward) && Number.isFinite(risk) && risk > 0 &&
+    reward / risk >= MINIMUM_ENTRY_REWARD_RISK;
+}
+
 /** A usable primary OB must have real positive bounds and a consistent midpoint field. */
 export function institutionalObEntryPrice(ob: OrderBlock, direction: "LONG" | "SHORT"): number {
   return direction === "LONG" ? ob.high : ob.low;
@@ -191,7 +199,9 @@ export interface BacktestNoFillReport {
   closestMissDistanceR: number | null;
   /** Whether the closest approach came from the expected retracement side. */
   closestMissApproach: "EXPECTED_SIDE" | "OPPOSITE_SIDE" | "UNAVAILABLE";
-  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "EXECUTION_OB_INVALIDATED" | "END_OF_DATA";
+  noFillReason: "SL_BEFORE_ENTRY" | "TP2_BEFORE_ENTRY" | "EXECUTION_OB_INVALIDATED" | "MARKET_FALLBACK_REJECTED" | "END_OF_DATA";
+  /** Specific reason a market fallback was rejected; absent for other no-fill outcomes. */
+  noFillDetail?: "PRICE_OUTSIDE_ONE_R" | "INVALID_ENTRY_GEOMETRY" | "BELOW_MINIMUM_RR";
   /** Timestamp of the candle that conclusively invalidated the pending order. */
   noFillResolvedTs?: number;
 }
@@ -457,7 +467,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
   const positions: Position[] = [];
-  const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"], resolvedTs: number) => {
+  const recordNoFill = (p: Setup, reason: BacktestNoFillReport["noFillReason"], resolvedTs: number, detail?: BacktestNoFillReport["noFillDetail"]) => {
     reports.push({
       status: "NO_FILL", ts: p.createdAt, direction: p.direction, entry: p.entry,
       sl: p.sl, tp1: p.tp1, tp: p.tp, confluenceScore: p.confluenceScore,
@@ -478,7 +488,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       closestMissDistancePct: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distancePct,
       closestMissDistanceR: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distanceR,
       closestMissApproach: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).approach,
-      noFillReason: reason, noFillResolvedTs: resolvedTs,
+      noFillReason: reason, ...(detail ? { noFillDetail: detail } : {}), noFillResolvedTs: resolvedTs,
     });
   };
 
@@ -591,7 +601,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
           ? executableEntry > p.sl && executableEntry < p.tp
           : executableEntry < p.sl && executableEntry > p.tp;
         const nextRisk = Math.abs(executableEntry - p.sl);
-        const meetsMinimumR = nextRisk > 0 && Math.abs(p.tp - executableEntry) / nextRisk >= 3;
+        const meetsMinimumR = meetsMinimumRewardRisk(Math.abs(p.tp - executableEntry), nextRisk);
         const slAtOpen = p.direction === "LONG" ? rawOpen <= p.sl : rawOpen >= p.sl;
         const tp2AtOpen = p.direction === "LONG" ? rawOpen >= p.tp : rawOpen <= p.tp;
         pending.splice(pIdx, 1);
@@ -614,7 +624,12 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
           noFill++;
           if (slAtOpen) slBeforeEntry++;
           else if (tp2AtOpen) tp2BeforeEntry++;
-          recordNoFill(p, slAtOpen ? "SL_BEFORE_ENTRY" : tp2AtOpen ? "TP2_BEFORE_ENTRY" : "END_OF_DATA", candle.ts);
+          const rejectionDetail = !withinOneR ? "PRICE_OUTSIDE_ONE_R"
+            : !validGeometry ? "INVALID_ENTRY_GEOMETRY"
+            : !meetsMinimumR ? "BELOW_MINIMUM_RR" : undefined;
+          if (slAtOpen) recordNoFill(p, "SL_BEFORE_ENTRY", candle.ts);
+          else if (tp2AtOpen) recordNoFill(p, "TP2_BEFORE_ENTRY", candle.ts);
+          else recordNoFill(p, "MARKET_FALLBACK_REJECTED", candle.ts, rejectionDetail);
         }
         continue;
       }
