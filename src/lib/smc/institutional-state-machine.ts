@@ -102,26 +102,61 @@ export function deriveAdaptiveInstitutionalBufferPercent(candles: Candle[]): num
   return Math.min(MAX, Math.max(MIN, BASE * (recentMean / median)));
 }
 
+export type ProtectedStopLossFailure =
+  | "MISSING_OR_NONFINITE_STOP_INPUT"
+  | "INVALID_EXECUTION_OB_GEOMETRY"
+  | "INVALID_STOP_BUFFER"
+  | "BUFFERED_STOP_NONPOSITIVE"
+  | "STOP_NOT_BEYOND_ENTRY";
+
+export type ProtectedStopLossResult =
+  | { stopLoss: number; failure: null }
+  | { stopLoss: null; failure: ProtectedStopLossFailure };
+
+export function deriveProtectedStopLossResult(
+  direction: Direction,
+  entry: number,
+  sweptExtreme: number,
+  executionObHigh: number,
+  executionObLow: number,
+  buffer: number,
+): ProtectedStopLossResult {
+  if (![entry, sweptExtreme, executionObHigh, executionObLow].every(Number.isFinite) ||
+      entry <= 0 || sweptExtreme <= 0) {
+    return { stopLoss: null, failure: "MISSING_OR_NONFINITE_STOP_INPUT" };
+  }
+  if (executionObLow <= 0 || executionObHigh <= executionObLow) {
+    return { stopLoss: null, failure: "INVALID_EXECUTION_OB_GEOMETRY" };
+  }
+  if (!Number.isFinite(buffer) || buffer < 0) {
+    return { stopLoss: null, failure: "INVALID_STOP_BUFFER" };
+  }
+
+  const anchor = direction === "LONG"
+    ? Math.min(sweptExtreme, executionObLow)
+    : Math.max(sweptExtreme, executionObHigh);
+  const stop = direction === "LONG" ? anchor - buffer : anchor + buffer;
+  if (!Number.isFinite(stop) || stop <= 0) {
+    return { stopLoss: null, failure: "BUFFERED_STOP_NONPOSITIVE" };
+  }
+  if (direction === "LONG" ? stop >= entry : stop <= entry) {
+    return { stopLoss: null, failure: "STOP_NOT_BEYOND_ENTRY" };
+  }
+  return { stopLoss: stop, failure: null };
+}
+
 export function deriveProtectedStopLoss(
   direction: Direction,
   entry: number,
-  protectedLevel: number,
-  obHigh: number,
-  obLow: number,
+  sweptExtreme: number,
+  executionObHigh: number,
+  executionObLow: number,
   buffer: number,
 ): number | null {
-  if (![entry, protectedLevel, obHigh, obLow, buffer].every(Number.isFinite) ||
-      entry <= 0 || protectedLevel <= 0 || obLow <= 0 || obHigh <= obLow || buffer < 0) return null;
-  const anchor = direction === "LONG"
-    ? Math.min(protectedLevel, obLow)
-    : Math.max(protectedLevel, obHigh);
-  const stop = direction === "LONG" ? anchor - buffer : anchor + buffer;
-  if (!Number.isFinite(stop) || stop <= 0) return null;
-  return direction === "LONG"
-    ? stop < entry ? stop : null
-    : stop > entry ? stop : null;
+  return deriveProtectedStopLossResult(
+    direction, entry, sweptExtreme, executionObHigh, executionObLow, buffer,
+  ).stopLoss;
 }
-
 /**
  * Return the first body-close BOS candle after a swept protected swing, provided
  * the protected origin is still intact at the current closed-candle cutoff.
