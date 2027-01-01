@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -211,5 +211,21 @@ describe("complete IDM-led CHoCH chronology", () => {
   it("requires a body-close break below LL in strict mode", () => {
     expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", true, 14)).toBeNull();
     expect(detectPostTapLtfConfirmation(reversalCandles(true), 15, "LONG", true, 14)).toBe("CHOCH");
+  });
+});
+
+
+describe("proximal LTF execution OB entry", () => {
+  it("uses the bullish OB high as the LONG proximal boundary", () => {
+    expect(deriveProximalExecutionEntry("LONG", 105, 100)).toBe(105);
+  });
+
+  it("uses the bearish OB low as the SHORT proximal boundary", () => {
+    expect(deriveProximalExecutionEntry("SHORT", 105, 100)).toBe(100);
+  });
+
+  it("rejects invalid or inverted execution OB bounds", () => {
+    expect(deriveProximalExecutionEntry("LONG", 100, 100)).toBeNull();
+    expect(deriveProximalExecutionEntry("SHORT", 99, 100)).toBeNull();
   });
 });
