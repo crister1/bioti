@@ -232,7 +232,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = res.confluence.triggered;
+  const triggered = res.confluence.triggered && total >= 35;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
