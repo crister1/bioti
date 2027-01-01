@@ -219,17 +219,16 @@ export function hasStrictFourStageChoch(
   candles: Candle[], tapIndex: number, direction: Direction,
 ): boolean {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
-  const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
+  const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex && p.index + 2 < candles.length);
   const lows = pivots.filter(p => p.side === "LOW");
   const highs = pivots.filter(p => p.side === "HIGH");
-
   if (direction === "LONG") {
-    for (let a = 0; a < lows.length; a++) {
-      const ll = lows[a];
-      // A confirmed lower low must follow a prior confirmed low.
-      const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
-      if (!priorLow || !(ll.price < priorLow.price)) continue;
-      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
+    for (const ll of lows) {
+      const priorLow = [...lows].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
+      if (!priorLow || ll.price >= priorLow.price) continue;
+      const priorHigh = highs.filter(p => p.index < ll.index && p.index + 2 < ll.index).at(-1);
+      if (!priorHigh) continue;
+      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
       if (!lh) continue;
       const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
       if (breakdown < 0) continue;
@@ -237,12 +236,12 @@ export function hasStrictFourStageChoch(
     }
     return false;
   }
-
-  for (let a = 0; a < highs.length; a++) {
-    const hh = highs[a];
-    const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
-    if (!priorHigh || !(hh.price > priorHigh.price)) continue;
-    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
+  for (const hh of highs) {
+    const priorHigh = [...highs].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
+    if (!priorHigh || hh.price <= priorHigh.price) continue;
+    const priorLow = lows.filter(p => p.index < hh.index && p.index + 2 < hh.index).at(-1);
+    if (!priorLow) continue;
+    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
     if (!hl) continue;
     const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
     if (breakout < 0) continue;
@@ -267,7 +266,7 @@ export function detectPostTapLtfConfirmation(
   })()) return "CHOCH";
   for (let i = tapIndex + 1; i < candles.length; i++) {
     const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
-    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
+    if (scob.phase === "TRIGGERED") return "SCOB";
   }
   return null;
 }
@@ -381,9 +380,13 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
-    const candidateObInvalidated = direction === "LONG"
-      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
-      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
+    const obBodyMidpoint = (candidateOb.open + candidateOb.close) / 2;
+    const invalidatedByHtfClose = direction === "LONG"
+      ? suffixMinClose[candidateObIndex + 1] < obBodyMidpoint
+      : suffixMaxClose[candidateObIndex + 1] > obBodyMidpoint;
+    const invalidatedByLtfClose = ltf.some(c => c.ts > candidateOb.ts &&
+      (direction === "LONG" ? c.close < obBodyMidpoint : c.close > obBodyMidpoint));
+    const candidateObInvalidated = invalidatedByHtfClose || invalidatedByLtfClose;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
@@ -440,7 +443,11 @@ export function evaluateInstitutionalEngine(
         sweepIndex = i;
         continue;
       }
-      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
+      // Ignore pre-sweep touches and keep scanning for the required later retap.
+      if (sweepIndex >= 0 && i > sweepIndex && ltf[i].high >= obLow && ltf[i].low <= obHigh) {
+        tapIndex = i;
+        break;
+      }
     }
   }
   const idmSweepConfirmed = sweepIndex >= 0;
