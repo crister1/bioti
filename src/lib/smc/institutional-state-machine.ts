@@ -215,10 +215,15 @@ export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
  * LONG: LL -> LH -> body close below LL -> bullish body close above LH.
  * SHORT: HH -> HL -> body close above HH -> bearish body close below HL.
  */
-export function hasStrictFourStageChoch(
-  candles: Candle[], tapIndex: number, direction: Direction,
-): boolean {
-  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
+/**
+ * Find a post-tap structural CHoCH and return the candle index that confirms it.
+ * Both modes require a confirmed reversal structure: LONG LL -> LH -> close above
+ * LH; SHORT HH -> HL -> close below HL. Strict mode additionally requires the
+ * counter-directional break of the new extreme before the reversal close.
+ */
+function findPostTapChochConfirmationIndex(
+  candles: Candle[], tapIndex: number, direction: Direction, strictMode: boolean,
+): number {
   const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
   const lows = pivots.filter(p => p.side === "LOW");
   const highs = pivots.filter(p => p.side === "HIGH");
@@ -226,50 +231,81 @@ export function hasStrictFourStageChoch(
   if (direction === "LONG") {
     for (let a = 0; a < lows.length; a++) {
       const ll = lows[a];
-      // A confirmed lower low must follow a prior confirmed low.
       const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
-      if (!priorLow || !(ll.price < priorLow.price)) continue;
-      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
+      if (!priorLow || ll.price >= priorLow.price) continue;
+      const priorHigh = [...highs].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
+      if (!priorHigh) continue;
+      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
       if (!lh) continue;
-      const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
-      if (breakdown < 0) continue;
-      if (candles.some((c, i) => i > breakdown && c.close > lh.price && c.close > c.open)) return true;
+
+      const lhAvailable = lh.index + 2;
+      const breakdownIndex = strictMode
+        ? candles.findIndex((c, i) => i > lhAvailable && c.close < ll.price)
+        : -1;
+      if (strictMode && breakdownIndex < 0) continue;
+      const reversalAfter = strictMode ? breakdownIndex : lhAvailable;
+      const confirmation = candles.findIndex((c, i) =>
+        i > reversalAfter && c.close > lh.price && c.close > c.open);
+      if (confirmation >= 0) return confirmation;
     }
-    return false;
+    return -1;
   }
 
   for (let a = 0; a < highs.length; a++) {
     const hh = highs[a];
     const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
-    if (!priorHigh || !(hh.price > priorHigh.price)) continue;
-    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
+    if (!priorHigh || hh.price <= priorHigh.price) continue;
+    const priorLow = [...lows].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
+    if (!priorLow) continue;
+    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
     if (!hl) continue;
-    const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
-    if (breakout < 0) continue;
-    if (candles.some((c, i) => i > breakout && c.close < hl.price && c.close < c.open)) return true;
+
+    const hlAvailable = hl.index + 2;
+    const breakoutIndex = strictMode
+      ? candles.findIndex((c, i) => i > hlAvailable && c.close > hh.price)
+      : -1;
+    if (strictMode && breakoutIndex < 0) continue;
+    const reversalAfter = strictMode ? breakoutIndex : hlAvailable;
+    const confirmation = candles.findIndex((c, i) =>
+      i > reversalAfter && c.close < hl.price && c.close < c.open);
+    if (confirmation >= 0) return confirmation;
   }
-  return false;
+  return -1;
 }
 
-/** Only a confirmed directional CHoCH or SCOB formed strictly after the POI tap qualifies. */
+/** Strict four-stage CHoCH: LL -> LH -> close below LL -> bullish close above LH (and SHORT mirror). */
+export function hasStrictFourStageChoch(
+  candles: Candle[], tapIndex: number, direction: Direction,
+): boolean {
+  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
+  return findPostTapChochConfirmationIndex(candles, tapIndex, direction, true) >= 0;
+}
+
+/**
+ * Only a post-tap, closed-candle CHoCH or an actually triggered SCOB qualifies.
+ * Return whichever valid confirmation occurred first in candle chronology.
+ */
 export function detectPostTapLtfConfirmation(
   candles: Candle[], tapIndex: number, direction: Direction, strictMode = false,
 ): InstitutionalLtfConfirmation | null {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
-  if (strictMode ? hasStrictFourStageChoch(candles, tapIndex, direction) : (() => {
-    const opposite = direction === "LONG" ? "HIGH" : "LOW";
-    const pivots = confirmedPivots(candles).filter(p => p.side === opposite && p.index > tapIndex);
-    for (let i = tapIndex + 1; i < candles.length; i++) {
-      const ref = pivots.filter(p => p.index + 2 < i).at(-1);
-      if (ref && (direction === "LONG" ? candles[i].close > ref.price : candles[i].close < ref.price)) return true;
+
+  const chochIndex = findPostTapChochConfirmationIndex(candles, tapIndex, direction, strictMode);
+  let scobIndex = -1;
+
+  // A SCOB needs two completed setup candles AND a later third candle that
+  // actually mitigates the entry. PRE_ENTRY alone is not confirmation.
+  for (let i = tapIndex + 2; i < candles.length; i++) {
+    const scob = evaluateScob(candles.slice(i - 2, i + 1), direction);
+    if (scob.phase === "TRIGGERED") {
+      scobIndex = i;
+      break;
     }
-    return false;
-  })()) return "CHOCH";
-  for (let i = tapIndex + 1; i < candles.length; i++) {
-    const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
-    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
   }
-  return null;
+
+  if (chochIndex < 0 && scobIndex < 0) return null;
+  if (chochIndex >= 0 && (scobIndex < 0 || chochIndex <= scobIndex)) return "CHOCH";
+  return "SCOB";
 }
 
 /**
