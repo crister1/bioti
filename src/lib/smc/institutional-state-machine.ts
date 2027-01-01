@@ -365,6 +365,23 @@ export function selectLtfExecutionOb(
   };
 }
 
+/** LTF execution OB must be no farther than 1R from the original Primary OB entry.
+ * R is measured from the original Primary OB proximal entry to its protected-level SL.
+ */
+export function isLtfExecutionObWithinOneR(
+  originalObEntry: number,
+  executionObEntry: number,
+  originalObStopLoss: number,
+): boolean {
+  if (![originalObEntry, executionObEntry, originalObStopLoss].every(Number.isFinite) ||
+      originalObEntry <= 0 || executionObEntry <= 0 || originalObStopLoss <= 0) return false;
+  const originalRisk = Math.abs(originalObEntry - originalObStopLoss);
+  if (originalRisk <= 0) return false;
+  const placementDistance = Math.abs(executionObEntry - originalObEntry);
+  const tolerance = Math.max(1e-10, Math.abs(originalObEntry) * 1e-10);
+  return placementDistance <= originalRisk + tolerance;
+}
+
 /** Proximal limit entry: bullish OB high, bearish OB low. */
 export function deriveProximalExecutionEntry(
   direction: Direction,
@@ -731,6 +748,14 @@ export function evaluateInstitutionalEngine(
   const ob = htf[obIndex];
   const obHigh = ob.high;
   const obLow = ob.low;
+  const primaryEntry = deriveProximalExecutionEntry(direction, obHigh, obLow);
+  const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
+  // SL is permanently anchored beyond the HTF protected pivot. This original
+  // Primary-OB risk defines the 1R placement envelope for the LTF execution OB.
+  const primaryBuffer = protectedPivot.price * bufferPercent;
+  const primaryStop = primaryEntry == null
+    ? null
+    : deriveProtectedStopLossResult(direction, primaryEntry, protectedPivot.price, primaryBuffer).stopLoss;
 
   const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
   // The legacy entry hint is intentionally ignored: execution is now anchored
@@ -764,12 +789,17 @@ export function evaluateInstitutionalEngine(
   const chochIndex = obTapped
     ? findPostTapChochConfirmationIndex(ltf, tapIndex, direction, mode === "strict", sweepIndex)
     : -1;
-  const executionOb = chochIndex >= 0
+  const executionObCandidate = chochIndex >= 0
     ? selectLtfExecutionOb(ltf, tapIndex, chochIndex, direction)
     : null;
-  const executionEntry = executionOb
-    ? deriveProximalExecutionEntry(direction, executionOb.obHigh, executionOb.obLow)
+  const candidateExecutionEntry = executionObCandidate
+    ? deriveProximalExecutionEntry(direction, executionObCandidate.obHigh, executionObCandidate.obLow)
     : null;
+  const executionObWithinOneR = !!executionObCandidate && primaryEntry != null && primaryStop != null &&
+    candidateExecutionEntry != null &&
+    isLtfExecutionObWithinOneR(primaryEntry, candidateExecutionEntry, primaryStop);
+  const executionOb = executionObWithinOneR ? executionObCandidate : null;
+  const executionEntry = executionOb ? candidateExecutionEntry : null;
   const executionSweepExtreme = sweepIndex >= 0
     ? (direction === "LONG" ? ltf[sweepIndex].low : ltf[sweepIndex].high)
     : null;
@@ -785,16 +815,7 @@ export function evaluateInstitutionalEngine(
       ? authoritativeEntry < equilibrium ? "DISCOUNT" : authoritativeEntry > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
       : authoritativeEntry > equilibrium ? "PREMIUM" : authoritativeEntry < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
 
-  const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const tp2 = selectedExternal.price;
-  const primaryEntry = deriveProximalExecutionEntry(direction, obHigh, obLow);
-  // SL is always measured from the confirmed HTF protected pivot. Neither
-  // the raided pool, LTF sweep wick nor either OB boundary can move it.
-  const primaryBuffer = protectedPivot.price * bufferPercent;
-  const primaryStop = primaryEntry == null
-    ? null
-    : deriveProtectedStopLossResult(direction, primaryEntry, protectedPivot.price, primaryBuffer).stopLoss;
-
   // Entry may switch to the post-tap LTF OB, but SL remains beyond this same
   // HTF protected pivot. Recompute risk using the selected executable entry.
   const hasValidLtfExecution = executionOb != null && executionEntry != null;
@@ -822,6 +843,9 @@ export function evaluateInstitutionalEngine(
     executionObFound: executionOb != null,
   });
   if (stageRejection) reasons.push(stageRejection);
+  if (executionObCandidate && !executionObWithinOneR) {
+    reasons.push("LTF Execution OB placement is more than 1R from the original Primary OB entry (R measured to the protected-level stop).");
+  }
   if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
   if (executionRisk.stopFailure) {
     const stopFailureReasons: Record<ProtectedStopLossFailure, string> = {
