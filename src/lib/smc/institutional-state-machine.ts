@@ -731,10 +731,9 @@ export function evaluateInstitutionalEngine(
   if (!obTapped) reasons.push("The Primary OB has not been tapped after the IDM sweep.");
   if (chochIndex < 0) reasons.push("No confirmed post-tap LTF CHoCH.");
   else if (!executionOb) reasons.push("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
-  if (stopLoss == null) reasons.push("Invalid execution stop: SL must be beyond both the qualifying LTF sweep extreme and the execution OB distal boundary.");
   if (stopLoss == null) reasons.push(direction === "LONG"
-    ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
-    : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
+    ? "Invalid LTF execution stop: SL must be below both the qualifying LTF IDM-sweep low and the LTF Execution OB distal low."
+    : "Invalid LTF execution stop: SL must be above both the qualifying LTF IDM-sweep high and the LTF Execution OB distal high.");
   if (!(rr >= MIN_INSTITUTIONAL_RR)) reasons.push(`External-liquidity target offers less than ${MIN_INSTITUTIONAL_RR.toFixed(1)}R.`);
   const validStructure = true;
   return {
