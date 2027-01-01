@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, firstInstitutionalStageRejection, deriveInstitutionalExecutionRisk, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, isWickSweepAndReclaim, deriveChecklistLifecycle, firstInstitutionalStageRejection, deriveInstitutionalExecutionRisk, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -16,6 +16,24 @@ function suffixExtremes(candles: Candle[]) {
   return { min, max };
 }
 
+
+describe("explicit protected-level wick sweep and reclaim", () => {
+  it("accepts a LONG sweep only when the wick pierces the prior low and closes back above it", () => {
+    expect(isWickSweepAndReclaim(candle(1, 101, 103, 98), 100, "LONG")).toBe(true);
+    expect(isWickSweepAndReclaim(candle(1, 99, 103, 98), 100, "LONG")).toBe(false);
+    expect(isWickSweepAndReclaim(candle(1, 101, 103, 100), 100, "LONG")).toBe(false);
+  });
+
+  it("accepts a SHORT sweep only when the wick pierces the prior high and closes back below it", () => {
+    expect(isWickSweepAndReclaim(candle(1, 99, 102, 97), 100, "SHORT")).toBe(true);
+    expect(isWickSweepAndReclaim(candle(1, 101, 102, 97), 100, "SHORT")).toBe(false);
+    expect(isWickSweepAndReclaim(candle(1, 99, 100, 97), 100, "SHORT")).toBe(false);
+  });
+
+  it("rejects invalid prices", () => {
+    expect(isWickSweepAndReclaim(candle(1, 101, 103, 98), Number.NaN, "LONG")).toBe(false);
+  });
+});
 
 describe("ordered checklist lifecycle projection", () => {
   it("keeps the canonical protected sweep separate from the later IDM sweep", () => {
