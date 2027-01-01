@@ -6,6 +6,7 @@ on:
     paths:
       - "src/lib/smc/**"
       - "src/lib/scanner/**"
+      - "src/routes/_authenticated/chart.tsx"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/backtester-forensics.yml"
