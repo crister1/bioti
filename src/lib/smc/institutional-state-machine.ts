@@ -157,6 +157,42 @@ export function deriveProtectedStopLoss(
     direction, entry, sweptExtreme, executionObHigh, executionObLow, buffer,
   ).stopLoss;
 }
+
+export interface InstitutionalExecutionRisk {
+  stopLoss: number | null;
+  rr: number;
+  stopFailure: ProtectedStopLossFailure | null;
+}
+
+/**
+ * Evaluate execution risk only after every required execution input exists.
+ * Missing post-tap execution structure is an upstream stage failure, not an
+ * invalid stop or a sub-1R target. This helper deliberately does not relax
+ * stop geometry or the minimum reward/risk threshold.
+ */
+export function deriveInstitutionalExecutionRisk(
+  direction: Direction,
+  entry: number | null,
+  sweptExtreme: number | null,
+  executionOb: { obHigh: number; obLow: number } | null,
+  target: number | null,
+  buffer: number,
+): InstitutionalExecutionRisk {
+  if (entry == null || sweptExtreme == null || !executionOb || target == null) {
+    return { stopLoss: null, rr: 0, stopFailure: null };
+  }
+
+  const stop = deriveProtectedStopLossResult(
+    direction, entry, sweptExtreme, executionOb.obHigh, executionOb.obLow, buffer,
+  );
+  if (stop.failure || stop.stopLoss == null) {
+    return { stopLoss: null, rr: 0, stopFailure: stop.failure };
+  }
+
+  const risk = Math.abs(entry - stop.stopLoss);
+  const rr = risk > 0 ? Math.abs(target - entry) / risk : 0;
+  return { stopLoss: stop.stopLoss, rr, stopFailure: null };
+}
 /**
  * Return the first body-close BOS candle after a swept protected swing, provided
  * the protected origin is still intact at the current closed-candle cutoff.
@@ -742,37 +778,34 @@ export function evaluateInstitutionalEngine(
   const ltfConfirmation: "CHOCH" | null = executionOb && executionEntry != null ? "CHOCH" : null;
   const ltfConfirmed = ltfConfirmation != null;
 
-  // The entry is the proximal boundary of the LTF execution OB. Until a valid
-  // execution OB exists, retain the primary-OB edge only for diagnostic PD math;
-  // it can never authorize an order or leak into the pipeline's executable entry.
-  const authoritativeEntry = executionEntry ?? (direction === "LONG" ? obHigh : obLow);
-  const authoritativePd = direction === "LONG"
-    ? authoritativeEntry < equilibrium ? "DISCOUNT" : authoritativeEntry > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
-    : authoritativeEntry > equilibrium ? "PREMIUM" : authoritativeEntry < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
+  // Premium/discount is an execution-stage check. Do not use the primary POI
+  // edge as a substitute entry when the post-tap execution OB is still missing.
+  const authoritativeEntry = executionEntry;
+  const authoritativePd = authoritativeEntry == null
+    ? "UNAVAILABLE"
+    : direction === "LONG"
+      ? authoritativeEntry < equilibrium ? "DISCOUNT" : authoritativeEntry > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
+      : authoritativeEntry > equilibrium ? "PREMIUM" : authoritativeEntry < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const bufferAnchor = executionSweepExtreme ?? protectedPivot.price;
   const buffer = bufferAnchor * bufferPercent;
-  const stopResult = deriveProtectedStopLossResult(
-    direction,
-    executionEntry ?? Number.NaN,
-    executionSweepExtreme ?? Number.NaN,
-    executionOb?.obHigh ?? Number.NaN,
-    executionOb?.obLow ?? Number.NaN,
-    buffer,
-  );
-  const stopLoss = stopResult.stopLoss;
   const tp2 = selectedExternal.price;
-  const tp1 = authoritativeEntry + (tp2 - authoritativeEntry) * 0.5;
-  const risk = stopLoss != null ? Math.abs(authoritativeEntry - stopLoss) : 0;
-  const rr = risk > 0 ? Math.abs(tp2 - authoritativeEntry) / risk : 0;
+  const executionRisk = deriveInstitutionalExecutionRisk(
+    direction, executionEntry, executionSweepExtreme,
+    executionOb ? { obHigh: executionOb.obHigh, obLow: executionOb.obLow } : null,
+    tp2, buffer,
+  );
+  const stopLoss = executionRisk.stopLoss;
+  const rr = executionRisk.rr;
+  const tp1 = authoritativeEntry == null ? null : authoritativeEntry + (tp2 - authoritativeEntry) * 0.5;
   const reasons: string[] = [];
-  if (authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
+  if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
   if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the Primary OB tap.");
   if (!obTapped) reasons.push("The Primary OB has not been tapped after the IDM sweep.");
   if (chochIndex < 0) reasons.push("No confirmed post-tap LTF CHoCH.");
   else if (!executionOb) reasons.push("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
-  if (stopResult.failure) {
+  if (executionRisk.stopFailure) {
     const stopFailureReasons: Record<ProtectedStopLossFailure, string> = {
       MISSING_OR_NONFINITE_STOP_INPUT: "LTF execution stop unavailable: qualifying sweep or execution-OB anchor is missing or non-finite.",
       INVALID_EXECUTION_OB_GEOMETRY: "Invalid LTF execution OB geometry: distal and proximal boundaries are inverted or non-positive.",
@@ -782,9 +815,9 @@ export function evaluateInstitutionalEngine(
         ? "Invalid LONG execution stop: buffered SL is not below the proximal LTF entry."
         : "Invalid SHORT execution stop: buffered SL is not above the proximal LTF entry.",
     };
-    reasons.push(stopFailureReasons[stopResult.failure]);
+    reasons.push(stopFailureReasons[executionRisk.stopFailure]);
   }
-  if (!(rr >= MIN_INSTITUTIONAL_RR)) reasons.push(`External-liquidity target offers less than ${MIN_INSTITUTIONAL_RR.toFixed(1)}R.`);
+  if (stopLoss != null && !(rr >= MIN_INSTITUTIONAL_RR)) reasons.push(`External-liquidity target offers less than ${MIN_INSTITUTIONAL_RR.toFixed(1)}R.`);
   const validStructure = true;
   return {
     validStructure,
