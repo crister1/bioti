@@ -808,14 +808,13 @@ export function evaluateInstitutionalEngine(
   // post-tap CHoCH-linked LTF execution OB and proximal entry are valid.
   // Once that execution structure exists, switch entry and SL together.
   const hasValidLtfExecution = executionOb != null && executionEntry != null && executionSweepExtreme != null;
+  const executionRisk = deriveInstitutionalExecutionRisk(
+    direction, executionEntry, executionSweepExtreme,
+    executionOb ? { obHigh: executionOb.obHigh, obLow: executionOb.obLow } : null,
+    tp2, (executionSweepExtreme ?? protectedPivot.price) * bufferPercent,
+  );
   const activeEntry = hasValidLtfExecution ? executionEntry : primaryEntry;
-  const activeStopLoss = hasValidLtfExecution
-    ? deriveInstitutionalExecutionRisk(
-        direction, executionEntry, executionSweepExtreme,
-        { obHigh: executionOb.obHigh, obLow: executionOb.obLow },
-        tp2, executionSweepExtreme * bufferPercent,
-      ).stopLoss
-    : primaryStop;
+  const activeStopLoss = hasValidLtfExecution ? executionRisk.stopLoss : primaryStop;
   const riskSource: "PRIMARY" | "LTF_EXECUTION" | null = activeEntry == null || activeStopLoss == null
     ? null
     : hasValidLtfExecution ? "LTF_EXECUTION" : "PRIMARY";
