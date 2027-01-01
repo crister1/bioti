@@ -302,7 +302,7 @@ function findPostTapChochConfirmationIndex(
 
       const lhAvailable = lh.index + 2;
       const breakIndex = candles.findIndex((c, i) => i > lhAvailable && (
-        strictMode ? c.close < c.open && c.close < ll.price : c.low < ll.price
+        strictMode ? c.close < ll.price : c.low < ll.price
       ));
       if (breakIndex < 0) continue;
       const confirmation = candles.findIndex((c, i) =>
@@ -323,7 +323,7 @@ function findPostTapChochConfirmationIndex(
 
     const hlAvailable = hl.index + 2;
     const breakIndex = candles.findIndex((c, i) => i > hlAvailable && (
-      strictMode ? c.close > c.open && c.close > hh.price : c.high > hh.price
+      strictMode ? c.close > hh.price : c.high > hh.price
     ));
     if (breakIndex < 0) continue;
     const confirmation = candles.findIndex((c, i) =>
