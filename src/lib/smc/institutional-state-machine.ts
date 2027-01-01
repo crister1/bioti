@@ -753,9 +753,15 @@ export function evaluateInstitutionalEngine(
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const bufferAnchor = executionSweepExtreme ?? protectedPivot.price;
   const buffer = bufferAnchor * bufferPercent;
-  const stopLoss = executionOb && executionEntry != null && executionSweepExtreme != null
-    ? deriveProtectedStopLoss(direction, executionEntry, executionSweepExtreme, executionOb.obHigh, executionOb.obLow, buffer)
-    : null;
+  const stopResult = deriveProtectedStopLossResult(
+    direction,
+    executionEntry ?? Number.NaN,
+    executionSweepExtreme ?? Number.NaN,
+    executionOb?.obHigh ?? Number.NaN,
+    executionOb?.obLow ?? Number.NaN,
+    buffer,
+  );
+  const stopLoss = stopResult.stopLoss;
   const tp2 = selectedExternal.price;
   const tp1 = authoritativeEntry + (tp2 - authoritativeEntry) * 0.5;
   const risk = stopLoss != null ? Math.abs(authoritativeEntry - stopLoss) : 0;
@@ -766,9 +772,18 @@ export function evaluateInstitutionalEngine(
   if (!obTapped) reasons.push("The Primary OB has not been tapped after the IDM sweep.");
   if (chochIndex < 0) reasons.push("No confirmed post-tap LTF CHoCH.");
   else if (!executionOb) reasons.push("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
-  if (stopLoss == null) reasons.push(direction === "LONG"
-    ? "Invalid LTF execution stop: SL must be below both the qualifying LTF IDM-sweep low and the LTF Execution OB distal low."
-    : "Invalid LTF execution stop: SL must be above both the qualifying LTF IDM-sweep high and the LTF Execution OB distal high.");
+  if (stopResult.failure) {
+    const stopFailureReasons: Record<ProtectedStopLossFailure, string> = {
+      MISSING_OR_NONFINITE_STOP_INPUT: "LTF execution stop unavailable: qualifying sweep or execution-OB anchor is missing or non-finite.",
+      INVALID_EXECUTION_OB_GEOMETRY: "Invalid LTF execution OB geometry: distal and proximal boundaries are inverted or non-positive.",
+      INVALID_STOP_BUFFER: "Invalid LTF execution stop buffer: buffer is negative or non-finite.",
+      BUFFERED_STOP_NONPOSITIVE: "Buffered LTF execution stop is non-positive.",
+      STOP_NOT_BEYOND_ENTRY: direction === "LONG"
+        ? "Invalid LONG execution stop: buffered SL is not below the proximal LTF entry."
+        : "Invalid SHORT execution stop: buffered SL is not above the proximal LTF entry.",
+    };
+    reasons.push(stopFailureReasons[stopResult.failure]);
+  }
   if (!(rr >= MIN_INSTITUTIONAL_RR)) reasons.push(`External-liquidity target offers less than ${MIN_INSTITUTIONAL_RR.toFixed(1)}R.`);
   const validStructure = true;
   return {
