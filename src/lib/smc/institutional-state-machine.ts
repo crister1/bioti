@@ -58,9 +58,9 @@ export interface InstitutionalEngineResult {
   executionEntry: number | null;
   /** Active trade-planning entry: Primary OB before LTF execution confirmation, then LTF OB. */
   activeEntry: number | null;
-  /** Active SL mirrors activeEntry's source and switches only with a valid LTF execution OB. */
+  /** Stop is permanently anchored beyond the canonical HTF protected swing. */
   activeStopLoss: number | null;
-  riskSource: "PRIMARY" | "LTF_EXECUTION" | null;
+  riskSource: "HTF_PROTECTED" | null;
   executionSweepExtreme: number | null;
   rr: number;
   tp1: number | null;
@@ -91,8 +91,8 @@ export function deriveChecklistLifecycle(
 interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
 
 /**
- * Place the stop beyond BOTH the qualifying swept-liquidity extreme and the
- * selected execution-OB distal boundary. Returns null for invalid geometry.
+ * Place the stop beyond the canonical HTF protected swing. LTF sweep and
+ * execution-OB geometry are deliberately not inputs to stop placement.
  */
 /**
  * Adaptive price-based institutional SL buffer.
@@ -129,7 +129,6 @@ export function deriveAdaptiveInstitutionalBufferPercent(candles: Candle[]): num
 
 export type ProtectedStopLossFailure =
   | "MISSING_OR_NONFINITE_STOP_INPUT"
-  | "INVALID_EXECUTION_OB_GEOMETRY"
   | "INVALID_STOP_BUFFER"
   | "BUFFERED_STOP_NONPOSITIVE"
   | "STOP_NOT_BEYOND_ENTRY";
@@ -139,28 +138,15 @@ export type ProtectedStopLossResult =
   | { stopLoss: null; failure: ProtectedStopLossFailure };
 
 export function deriveProtectedStopLossResult(
-  direction: Direction,
-  entry: number,
-  sweptExtreme: number,
-  executionObHigh: number,
-  executionObLow: number,
-  buffer: number,
+  direction: Direction, entry: number, protectedLevel: number, buffer: number,
 ): ProtectedStopLossResult {
-  if (![entry, sweptExtreme, executionObHigh, executionObLow].every(Number.isFinite) ||
-      entry <= 0 || sweptExtreme <= 0) {
+  if (![entry, protectedLevel].every(Number.isFinite) || entry <= 0 || protectedLevel <= 0) {
     return { stopLoss: null, failure: "MISSING_OR_NONFINITE_STOP_INPUT" };
-  }
-  if (executionObLow <= 0 || executionObHigh <= executionObLow) {
-    return { stopLoss: null, failure: "INVALID_EXECUTION_OB_GEOMETRY" };
   }
   if (!Number.isFinite(buffer) || buffer < 0) {
     return { stopLoss: null, failure: "INVALID_STOP_BUFFER" };
   }
-
-  const anchor = direction === "LONG"
-    ? Math.min(sweptExtreme, executionObLow)
-    : Math.max(sweptExtreme, executionObHigh);
-  const stop = direction === "LONG" ? anchor - buffer : anchor + buffer;
+  const stop = direction === "LONG" ? protectedLevel - buffer : protectedLevel + buffer;
   if (!Number.isFinite(stop) || stop <= 0) {
     return { stopLoss: null, failure: "BUFFERED_STOP_NONPOSITIVE" };
   }
@@ -171,16 +157,9 @@ export function deriveProtectedStopLossResult(
 }
 
 export function deriveProtectedStopLoss(
-  direction: Direction,
-  entry: number,
-  sweptExtreme: number,
-  executionObHigh: number,
-  executionObLow: number,
-  buffer: number,
+  direction: Direction, entry: number, protectedLevel: number, buffer: number,
 ): number | null {
-  return deriveProtectedStopLossResult(
-    direction, entry, sweptExtreme, executionObHigh, executionObLow, buffer,
-  ).stopLoss;
+  return deriveProtectedStopLossResult(direction, entry, protectedLevel, buffer).stopLoss;
 }
 
 export interface InstitutionalExecutionRisk {
@@ -196,20 +175,13 @@ export interface InstitutionalExecutionRisk {
  * stop geometry or the minimum reward/risk threshold.
  */
 export function deriveInstitutionalExecutionRisk(
-  direction: Direction,
-  entry: number | null,
-  sweptExtreme: number | null,
-  executionOb: { obHigh: number; obLow: number } | null,
-  target: number | null,
-  buffer: number,
+  direction: Direction, entry: number | null, protectedLevel: number | null,
+  target: number | null, buffer: number,
 ): InstitutionalExecutionRisk {
-  if (entry == null || sweptExtreme == null || !executionOb || target == null) {
+  if (entry == null || protectedLevel == null || target == null) {
     return { stopLoss: null, rr: 0, stopFailure: null };
   }
-
-  const stop = deriveProtectedStopLossResult(
-    direction, entry, sweptExtreme, executionOb.obHigh, executionOb.obLow, buffer,
-  );
+  const stop = deriveProtectedStopLossResult(direction, entry, protectedLevel, buffer);
   if (stop.failure || stop.stopLoss == null) {
     return { stopLoss: null, rr: 0, stopFailure: stop.failure };
   }
@@ -816,28 +788,24 @@ export function evaluateInstitutionalEngine(
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const tp2 = selectedExternal.price;
   const primaryEntry = deriveProximalExecutionEntry(direction, obHigh, obLow);
-  const primaryBufferAnchor = protectedSweptLevel ?? protectedPivot.price;
-  const primaryBuffer = primaryBufferAnchor * bufferPercent;
-  const primaryStop = primaryEntry == null || protectedSweptLevel == null
+  // SL is always measured from the confirmed HTF protected pivot. Neither
+  // the raided pool, LTF sweep wick nor either OB boundary can move it.
+  const primaryBuffer = protectedPivot.price * bufferPercent;
+  const primaryStop = primaryEntry == null
     ? null
-    : deriveProtectedStopLossResult(
-        direction, primaryEntry, protectedSweptLevel, obHigh, obLow, primaryBuffer,
-      ).stopLoss;
+    : deriveProtectedStopLossResult(direction, primaryEntry, protectedPivot.price, primaryBuffer).stopLoss;
 
-  // Keep the parent POI and its structural stop active until the complete
-  // post-tap CHoCH-linked LTF execution OB and proximal entry are valid.
-  // Once that execution structure exists, switch entry and SL together.
-  const hasValidLtfExecution = executionOb != null && executionEntry != null && executionSweepExtreme != null;
+  // Entry may switch to the post-tap LTF OB, but SL remains beyond this same
+  // HTF protected pivot. Recompute risk using the selected executable entry.
+  const hasValidLtfExecution = executionOb != null && executionEntry != null;
   const executionRisk = deriveInstitutionalExecutionRisk(
-    direction, executionEntry, executionSweepExtreme,
-    executionOb ? { obHigh: executionOb.obHigh, obLow: executionOb.obLow } : null,
-    tp2, (executionSweepExtreme ?? protectedPivot.price) * bufferPercent,
+    direction, executionEntry, protectedPivot.price, tp2, primaryBuffer,
   );
   const activeEntry = hasValidLtfExecution ? executionEntry : primaryEntry;
-  const activeStopLoss = hasValidLtfExecution ? executionRisk.stopLoss : primaryStop;
-  const riskSource: "PRIMARY" | "LTF_EXECUTION" | null = activeEntry == null || activeStopLoss == null
+  const activeStopLoss = primaryStop;
+  const riskSource: "HTF_PROTECTED" | null = activeEntry == null || activeStopLoss == null
     ? null
-    : hasValidLtfExecution ? "LTF_EXECUTION" : "PRIMARY";
+    : "HTF_PROTECTED";
   const activeRisk = activeEntry != null && activeStopLoss != null
     ? Math.abs(activeEntry - activeStopLoss)
     : 0;
@@ -857,10 +825,9 @@ export function evaluateInstitutionalEngine(
   if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
   if (executionRisk.stopFailure) {
     const stopFailureReasons: Record<ProtectedStopLossFailure, string> = {
-      MISSING_OR_NONFINITE_STOP_INPUT: "LTF execution stop unavailable: qualifying sweep or execution-OB anchor is missing or non-finite.",
-      INVALID_EXECUTION_OB_GEOMETRY: "Invalid LTF execution OB geometry: distal and proximal boundaries are inverted or non-positive.",
-      INVALID_STOP_BUFFER: "Invalid LTF execution stop buffer: buffer is negative or non-finite.",
-      BUFFERED_STOP_NONPOSITIVE: "Buffered LTF execution stop is non-positive.",
+      MISSING_OR_NONFINITE_STOP_INPUT: "HTF protected-level stop unavailable: protected level or entry is missing or non-finite.",
+      INVALID_STOP_BUFFER: "Invalid HTF protected-level stop buffer: buffer is negative or non-finite.",
+      BUFFERED_STOP_NONPOSITIVE: "Buffered HTF protected-level stop is non-positive.",
       STOP_NOT_BEYOND_ENTRY: direction === "LONG"
         ? "Invalid LONG execution stop: buffered SL is not below the proximal LTF entry."
         : "Invalid SHORT execution stop: buffered SL is not above the proximal LTF entry.",
