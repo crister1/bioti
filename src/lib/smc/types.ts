@@ -157,6 +157,10 @@ export interface AnalysisResult {
   poi: POI;
   /** Primary HTF order block selected and validated by the institutional state machine. */
   institutionalOb?: OrderBlock | null;
+  /** Separate post-tap LTF execution order block; never replaces the Primary HTF POI. */
+  institutionalExecutionOb?: OrderBlock | null;
+  /** Mandatory displacement-linked FVG qualifying the LTF execution order block. */
+  institutionalExecutionFvg?: FairValueGap | null;
   /** Two-Tier BTC Confluence audit (altcoins only, when BTC context was supplied). */
   btcConfluence?: import("./twoTierBtcConfluence").ModifierOutput;
   /** Extreme POI premium/discount eligibility of the MTF Decisional POI, evaluated on closed native Extreme-hierarchy candles at this setup cutoff. */
