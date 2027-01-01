@@ -384,7 +384,10 @@ export function evaluateInstitutionalEngine(
     const invalidatedByHtfClose = direction === "LONG"
       ? suffixMinClose[candidateObIndex + 1] < obBodyMidpoint
       : suffixMaxClose[candidateObIndex + 1] > obBodyMidpoint;
-    const invalidatedByLtfClose = ltf.some(c => c.ts > candidateOb.ts &&
+    // LTF closes are only eligible after the native HTF OB candle itself
+    // has closed; earlier sub-bars belong to an unfinished origin candle.
+    const obConfirmedTs = candidateOb.ts + timeframeDurationMs(htfTimeframe);
+    const invalidatedByLtfClose = ltf.some(c => c.ts >= obConfirmedTs &&
       (direction === "LONG" ? c.close < obBodyMidpoint : c.close > obBodyMidpoint));
     const candidateObInvalidated = invalidatedByHtfClose || invalidatedByLtfClose;
     if (candidateObInvalidated) {
