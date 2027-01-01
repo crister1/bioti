@@ -1,6 +1,6 @@
 import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
-import { evaluateScob, idmSwept, pipSize, validateProtectedLevels, type ProtectedLevels } from "./institutional";
+import { evaluateScob, idmSwept, pipSize } from "./institutional";
 import { findBestInducementForPOI } from "./idm";
 
 export interface InstitutionalEngineResult {
@@ -397,7 +397,6 @@ export function evaluateInstitutionalEngine(
   entryHint?: number,
   htfTimeframe: Timeframe = "1H",
   mode: "strict" | "frequency" = "strict",
-  legacyProtectedLevels?: ProtectedLevels,
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -411,15 +410,7 @@ export function evaluateInstitutionalEngine(
   const side = direction === "LONG" ? "LOW" : "HIGH";
   const opposite = direction === "LONG" ? "HIGH" : "LOW";
   const ext = (c: Candle) => direction === "LONG" ? c.low : c.high;
-  // Protected-level identity is owned by the legacy validator. The newer
-  // engine may validate the downstream displacement/OB/FVG chain, but it
-  // must never independently promote an arbitrary confirmed swing.
-  const legacyLevels = legacyProtectedLevels ?? validateProtectedLevels(htf);
-  const legacyCandidate = direction === "LONG" ? legacyLevels.protectedLow : legacyLevels.protectedHigh;
-  const allSidePivots = pivots.filter(p => p.side === side);
-  const sweeps: Pivot[] = legacyCandidate
-    ? [{ index: legacyCandidate.index, price: legacyCandidate.price, side }]
-    : [];
+  const sweeps = pivots.filter(p => p.side === side);
   const opposing = pivots.filter(p => p.side === opposite);
   let protectedPivot: Pivot | undefined;
   let displacementIndex = -1;
@@ -445,14 +436,16 @@ export function evaluateInstitutionalEngine(
   let candidateFailure: string | undefined;
 
   for (const candidate of [...sweeps].reverse()) {
-    // Anchor the chain to the exact same-side pool that the legacy validator
-    // records as swept by this protected pivot.
     let previousPool: Pivot | undefined;
-    if (legacyCandidate?.index === candidate.index && legacyCandidate.sweptLevel != null) {
-      const tolerance = 0.1 * pipSize(htf[htf.length - 1].close);
-      previousPool = allSidePivots.find(p =>
-        p.index < candidate.index && Math.abs(p.price - legacyCandidate.sweptLevel!) <= tolerance
-      );
+    for (let k = sweeps.length - 1; k >= 0; k--) {
+      const p = sweeps[k];
+      // The raided reference pool must itself have been confirmed before
+      // the candidate swing forms; otherwise the sweep is not knowable in real time.
+      if (p.index + 2 < candidate.index && (direction === "LONG"
+        ? candidate.price < p.price : candidate.price > p.price)) {
+        previousPool = p;
+        break;
+      }
     }
     if (!previousPool) continue;
 
