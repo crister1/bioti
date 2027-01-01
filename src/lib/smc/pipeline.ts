@@ -586,7 +586,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode, canonicalRange));
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode, canonicalRange ?? null));
   // Setup 3 and the legacy HTF range resolver now share one canonical
   // protected-level → external-liquidity range. The institutional engine owns
   // structural qualification; this pipeline-owned range owns PD/equilibrium/TP2.
