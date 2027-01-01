@@ -198,12 +198,12 @@ describe("Backtester performance forensics", () => {
     expect(d!.maxLtfWindow).toBe(94);
     expect(d!.totalMs).toBeGreaterThanOrEqual(d!.engineMs);
     expect(d!.pipelineStageCalls.buildPOI).toBe(d!.engineCalls * 2);
-    expect(d!.pipelineStageCalls.protectedLevels).toBe(d!.engineCalls * 2);
+    expect(d!.pipelineStageCalls.institutionalStateMachine).toBe(d!.engineCalls);
     // Flat candles never tap a valid protected POI, so the POI-gated structure
     // detectors must not run. Keep this assertion aligned with the live pipeline.
     expect(d!.pipelineStageCalls.choch).toBeUndefined();
     expect(d!.pipelineStageCalls.latestChoch).toBeUndefined();
-    expect(d!.pipelineStageMs.protectedLevels).toBeGreaterThanOrEqual(0);
+    expect(d!.pipelineStageMs.institutionalStateMachine).toBeGreaterThanOrEqual(0);
     expect(d!.pipelineStageMs.pdArrayEngine).toBeGreaterThanOrEqual(0);
     expect(profiled.trades).toEqual(plain.trades);
     expect(profiled.signalsScored).toBe(plain.signalsScored);
@@ -221,7 +221,7 @@ describe("Backtester performance forensics", () => {
     // Emit raw measurements for CI artifacts/logs; deliberately no flaky wall-clock threshold.
     console.info("[backtester-forensics:matrix-baseline]", JSON.stringify(reports));
     for (const report of reports) {
-      expect(report.pipelineStageCalls.protectedLevels).toBe(report.engineCalls * 2);
+      expect(report.pipelineStageCalls.institutionalStateMachine).toBe(report.engineCalls);
       expect(report.pipelineStageCalls.buildPOI).toBe(report.engineCalls * 2);
     }
     expect(reports.map((report) => report.matrix)).toEqual(["A", "B", "C", "D"]);
@@ -237,7 +237,7 @@ describe("Backtester performance forensics", () => {
     });
 
     console.info("[backtester-forensics:scaling-baseline]", JSON.stringify(reports));
-    expect(reports[2].pipelineStageCalls.protectedLevels).toBe(reports[2].engineCalls * 2);
+    expect(reports[2].pipelineStageCalls.institutionalStateMachine).toBe(reports[2].engineCalls);
     expect(reports[2].pipelineStageMs).toBeDefined();
     expect(reports.map((report) => report.totalLtfCandlesEvaluated)).toEqual([
       (126 * 127) / 2,
