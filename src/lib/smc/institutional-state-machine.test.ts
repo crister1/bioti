@@ -189,28 +189,27 @@ describe("adaptive price-based institutional SL buffer", () => {
 
 describe("complete IDM-led CHoCH chronology", () => {
   function reversalCandles(strictBreak: boolean): Candle[] {
-    const candles = Array.from({ length: 16 }, (_, i) => ({
+    const candles = Array.from({ length: 17 }, (_, i) => ({
       ts: i, open: 12, high: 13, low: 11, close: 12, volume: 100,
     }));
-    // Prior confirmed low/high, then a confirmed lower-low and lower-high.
+    // Prior confirmed low/high, followed by a lower-low and lower-high.
     candles[2] = { ...candles[2], low: 10 };
     candles[4] = { ...candles[4], high: 16 };
-    candles[6] = { ...candles[6], low: 8 };
-    candles[10] = { ...candles[10], high: 14 };
-    // Break below the LL after the LH is confirmed. Frequency accepts the wick;
-    // strict requires the candle body to close below the LL.
-    candles[13] = { ...candles[13], low: 7, close: strictBreak ? 7 : 12, open: 12 };
-    // Reclaim above the LH only after the OB tap.
-    candles[15] = { ...candles[15], open: 13, close: 15, high: 16 };
+    candles[7] = { ...candles[7], low: 8 };
+    candles[11] = { ...candles[11], high: 14 };
+    // The break is after LH confirmation; frequency uses the wick, strict the close.
+    candles[14] = { ...candles[14], low: 7, close: strictBreak ? 7 : 12, open: 12 };
+    // OB tap follows the sweep; reclaim follows the tap.
+    candles[16] = { ...candles[16], open: 13, close: 15, high: 16 };
     return candles;
   }
 
-  it("accepts the full LL → LH → wick break → reclaim sequence in frequency mode", () => {
-    expect(detectPostTapLtfConfirmation(reversalCandles(false), 14, "LONG", false, 13)).toBe("CHOCH");
+  it("accepts LL → LH → wick break → OB tap → reclaim in frequency mode", () => {
+    expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", false, 14)).toBe("CHOCH");
   });
 
   it("requires a body-close break below LL in strict mode", () => {
-    expect(detectPostTapLtfConfirmation(reversalCandles(false), 14, "LONG", true, 13)).toBeNull();
-    expect(detectPostTapLtfConfirmation(reversalCandles(true), 14, "LONG", true, 13)).toBe("CHOCH");
+    expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", true, 14)).toBeNull();
+    expect(detectPostTapLtfConfirmation(reversalCandles(true), 15, "LONG", true, 14)).toBe("CHOCH");
   });
 });
