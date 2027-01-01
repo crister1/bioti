@@ -49,6 +49,8 @@ export interface InstitutionalEngineResult {
   obTapped: boolean;
   ltfConfirmed: boolean;
   ltfConfirmation: "CHOCH" | null;
+  /** Which post-tap CHoCH route confirmed: standard main structure or IDM-led alternative. */
+  ltfChochType: "MAIN_CHOCH" | "ALTERNATIVE_CHOCH" | null;
   executionObHigh: number | null;
   executionObLow: number | null;
   executionObTs: number | null;
@@ -459,16 +461,16 @@ function findIdmLedChochConfirmationIndex(
   return -1;
 }
 
-function findPostTapChochConfirmationIndex(
+function findPostTapChochConfirmation(
   candles: Candle[], tapIndex: number, direction: Direction, strictMode: boolean,
   idmSweepIndex = -1,
-): number {
-  // IDM-led path: an already-confirmed LH/HL is reclaimed only after the
-  // IDM sweep and subsequent primary-OB tap. This path is shared by both modes.
+): { index: number; type: "MAIN_CHOCH" | "ALTERNATIVE_CHOCH" } | null {
+  // Alternative CHoCH: an already-confirmed LH/HL is reclaimed after IDM sweep
+  // and the subsequent Primary-OB tap.
   const idmLedIndex = findIdmLedChochConfirmationIndex(candles, tapIndex, idmSweepIndex, direction, strictMode);
-  if (idmLedIndex >= 0) return idmLedIndex;
+  if (idmLedIndex >= 0) return { index: idmLedIndex, type: "ALTERNATIVE_CHOCH" };
 
-  // Standard post-tap reversal path: pivots must form after the primary-OB tap.
+  // Main CHoCH: the complete reversal structure forms after the Primary-OB tap.
   const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
   const lows = pivots.filter(p => p.side === "LOW");
   const highs = pivots.filter(p => p.side === "HIGH");
@@ -490,9 +492,9 @@ function findPostTapChochConfirmationIndex(
       if (breakIndex < 0) continue;
       const confirmation = candles.findIndex((c, i) =>
         i > breakIndex && c.close > lh.price && c.close > c.open);
-      if (confirmation >= 0) return confirmation;
+      if (confirmation >= 0) return { index: confirmation, type: "MAIN_CHOCH" };
     }
-    return -1;
+    return null;
   }
 
   for (let a = 0; a < highs.length; a++) {
@@ -511,9 +513,16 @@ function findPostTapChochConfirmationIndex(
     if (breakIndex < 0) continue;
     const confirmation = candles.findIndex((c, i) =>
       i > breakIndex && c.close < hl.price && c.close < c.open);
-    if (confirmation >= 0) return confirmation;
+    if (confirmation >= 0) return { index: confirmation, type: "MAIN_CHOCH" };
   }
-  return -1;
+  return null;
+}
+
+function findPostTapChochConfirmationIndex(
+  candles: Candle[], tapIndex: number, direction: Direction, strictMode: boolean,
+  idmSweepIndex = -1,
+): number {
+  return findPostTapChochConfirmation(candles, tapIndex, direction, strictMode, idmSweepIndex)?.index ?? -1;
 }
 
 /** Strict four-stage CHoCH: LL -> LH -> close below LL -> bullish close above LH (and SHORT mirror). */
@@ -786,9 +795,10 @@ export function evaluateInstitutionalEngine(
 
   // Execution is CHoCH-led only. A SCOB or an unrelated FVG cannot substitute
   // for the post-tap structural reversal and its displacement-linked imbalance.
-  const chochIndex = obTapped
-    ? findPostTapChochConfirmationIndex(ltf, tapIndex, direction, mode === "strict", sweepIndex)
-    : -1;
+  const chochConfirmation = obTapped
+    ? findPostTapChochConfirmation(ltf, tapIndex, direction, mode === "strict", sweepIndex)
+    : null;
+  const chochIndex = chochConfirmation?.index ?? -1;
   const executionObCandidate = chochIndex >= 0
     ? selectLtfExecutionOb(ltf, tapIndex, chochIndex, direction)
     : null;
@@ -872,6 +882,7 @@ export function evaluateInstitutionalEngine(
     externalTs: htf[selectedExternal.index].ts,
     equilibrium, premiumDiscount: authoritativePd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation,
+    ltfChochType: executionOb ? (chochConfirmation?.type ?? null) : null,
     executionObHigh: executionOb?.obHigh ?? null,
     executionObLow: executionOb?.obLow ?? null,
     executionObTs: executionOb?.obTs ?? null,
