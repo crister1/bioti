@@ -470,8 +470,9 @@ export function findPostSweepObTapIndices(
       if (idmSwept(idmLevel, wickExtreme, direction, sweepPip)) sweepIndex = i;
     }
 
-    // Check the sweep candle too: it may also overlap the primary OB.
-    if (sweepIndex >= 0 && candle.high >= obLow && candle.low <= obHigh) {
+    // The primary-OB tap must be a distinct later closed candle.
+    // A single candle cannot establish both chronological stages.
+    if (sweepIndex >= 0 && i > sweepIndex && candle.high >= obLow && candle.low <= obHigh) {
       tapIndex = i;
       break;
     }
