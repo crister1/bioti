@@ -258,6 +258,15 @@ describe("complete IDM-led CHoCH chronology", () => {
     expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", false, 14)).toBe("CHOCH");
   });
 
+  it("does not reuse a counter-directional break that happened before the IDM sweep", () => {
+    const candles = reversalCandles(false);
+    // The structural LL break occurs before the IDM sweep. The sweep candle
+    // itself does not break the LL, so it cannot be reused as post-sweep CHoCH.
+    candles[13] = { ...candles[13], low: 7 };
+    candles[14] = { ...candles[14], low: 9 };
+    expect(detectPostTapLtfConfirmation(candles, 15, "LONG", false, 14)).toBeNull();
+  });
+
   it("requires a body-close break below LL in strict mode", () => {
     expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", true, 14)).toBeNull();
     expect(detectPostTapLtfConfirmation(reversalCandles(true), 15, "LONG", true, 14)).toBe("CHOCH");
