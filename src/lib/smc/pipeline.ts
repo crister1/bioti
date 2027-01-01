@@ -609,16 +609,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     institutionalPdRange.high > institutionalPdRange.low &&
     institutionalPdRange.equilibrium >= institutionalPdRange.low &&
     institutionalPdRange.equilibrium <= institutionalPdRange.high;
-  // The institutional engine's post-tap LTF Execution OB is the sole executable
-  // entry source. The Primary HTF OB remains the parent POI and is never used as
-  // a fallback entry when the mandatory-FVG execution candidate is unavailable.
+  // Planning levels remain anchored to the Primary HTF OB/SL until a valid
+  // post-tap CHoCH-linked LTF Execution OB exists. This fallback is for the
+  // active plan only; executionObValid remains false and cannot authorize a trade.
   executionObValid = institutional.executionEntry != null &&
     institutional.executionObHigh != null && institutional.executionObLow != null &&
     institutional.executionFvgHigh != null && institutional.executionFvgLow != null;
-  entryB = institutional.executionEntry ?? Number.NaN;
-  entryA = institutional.executionFvgHigh != null && institutional.executionFvgLow != null
+  entryB = institutional.activeEntry ?? Number.NaN;
+  entryA = executionObValid && institutional.executionFvgHigh != null && institutional.executionFvgLow != null
     ? (institutional.executionFvgHigh + institutional.executionFvgLow) / 2
-    : Number.NaN;
+    : institutional.activeEntry ?? Number.NaN;
   const checklistLifecycle = deriveChecklistLifecycle(canonicalSweep, institutional);
   // The institutional engine is the single authority for setup confirmation. The
   // legacy setup1/setup2 POI path can be unset even after the state machine has
