@@ -786,7 +786,7 @@ export function evaluateInstitutionalEngine(
 
   // Premium/discount is an execution-stage check. Do not use the primary POI
   // edge as a substitute entry when the post-tap execution OB is still missing.
-  const authoritativeEntry = executionEntry;
+  const authoritativeEntry = executionEntry ?? deriveProximalExecutionEntry(direction, obHigh, obLow);
   const authoritativePd = authoritativeEntry == null
     ? "UNAVAILABLE"
     : direction === "LONG"
