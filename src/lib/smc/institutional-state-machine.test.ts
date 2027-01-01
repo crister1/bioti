@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveInstitutionalExecutionRisk, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -156,6 +156,28 @@ describe("protected stop-loss geometry", () => {
   });
 });
 
+
+describe("stage-aware institutional execution risk", () => {
+  it("does not report stop or sub-1R failures before an execution OB exists", () => {
+    expect(deriveInstitutionalExecutionRisk("LONG", null, 98, null, 120, 1))
+      .toEqual({ stopLoss: null, rr: 0, stopFailure: null });
+  });
+
+  it("does not calculate R:R when the qualifying sweep is unavailable", () => {
+    expect(deriveInstitutionalExecutionRisk("LONG", 105, null, { obHigh: 105, obLow: 100 }, 120, 1))
+      .toEqual({ stopLoss: null, rr: 0, stopFailure: null });
+  });
+
+  it("still rejects genuinely invalid execution-stop geometry", () => {
+    expect(deriveInstitutionalExecutionRisk("LONG", 105, 98, { obHigh: 105, obLow: 100 }, 120, 1))
+      .toMatchObject({ stopLoss: null, rr: 0, stopFailure: "STOP_NOT_BEYOND_ENTRY" });
+  });
+
+  it("evaluates the unchanged 1R threshold only after a valid stop exists", () => {
+    expect(deriveInstitutionalExecutionRisk("LONG", 105, 98, { obHigh: 105, obLow: 100 }, 106, 1))
+      .toEqual({ stopLoss: 97, rr: 0.125, stopFailure: null });
+  });
+});
 
 describe("LTF execution stop failure classification", () => {
   it("distinguishes a missing sweep or execution-OB anchor", () => {
