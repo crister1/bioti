@@ -906,6 +906,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupModel: institutional.authorized ? "SETUP_3_INSTITUTIONAL" : "NONE",
     setupState,
     ltfTrigger,
+    ltfChochType: ltfTrigger === "CHOCH" ? (institutional.ltfChochType ?? undefined) : undefined,
     scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
     protectedLow: direction === "LONG" ? canonicalProtected?.price : undefined,
     protectedHigh: direction === "SHORT" ? canonicalProtected?.price : undefined,
