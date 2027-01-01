@@ -238,8 +238,9 @@ function findIdmLedChochConfirmationIndex(
       if (lh.index + 2 >= sweepIndex) continue;
       const priorHigh = [...highs.slice(0, i)].reverse().find(p => p.index + 2 < lh.index);
       if (!priorHigh || lh.price >= priorHigh.price) continue;
-      return candles.findIndex((c, index) =>
+      const confirmation = candles.findIndex((c, index) =>
         index > tapIndex && c.close > c.open && c.close > lh.price);
+      if (confirmation >= 0) return confirmation;
     }
     return -1;
   }
@@ -249,8 +250,9 @@ function findIdmLedChochConfirmationIndex(
     if (hl.index + 2 >= sweepIndex) continue;
     const priorLow = [...lows.slice(0, i)].reverse().find(p => p.index + 2 < hl.index);
     if (!priorLow || hl.price <= priorLow.price) continue;
-    return candles.findIndex((c, index) =>
+    const confirmation = candles.findIndex((c, index) =>
       index > tapIndex && c.close < c.open && c.close < hl.price);
+    if (confirmation >= 0) return confirmation;
   }
   return -1;
 }
