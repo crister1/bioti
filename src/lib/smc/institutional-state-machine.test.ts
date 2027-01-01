@@ -282,4 +282,10 @@ describe("causally anchored LTF execution OB", () => {
   it("rejects an earlier OB even when its later structure and FVG otherwise qualify", () => {
     expect(selectLtfExecutionOb(bullishDisplacement(), 9, 10, "LONG")).toBeNull();
   });
+
+  it("rejects an execution OB mitigated after its FVG but before evaluation", () => {
+    const candles = bullishDisplacement();
+    candles.push({ ts: 13, open: 100, high: 101, low: 98, close: 100, volume: 100 });
+    expect(selectLtfExecutionOb(candles, 6, 10, "LONG")).toBeNull();
+  });
 });
