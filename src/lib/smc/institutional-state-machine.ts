@@ -441,7 +441,7 @@ function findIdmLedChochConfirmationIndex(
       const confirmation = candles.findIndex((c, index) =>
         index > tapIndex && c.close > c.open && c.close > lh.price);
       if (confirmation < 0) continue;
-      const breakIndex = candles.findIndex((c, index) => index > lhAvailable && index < confirmation && (
+      const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > lhAvailable && index < confirmation && (
         strictMode ? c.close < ll.price : c.low < ll.price
       ));
       if (breakIndex >= 0) return confirmation;
@@ -462,7 +462,7 @@ function findIdmLedChochConfirmationIndex(
     const confirmation = candles.findIndex((c, index) =>
       index > tapIndex && c.close < c.open && c.close < hl.price);
     if (confirmation < 0) continue;
-    const breakIndex = candles.findIndex((c, index) => index > hlAvailable && index < confirmation && (
+    const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > hlAvailable && index < confirmation && (
       strictMode ? c.close > hh.price : c.high > hh.price
     ));
     if (breakIndex >= 0) return confirmation;
