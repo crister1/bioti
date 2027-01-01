@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -156,6 +156,34 @@ describe("protected stop-loss geometry", () => {
   });
 });
 
+
+describe("LTF execution stop failure classification", () => {
+  it("distinguishes a missing sweep or execution-OB anchor", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, Number.NaN, 102, 99, 1))
+      .toMatchObject({ stopLoss: null, failure: "MISSING_OR_NONFINITE_STOP_INPUT" });
+  });
+
+  it("distinguishes invalid execution-OB geometry", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, 98, 99, 101, 1))
+      .toMatchObject({ stopLoss: null, failure: "INVALID_EXECUTION_OB_GEOMETRY" });
+  });
+
+  it("distinguishes an invalid buffer", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, 98, 102, 99, Number.NaN))
+      .toMatchObject({ stopLoss: null, failure: "INVALID_STOP_BUFFER" });
+  });
+
+  it("distinguishes a buffered stop that is not beyond entry", () => {
+    expect(deriveProtectedStopLossResult("LONG", 98, 99, 100, 99, 1))
+      .toMatchObject({ stopLoss: null, failure: "STOP_NOT_BEYOND_ENTRY" });
+  });
+
+  it("returns the valid stop while preserving the legacy numeric helper", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, 98, 102, 99, 1))
+      .toEqual({ stopLoss: 97, failure: null });
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 102, 99, 1)).toBe(97);
+  });
+});
 
 describe("adaptive price-based institutional SL buffer", () => {
   it("uses 0.20% when recent and baseline volatility are equal", () => {
