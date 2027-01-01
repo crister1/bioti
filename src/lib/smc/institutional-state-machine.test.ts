@@ -134,76 +134,64 @@ describe("external dealing-range liquidity", () => {
   });
 });
 
-describe("protected stop-loss geometry", () => {
-  it("places a LONG stop below both the protected low and primary OB low", () => {
-    expect(deriveProtectedStopLoss("LONG", 100, 98, 102, 99, 1)).toBe(97);
+describe("HTF protected-level stop-loss geometry", () => {
+  it("places a LONG stop beyond Protected Low independent of LTF/OB geometry", () => {
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 1)).toBe(97);
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 0.5)).toBe(97.5);
   });
-
-  it("places a SHORT stop above both the protected high and primary OB high", () => {
-    expect(deriveProtectedStopLoss("SHORT", 100, 102, 101, 98, 1)).toBe(103);
+  it("places a SHORT stop beyond Protected High independent of LTF/OB geometry", () => {
+    expect(deriveProtectedStopLoss("SHORT", 100, 102, 1)).toBe(103);
+    expect(deriveProtectedStopLoss("SHORT", 100, 102, 0.5)).toBe(102.5);
   });
-
-  it("rejects a LONG stop that cannot be placed below entry", () => {
-    expect(deriveProtectedStopLoss("LONG", 98, 99, 100, 99, 1)).toBeNull();
-  });
-
-  it("rejects a SHORT stop that cannot be placed above entry", () => {
-    expect(deriveProtectedStopLoss("SHORT", 105, 101, 103, 100, 1)).toBeNull();
-  });
-
-  it("rejects invalid or inverted order-block bounds", () => {
-    expect(deriveProtectedStopLoss("LONG", 100, 98, 99, 101, 1)).toBeNull();
+  it("rejects a protected-level stop that is not beyond entry", () => {
+    expect(deriveProtectedStopLoss("LONG", 98, 99, 1)).toBeNull();
+    expect(deriveProtectedStopLoss("SHORT", 105, 101, 1)).toBeNull();
   });
 });
 
 
 describe("stage-aware institutional execution risk", () => {
   it("does not report stop or sub-1R failures before an execution OB exists", () => {
-    expect(deriveInstitutionalExecutionRisk("LONG", null, 98, null, 120, 1))
+    expect(deriveInstitutionalExecutionRisk("LONG", null, 98, 120, 1))
       .toEqual({ stopLoss: null, rr: 0, stopFailure: null });
   });
 
-  it("does not calculate R:R when the qualifying sweep is unavailable", () => {
-    expect(deriveInstitutionalExecutionRisk("LONG", 105, null, { obHigh: 105, obLow: 100 }, 120, 1))
+  it("does not calculate R:R when the HTF protected level is unavailable", () => {
+    expect(deriveInstitutionalExecutionRisk("LONG", 105, null, 120, 1))
       .toEqual({ stopLoss: null, rr: 0, stopFailure: null });
   });
 
   it("still rejects genuinely invalid execution-stop geometry", () => {
-    expect(deriveInstitutionalExecutionRisk("LONG", 98, 99, { obHigh: 100, obLow: 99 }, 120, 1))
+    expect(deriveInstitutionalExecutionRisk("LONG", 98, 99, 120, 1))
       .toMatchObject({ stopLoss: null, rr: 0, stopFailure: "STOP_NOT_BEYOND_ENTRY" });
   });
 
   it("evaluates the unchanged 1R threshold only after a valid stop exists", () => {
-    expect(deriveInstitutionalExecutionRisk("LONG", 105, 98, { obHigh: 105, obLow: 100 }, 106, 1))
+    expect(deriveInstitutionalExecutionRisk("LONG", 105, 98, 106, 1))
       .toEqual({ stopLoss: 97, rr: 0.125, stopFailure: null });
   });
 });
 
 describe("LTF execution stop failure classification", () => {
-  it("distinguishes a missing sweep or execution-OB anchor", () => {
-    expect(deriveProtectedStopLossResult("LONG", 100, Number.NaN, 102, 99, 1))
+  it("distinguishes a missing HTF protected-level anchor", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, Number.NaN, 1))
       .toMatchObject({ stopLoss: null, failure: "MISSING_OR_NONFINITE_STOP_INPUT" });
   });
 
-  it("distinguishes invalid execution-OB geometry", () => {
-    expect(deriveProtectedStopLossResult("LONG", 100, 98, 99, 101, 1))
-      .toMatchObject({ stopLoss: null, failure: "INVALID_EXECUTION_OB_GEOMETRY" });
-  });
-
   it("distinguishes an invalid buffer", () => {
-    expect(deriveProtectedStopLossResult("LONG", 100, 98, 102, 99, Number.NaN))
+    expect(deriveProtectedStopLossResult("LONG", 100, 98, Number.NaN))
       .toMatchObject({ stopLoss: null, failure: "INVALID_STOP_BUFFER" });
   });
 
   it("distinguishes a buffered stop that is not beyond entry", () => {
-    expect(deriveProtectedStopLossResult("LONG", 98, 99, 100, 99, 1))
+    expect(deriveProtectedStopLossResult("LONG", 98, 99, 1))
       .toMatchObject({ stopLoss: null, failure: "STOP_NOT_BEYOND_ENTRY" });
   });
 
-  it("returns the valid stop while preserving the legacy numeric helper", () => {
-    expect(deriveProtectedStopLossResult("LONG", 100, 98, 102, 99, 1))
+  it("returns the valid HTF protected-level stop", () => {
+    expect(deriveProtectedStopLossResult("LONG", 100, 98, 1))
       .toEqual({ stopLoss: 97, failure: null });
-    expect(deriveProtectedStopLoss("LONG", 100, 98, 102, 99, 1)).toBe(97);
+    expect(deriveProtectedStopLoss("LONG", 100, 98, 1)).toBe(97);
   });
 });
 
