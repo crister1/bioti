@@ -242,8 +242,8 @@ export function selectLtfExecutionOb(
   const candidate = detectSMCZones(candles).zones
     .filter((zone) => zone.direction === direction)
     .filter((zone) => zone.startIndex > tapIndex && zone.displacementIndex > tapIndex)
-    .filter((zone) => zone.displacementIndex <= chochIndex)
-    .filter((zone) => zone.fvg.index >= zone.endIndex + 2 && zone.fvg.index <= chochIndex + 2)
+    .filter((zone) => zone.displacementIndex === chochIndex)
+    .filter((zone) => zone.fvg.index >= zone.displacementIndex && zone.fvg.index <= zone.displacementIndex + 2)
     .filter((zone) => zone.fvg.index < candles.length)
     .filter((zone) => zone.mitigatedIndex == null || zone.mitigatedIndex > zone.fvg.index)
     .filter((zone) => direction === "LONG"
