@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   candleOverlapsPoi, evaluateScob, estimatedSpread, pushedThrough, riskBuffer,
-  isCanonicalProtectedSweep, validateProtectedLevels, type POITrack, type SetupState,
+  isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel, type ProtectedLevels,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
@@ -329,38 +329,42 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     [matrix.mtf]: views.mtf,
     [matrix.htf]: views.htf,
   };
-  // Canonical matrix-native dealing range: validated protected level to the
-  // opposing confirmed external swing. All PD consumers below use this same range.
-  const canonicalLevels = measure("protectedLevels", () =>
-    memoized(input, "protectedLevels", [views.htf], "canonical-htf", () => validateProtectedLevels(views.htf)));
-  const canonicalProtected = direction === "LONG"
-    ? canonicalLevels.protectedLow
-    : canonicalLevels.protectedHigh;
-  // HTF prefixes only advance when a native HTF candle closes. Reuse the
-  // confirmed swing map across intervening LTF evaluations instead of rescanning
-  // the full HTF history on every backtest candle.
-  const canonicalSwings = measure("canonicalSwings", () =>
-    memoized(input, "canonicalSwings", [views.htf], "confirmed-htf", () => findSwings(views.htf)));
-  const canonicalOpposing = measure("canonicalExternalBoundary", () =>
-    memoized(
-      input,
-      "canonicalExternalBoundary",
-      [views.htf],
-      `${direction}|${canonicalProtected?.index ?? "missing"}|${canonicalProtected?.price ?? "missing"}`,
-      () => direction === "LONG"
-        ? canonicalSwings.highs
-            .filter((i) => i > (canonicalProtected?.index ?? Infinity))
-            .map((i) => views.htf[i].high)
-            .filter((v) => Number.isFinite(v) && v > (canonicalProtected?.price ?? Infinity))
-            .reduce((a, b) => Math.max(a, b), -Infinity)
-        : canonicalSwings.lows
-            .filter((i) => i > (canonicalProtected?.index ?? Infinity))
-            .map((i) => views.htf[i].low)
-            .filter((v) => Number.isFinite(v) && v < (canonicalProtected?.price ?? -Infinity))
-            .reduce((a, b) => Math.min(a, b), Infinity),
-    ),
-  );
-  const canonicalRange = canonicalProtected && Number.isFinite(canonicalOpposing)
+  // One structural authority for the whole analysis: the institutional engine
+  // supplies the protected pivot, its actual raided pool, and the opposing external
+  // liquidity boundary. Do not rebuild these values with the legacy swing validator.
+  const institutional = measure("institutionalStateMachine", () =>
+    memoized(input, "institutionalStateMachine", [views.htf, ltfCandles],
+      `${direction}|${matrix.htf}|${mode}`,
+      () => evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode)));
+  const authoritativeProtected: StructuralLevel | undefined =
+    institutional.validStructure &&
+    institutional.protectedLevel != null &&
+    institutional.protectedIndex != null &&
+    institutional.protectedTs != null &&
+    institutional.protectedSweptLevel != null &&
+    institutional.protectedSweepIndex != null
+      ? {
+          price: institutional.protectedLevel,
+          index: institutional.protectedIndex,
+          ts: institutional.protectedTs,
+          side: direction === "LONG" ? "LOW" : "HIGH",
+          tag: direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
+          idmTarget: false,
+          sweptLevel: institutional.protectedSweptLevel,
+          sweepIndex: institutional.protectedSweepIndex,
+        }
+      : undefined;
+  const canonicalLevels: ProtectedLevels = {
+    ...(authoritativeProtected
+      ? direction === "LONG"
+        ? { protectedLow: authoritativeProtected }
+        : { protectedHigh: authoritativeProtected }
+      : {}),
+    engineered: [],
+  };
+  const canonicalProtected = authoritativeProtected;
+  const canonicalOpposing = institutional.validStructure ? institutional.externalLiquidity : null;
+  const canonicalRange = canonicalProtected && canonicalOpposing != null && Number.isFinite(canonicalOpposing)
     ? { protectedLevel: canonicalProtected.price, externalRange: canonicalOpposing, direction }
     : undefined;
   const matrixPd = measure("matrixPD", () => resolveMatrixPD(
@@ -420,7 +424,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
-  const decLevels = measure("protectedLevels", () => memoized(input, "protectedLevels", [views.mtf], "", () => validateProtectedLevels(views.mtf)));
+  // Both POI tracks and all chart/report consumers share the same HTF institutional level.
+  const decLevels = canonicalLevels;
   // Execution POI diagnostics remain available; all PD decisions use canonical HTF levels.
   const extLevels = canonicalLevels;
 
@@ -585,8 +590,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
-  const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode));
   // Capture the exact protected→external range used by the authoritative
   // institutional engine. Reporting must not substitute the parallel legacy
   // POI detector's range, which can be different or unavailable.
