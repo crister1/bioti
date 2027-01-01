@@ -295,7 +295,7 @@ export function detectPostTapLtfConfirmation(
 
   // A SCOB needs two completed setup candles AND a later third candle that
   // actually mitigates the entry. PRE_ENTRY alone is not confirmation.
-  for (let i = tapIndex + 2; i < candles.length; i++) {
+  for (let i = tapIndex + 3; i < candles.length; i++) {
     const scob = evaluateScob(candles.slice(i - 2, i + 1), direction);
     if (scob.phase === "TRIGGERED") {
       scobIndex = i;
