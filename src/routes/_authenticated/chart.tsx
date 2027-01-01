@@ -469,7 +469,7 @@ function ChartPage() {
                           ) : (
                             <>
                               <span className="text-muted-foreground">No-fill reason</span>
-                              <span className="text-right font-medium">{report.status === "NO_FILL" ? report.noFillReason : ""}</span>
+                              <span className="text-right font-medium">{report.status === "NO_FILL" ? `${report.noFillReason}${report.noFillDetail ? ` · ${report.noFillDetail.replaceAll("_", " ")}` : ""}` : ""}</span>
                             </>
                           )}
                           <span className="text-muted-foreground">Stop loss</span>
