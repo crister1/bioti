@@ -55,9 +55,8 @@ export function deriveChecklistLifecycle(
 interface Pivot { index: number; price: number; side: "HIGH" | "LOW" }
 
 /**
- * Place the stop beyond BOTH the protected liquidity extreme and the primary
- * order-block boundary. Returns null when the resulting stop is on the wrong
- * side of entry or any required price is invalid.
+ * Place the stop beyond BOTH the qualifying swept-liquidity extreme and the
+ * selected execution-OB distal boundary. Returns null for invalid geometry.
  */
 /**
  * Adaptive price-based institutional SL buffer.
@@ -623,13 +622,9 @@ export function evaluateInstitutionalEngine(
   const obLow = ob.low;
 
   const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
-  // Classify the proposed execution price, not the latest market close. The pipeline
-  // reports current-price PD separately; authorization must match the actual entry.
-  const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (direction === "LONG" ? obHigh : obLow);
-  const price = entry;
-  const pd = direction === "LONG"
-    ? price < equilibrium ? "DISCOUNT" : price > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
-    : price > equilibrium ? "PREMIUM" : price < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
+  // The legacy entry hint is intentionally ignored: execution is now anchored
+  // exclusively to the validated LTF OB proximal boundary.
+  void entryHint;
 
   // IDM is selected only from confirmed internal pivots formed after the
   // completed BOS, strictly on the protective side of the primary POI.
