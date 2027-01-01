@@ -102,6 +102,8 @@ export interface BacktestTrade {
   tp: number;
   exit: number;
   outcome: "WIN" | "LOSS" | "BREAKEVEN";
+  /** Execution route used to enter the trade. */
+  entryType: "LIMIT" | "MARKET_FALLBACK";
   /** Which level actually resolved the trade. */
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
@@ -450,6 +452,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     executionObHigh: number; executionObLow: number;
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
+    marketFallbackArmed: boolean; entryType: "LIMIT" | "MARKET_FALLBACK";
   };
   type Position = Setup & { fillIdx: number; tp1Touched: boolean; activeSl: number; breakevenMoved: boolean; bestFavorablePrice: number };
   const pending: Setup[] = [];
@@ -492,7 +495,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const closestMissMetrics = resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice);
     const trade: BacktestTrade = {
       ts: candles[p.fillIdx].ts, resolvedTs: candles[exitIdx].ts, direction: p.direction, entry: p.entry, sl: p.sl,
-      tp1: p.tp1, tp: p.tp, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
+      tp1: p.tp1, tp: p.tp, entryType: p.entryType, exit, outcome: r > 0 ? "WIN" : "LOSS", exitReason,
       tp1Touched: p.tp1Touched || exitReason === "TP1" || exitReason === "TP2",
       hitTP1: exitReason === "TP1", timedOut: false, unfilledRunner: false, r,
       reward: p.bestFavorablePrice,
@@ -577,6 +580,42 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     for (let pIdx = pending.length - 1; pIdx >= 0; pIdx--) {
       const p = pending[pIdx];
       if (profiling) profile.fillCandlesScanned++;
+      // A qualifying missed approach arms a market fallback only after this candle
+      // closes. The next candle's open is the first causal executable backtest price.
+      if (p.marketFallbackArmed) {
+        const halfSpread = Math.max(0, p.spread) / 2;
+        const rawOpen = candle.open;
+        const executableEntry = p.direction === "LONG" ? rawOpen + halfSpread : rawOpen - halfSpread;
+        const withinOneR = Number.isFinite(executableEntry) && Math.abs(executableEntry - p.entry) <= p.risk;
+        const validGeometry = p.direction === "LONG"
+          ? executableEntry > p.sl && executableEntry < p.tp
+          : executableEntry < p.sl && executableEntry > p.tp;
+        const nextRisk = Math.abs(executableEntry - p.sl);
+        const meetsMinimumR = nextRisk > 0 && Math.abs(p.tp - executableEntry) / nextRisk >= 3;
+        const slAtOpen = p.direction === "LONG" ? rawOpen <= p.sl : rawOpen >= p.sl;
+        const tp2AtOpen = p.direction === "LONG" ? rawOpen >= p.tp : rawOpen <= p.tp;
+        pending.splice(pIdx, 1);
+        if (withinOneR && validGeometry && meetsMinimumR && !slAtOpen && !tp2AtOpen) {
+          const marketSetup: Setup = {
+            ...p, entry: executableEntry, risk: nextRisk,
+            friction: frictionR(executableEntry, nextRisk, p.spread),
+            entryType: "MARKET_FALLBACK", marketFallbackArmed: false,
+          };
+          const position: Position = {
+            ...marketSetup, fillIdx: i, tp1Touched: false, activeSl: marketSetup.sl,
+            breakevenMoved: false, bestFavorablePrice: executableEntry,
+          };
+          const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
+          if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
+          else positions.push(position);
+        } else {
+          noFill++;
+          if (slAtOpen) slBeforeEntry++;
+          else if (tp2AtOpen) tp2BeforeEntry++;
+          recordNoFill(p, slAtOpen ? "SL_BEFORE_ENTRY" : tp2AtOpen ? "TP2_BEFORE_ENTRY" : "END_OF_DATA", candle.ts);
+        }
+        continue;
+      }
       const decision = evaluatePendingOrderCandle(candle, p.direction, p.entry, p.sl, p.tp1, p.tp, fastTF, p.executionObHigh, p.executionObLow);
       // Record the nearest edge of every candle that did not touch the OB mean,
       // including the candle that invalidates the pending order.
@@ -598,6 +637,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         const stoppedOnFill = p.direction === "LONG" ? candle.low <= p.sl : candle.high >= p.sl;
         if (stoppedOnFill) closePosition(position, "SL", p.sl, i);
         else positions.push(position);
+      } else if (decision === "PENDING") {
+        const expectedSide = p.direction === "LONG" ? candle.close > p.entry : candle.close < p.entry;
+        const closeDistance = Math.abs(candle.close - p.entry);
+        if (expectedSide && closeDistance <= p.risk) p.marketFallbackArmed = true;
       } else if (decision === "SL_BEFORE_ENTRY" || decision === "TP2_BEFORE_ENTRY" || decision === "EXECUTION_OB_INVALIDATED") {
         pending.splice(pIdx, 1);
         noFill++;
@@ -758,6 +801,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       confluenceScore: res.confluence.total,
       confluenceModules: res.confluence.modules.map((module) => ({ ...module })),
       closestMissPrice: null, closestMissDistance: null, closestMissTs: null,
+      marketFallbackArmed: false, entryType: "LIMIT",
     };
     // Pattern Memory is deliberately absent from setup authorization and execution.
     // Every setup accepted by Core SMC proceeds through the normal fill/outcome rules.
@@ -787,6 +831,10 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       if (firstDecision === "TP2_BEFORE_ENTRY") tp2BeforeEntry++;
       recordNoFill(setup, firstDecision, candle.ts);
     } else {
+      const expectedSide = setup.direction === "LONG" ? candle.close > setup.entry : candle.close < setup.entry;
+      if (firstDecision === "PENDING" && expectedSide && Math.abs(candle.close - setup.entry) <= setup.risk) {
+        setup.marketFallbackArmed = true;
+      }
       pending.push(setup);
     }
   }
