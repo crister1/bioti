@@ -282,6 +282,7 @@ export function evaluateInstitutionalEngine(
   entryHint?: number,
   htfTimeframe: Timeframe = "1H",
   mode: "strict" | "frequency" = "strict",
+  dealingRange?: { protectedLevel: number; externalRange: number },
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -407,11 +408,23 @@ export function evaluateInstitutionalEngine(
     return fail(candidateFailure ?? "No swept swing followed by a confirmed body-close structure break.");
   }
 
+  // One canonical dealing range is shared by the legacy HTF range resolver and
+  // Setup 3. The state machine still validates the swept structure, BOS, OB,
+  // IDM and execution sequence; it no longer invents a competing external
+  // boundary/equilibrium from its own pivot-selection heuristic.
+  const canonicalProtected = dealingRange?.protectedLevel ?? protectedPivot.price;
+  const canonicalExternal = dealingRange?.externalRange ?? selectedExternal.price;
+  if (![canonicalProtected, canonicalExternal].every(Number.isFinite) ||
+      canonicalProtected <= 0 || canonicalExternal <= 0 ||
+      (direction === "LONG" ? canonicalExternal <= canonicalProtected : canonicalExternal >= canonicalProtected)) {
+    return fail("The canonical protected-level dealing range is invalid for the confirmed direction.");
+  }
+
   const ob = htf[obIndex];
   const obHigh = ob.high;
   const obLow = ob.low;
 
-  const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
+  const equilibrium = canonicalProtected + 0.5 * (canonicalExternal - canonicalProtected);
   // Classify the proposed execution price, not the latest market close. The pipeline
   // reports current-price PD separately; authorization must match the actual entry.
   const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (direction === "LONG" ? obHigh : obLow);
@@ -462,8 +475,8 @@ export function evaluateInstitutionalEngine(
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const buffer = protectedPivot.price * bufferPercent;
-  const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
-  const tp2 = selectedExternal.price;
+  const stopLoss = deriveProtectedStopLoss(direction, entry, canonicalProtected, obHigh, obLow, buffer);
+  const tp2 = canonicalExternal;
   const tp1 = entry + (tp2 - entry) * 0.5;
   const risk = stopLoss != null ? Math.abs(entry - stopLoss) : 0;
   const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
@@ -478,7 +491,7 @@ export function evaluateInstitutionalEngine(
   if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
   const validStructure = true;
   return {
-    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
+    validStructure, protectedLevel: canonicalProtected, externalLiquidity: canonicalExternal,
     equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
