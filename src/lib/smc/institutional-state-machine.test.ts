@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
