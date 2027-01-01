@@ -275,14 +275,14 @@ describe("Institutional post-IDM primary OB tap chronology", () => {
       .toEqual({ sweepIndex: 1, tapIndex: 2 });
   });
 
-  it("accepts an OB tap on the same candle that sweeps the IDM", () => {
+  it("requires the primary OB tap on a distinct candle after the IDM sweep", () => {
     const candles = [
-      mk(0, 101.5, 102.5, 99.8, 101), // sweeps IDM and overlaps primary OB
-      mk(1, 101, 102, 100.5, 101.5),
+      mk(0, 101.5, 102.5, 99.8, 101), // sweeps IDM and overlaps primary OB: not enough
+      mk(1, 101, 102, 100.5, 101.5), // distinct later candle confirms the OB tap
     ];
 
     expect(findPostSweepObTapIndices(candles, 100, 101, 102, "LONG", 0))
-      .toEqual({ sweepIndex: 0, tapIndex: 0 });
+      .toEqual({ sweepIndex: 0, tapIndex: 1 });
   });
 
   it("mirrors post-sweep tap ordering for SHORT setups", () => {
