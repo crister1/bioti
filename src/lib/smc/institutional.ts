@@ -7,7 +7,6 @@
 import type { Candle, Direction, POI, Timeframe, TimeframeMatrix } from "./types";
 import { timeframeDurationMs } from "./matrix";
 import { atr } from "./atr";
-import { findSwings } from "./liquidity";
 import { detectSMCZones, type SMCZone } from "./zones";
 
 // ---------------------------------------------------------------------------------------
@@ -31,25 +30,17 @@ export function idmSwept(pivot: number, wickExtreme: number, direction: Directio
 // Protected High / Protected Low validation
 // ---------------------------------------------------------------------------------------
 
-export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH" | "SECONDARY_PROTECTED_LOW" | "SECONDARY_PROTECTED_HIGH" | "ENGINEERED_LIQUIDITY";
+export type StructuralTag = "PROTECTED_LOW" | "PROTECTED_HIGH";
 export interface StructuralLevel {
   price: number;
   index: number;
   ts: number;
   side: "LOW" | "HIGH";
   tag: StructuralTag;
-  /** Every non-protected swing is an IDM target usable by Setup 1. */
-  idmTarget: boolean;
   /** Prior same-side liquidity pool swept by the wick that formed this protected pivot. */
   sweptLevel?: number;
   /** Candle index of the protected-pivot raid; the protected level is only canonical when this exists. */
   sweepIndex?: number;
-}
-
-export interface ProtectedLevels {
-  protectedLow?: StructuralLevel;
-  protectedHigh?: StructuralLevel;
-  engineered: StructuralLevel[];
 }
 
 /** True only for the sweep event that created the canonical strong protected swing. */
@@ -59,218 +50,6 @@ export function isCanonicalProtectedSweep(level: StructuralLevel | undefined, di
     level.side === (direction === "LONG" ? "LOW" : "HIGH") &&
     level.sweptLevel != null &&
     level.sweepIndex != null;
-}
-
-/**
- * Track A (LOW) / Track B (HIGH):
- *  1. Multi-point liquidity hunt: the swing's wick sweeps ANY un-swept prior structural/engineered
- *     pool on the same side by ≥0.1 pip, and a body closes back inside the swept level within
- *     REJECT_BARS (wick-only breach / immediate rejection).
- *  2. Entry origin: the swing's wick tip.
- *  3. Displacement: a later candle BODY CLOSE beyond the nearest prior opposite swing (BOS),
- *     before the origin is violated.
- *  4. Swept+BOS → strong PROTECTED_*. If no strong candidate remains intact, the most recent
- *     intact BOS-origin swing is retained as SECONDARY_PROTECTED_*; it is not promoted to the
- *     same confidence class as a swept+BOS level. Non-BOS swings remain ENGINEERED_LIQUIDITY.
- */
-const REJECT_BARS = 3;
-export function validateProtectedLevels(candles: Candle[]): ProtectedLevels {
-  const out: ProtectedLevels = { engineered: [] };
-  if (candles.length < 10) return out;
-  const { highs, lows } = findSwings(candles);
-  const pip = pipSize(candles[candles.length - 1].close);
-  const tol = 0.1 * pip;
-  // Binary-search the previous opposite swing instead of rescanning the pivot list.
-  const prevBefore = (arr: number[], idx: number) => {
-    let lo = 0;
-    let hi = arr.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (arr[mid] < idx) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo > 0 ? arr[lo - 1] : -1;
-  };
-
-  // Suffix extrema make the "was this protected level closed through?" check O(1).
-  const suffixMinClose = new Float64Array(candles.length + 1);
-  const suffixMaxClose = new Float64Array(candles.length + 1);
-  suffixMinClose[candles.length] = Infinity;
-  suffixMaxClose[candles.length] = -Infinity;
-  for (let i = candles.length - 1; i >= 0; i--) {
-    suffixMinClose[i] = Math.min(candles[i].close, suffixMinClose[i + 1]);
-    suffixMaxClose[i] = Math.max(candles[i].close, suffixMaxClose[i + 1]);
-  }
-
-  const evalSide = (side: "LOW" | "HIGH") => {
-    const pivots = side === "LOW" ? lows : highs;
-    const opp = side === "LOW" ? highs : lows;
-    const ext = (c: Candle) => (side === "LOW" ? c.low : c.high);
-    const beyond = (a: number, b: number) => (side === "LOW" ? b - a >= tol : a - b >= tol); // a beyond b by ≥ tol
-
-    // Segment-tree range extrema answer whether any candle swept a prior pool in O(log n),
-    // replacing the old full candle scan inside every (prior pivot, current pivot) pair.
-    const size = 1 << Math.ceil(Math.log2(candles.length));
-    const tree = new Float64Array(size * 2);
-    const isLow = side === "LOW";
-    tree.fill(isLow ? Infinity : -Infinity);
-    for (let i = 0; i < candles.length; i++) tree[size + i] = ext(candles[i]);
-    for (let i = size - 1; i > 0; i--) {
-      tree[i] = isLow ? Math.min(tree[i * 2], tree[i * 2 + 1]) : Math.max(tree[i * 2], tree[i * 2 + 1]);
-    }
-    const rangeExtreme = (from: number, to: number): number => {
-      let left = from + size;
-      let right = to + size;
-      let result = isLow ? Infinity : -Infinity;
-      while (left < right) {
-        if (left & 1) {
-          result = isLow ? Math.min(result, tree[left]) : Math.max(result, tree[left]);
-          left++;
-        }
-        if (right & 1) {
-          --right;
-          result = isLow ? Math.min(result, tree[right]) : Math.max(result, tree[right]);
-        }
-        left >>= 1;
-        right >>= 1;
-      }
-      return result;
-    };
-    const closedThrough = (from: number, price: number) =>
-      isLow ? suffixMinClose[from] < price : suffixMaxClose[from] > price;
-    const protectedC: StructuralLevel[] = [];
-    const bosOrigins: StructuralLevel[] = [];
-
-    // Keep only prior pools that have not been swept since their pivot formed.
-    // Each pool receives its first post-pivot sweep index using a logarithmic
-    // search over the segment tree. A price-priority heap then exposes the most
-    // extreme still-valid pool in O(log P), replacing the nested P × P scan.
-    type Pool = { index: number; price: number; expiresAt: number };
-    const heap: Pool[] = [];
-    const higherPriority = (a: Pool, b: Pool) => isLow ? a.price > b.price : a.price < b.price;
-    const pushPool = (pool: Pool) => {
-      heap.push(pool);
-      let i = heap.length - 1;
-      while (i > 0) {
-        const parent = (i - 1) >>> 1;
-        if (!higherPriority(heap[i], heap[parent])) break;
-        [heap[i], heap[parent]] = [heap[parent], heap[i]];
-        i = parent;
-      }
-    };
-    const popPool = () => {
-      const first = heap[0];
-      const last = heap.pop();
-      if (heap.length && last) {
-        heap[0] = last;
-        let i = 0;
-        for (;;) {
-          const left = i * 2 + 1;
-          const right = left + 1;
-          let best = i;
-          if (left < heap.length && higherPriority(heap[left], heap[best])) best = left;
-          if (right < heap.length && higherPriority(heap[right], heap[best])) best = right;
-          if (best === i) break;
-          [heap[i], heap[best]] = [heap[best], heap[i]];
-          i = best;
-        }
-      }
-      return first;
-    };
-    const firstSweepAfter = (pivotIndex: number, poolPrice: number): number => {
-      const from = pivotIndex + 1;
-      const threshold = isLow ? poolPrice - tol : poolPrice + tol;
-      const sweptAt = (to: number) => {
-        const extreme = rangeExtreme(from, to + 1);
-        return isLow ? extreme <= threshold : extreme >= threshold;
-      };
-      if (from >= candles.length || !sweptAt(candles.length - 1)) return Infinity;
-      let lo = from;
-      let hi = candles.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (sweptAt(mid)) hi = mid;
-        else lo = mid + 1;
-      }
-      return lo;
-    };
-
-    let addCursor = 0;
-    for (const pi of pivots) {
-      while (addCursor < pivots.length && pivots[addCursor] < pi) {
-        const qi = pivots[addCursor++];
-        const poolPrice = ext(candles[qi]);
-        pushPool({ index: qi, price: poolPrice, expiresAt: firstSweepAfter(qi, poolPrice) });
-      }
-      while (heap.length && heap[0].expiresAt < pi) popPool();
-
-      const tip = ext(candles[pi]);
-      // Preserve the original wick-only raid + body rejection rule. If the
-      // most extreme active pool is not reclaimed within REJECT_BARS, inspect
-      // the next eligible pool; skipped heap entries are restored for later pivots.
-      const deferred: Pool[] = [];
-      let sweptLevel: number | undefined;
-      const rejectEnd = Math.min(candles.length, pi + 1 + REJECT_BARS);
-      while (heap.length) {
-        const candidatePool = heap[0];
-        if (!beyond(tip, candidatePool.price)) break;
-        let rejected = false;
-        for (let k = pi; k < rejectEnd; k++) {
-          const close = candles[k].close;
-          if (side === "LOW" ? close > candidatePool.price : close < candidatePool.price) {
-            rejected = true;
-            break;
-          }
-        }
-        if (rejected) {
-          sweptLevel = candidatePool.price;
-          break;
-        }
-        deferred.push(popPool()!);
-      }
-      for (const pool of deferred) pushPool(pool);
-      const swept = sweptLevel != null;
-
-      // 3. BOS by body close beyond the nearest prior opposite swing, origin intact.
-      const oi = prevBefore(opp, pi);
-      let bos = false;
-      if (oi >= 0) {
-        const lvl = side === "LOW" ? candles[oi].high : candles[oi].low;
-        for (let j = pi + 1; j < candles.length; j++) {
-          if (beyond(ext(candles[j]), tip)) break;
-          if (side === "LOW" ? candles[j].close > lvl : candles[j].close < lvl) { bos = true; break; }
-        }
-      }
-      const prot = swept && bos;
-      const lvl: StructuralLevel = {
-        price: tip, index: pi, ts: candles[pi].ts, side,
-        tag: prot ? (side === "LOW" ? "PROTECTED_LOW" : "PROTECTED_HIGH") : "ENGINEERED_LIQUIDITY",
-        idmTarget: !prot,
-        ...(prot && sweptLevel != null ? { sweptLevel, sweepIndex: pi } : {}),
-      };
-      if (prot) protectedC.push(lvl); else out.engineered.push(lvl);
-      if (bos) bosOrigins.push(lvl);
-    }
-    // 4. Retention: latest intact strong level first. If none survives, retain the most recent
-    // intact BOS-origin swing as a secondary structural level. Do not resurrect the most
-    // extreme historical swing: recency is the fallback tie-break, not price extremity.
-    for (let i = protectedC.length - 1; i >= 0; i--) {
-      if (!closedThrough(protectedC[i].index + 1, protectedC[i].price)) return protectedC[i];
-    }
-    const intact = bosOrigins.filter((l) => !closedThrough(l.index + 1, l.price));
-    if (!intact.length) return undefined;
-    const anchor = intact.reduce((a, b) => (b.index > a.index ? b : a));
-    out.engineered = out.engineered.filter((e) => e !== anchor);
-    return {
-      ...anchor,
-      tag: side === "LOW" ? "SECONDARY_PROTECTED_LOW" : "SECONDARY_PROTECTED_HIGH",
-      idmTarget: false,
-    } as StructuralLevel;
-  };
-
-  out.protectedLow = evalSide("LOW");
-  out.protectedHigh = evalSide("HIGH");
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -395,11 +174,10 @@ export function evaluateSetup2(
   ltf: Candle[],
   htf: Candle[],
   _zone: SMCZone | null,
-  levels: ProtectedLevels,
+  protectedCandidate: StructuralLevel | undefined,
   direction: Direction,
   htfTimeframe: Timeframe,
 ): Setup2Result {
-  const protectedCandidate = direction === "LONG" ? levels.protectedLow : levels.protectedHigh;
   // Setup 2 is exclusively a protected-level raid. Never fall back to internal
   // engineered-liquidity/IDM swings, even when the protected level is unavailable.
   if (!protectedCandidate) {
