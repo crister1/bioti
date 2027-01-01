@@ -36,6 +36,11 @@ export interface InstitutionalEngineResult {
   executionFvgLow: number | null;
   executionFvgTs: number | null;
   executionEntry: number | null;
+  /** Active trade-planning entry: Primary OB before LTF execution confirmation, then LTF OB. */
+  activeEntry: number | null;
+  /** Active SL mirrors activeEntry's source and switches only with a valid LTF execution OB. */
+  activeStopLoss: number | null;
+  riskSource: "PRIMARY" | "LTF_EXECUTION" | null;
   executionSweepExtreme: number | null;
   rr: number;
   tp1: number | null;
@@ -595,7 +600,8 @@ export function evaluateInstitutionalEngine(
     idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
     executionObHigh: null, executionObLow: null, executionObTs: null,
     executionFvgHigh: null, executionFvgLow: null, executionFvgTs: null,
-    executionEntry: null, executionSweepExtreme: null, rr: 0,
+    executionEntry: null, activeEntry: null, activeStopLoss: null, riskSource: null,
+    executionSweepExtreme: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
   if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
@@ -788,17 +794,37 @@ export function evaluateInstitutionalEngine(
       : authoritativeEntry > equilibrium ? "PREMIUM" : authoritativeEntry < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
-  const bufferAnchor = executionSweepExtreme ?? protectedPivot.price;
-  const buffer = bufferAnchor * bufferPercent;
   const tp2 = selectedExternal.price;
-  const executionRisk = deriveInstitutionalExecutionRisk(
-    direction, executionEntry, executionSweepExtreme,
-    executionOb ? { obHigh: executionOb.obHigh, obLow: executionOb.obLow } : null,
-    tp2, buffer,
-  );
-  const stopLoss = executionRisk.stopLoss;
-  const rr = executionRisk.rr;
-  const tp1 = authoritativeEntry == null ? null : authoritativeEntry + (tp2 - authoritativeEntry) * 0.5;
+  const primaryEntry = deriveProximalExecutionEntry(direction, obHigh, obLow);
+  const primaryBufferAnchor = protectedSweptLevel ?? protectedPivot.price;
+  const primaryBuffer = primaryBufferAnchor * bufferPercent;
+  const primaryStop = primaryEntry == null || protectedSweptLevel == null
+    ? null
+    : deriveProtectedStopLossResult(
+        direction, primaryEntry, protectedSweptLevel, obHigh, obLow, primaryBuffer,
+      ).stopLoss;
+
+  // Keep the parent POI and its structural stop active until the complete
+  // post-tap CHoCH-linked LTF execution OB and proximal entry are valid.
+  // Once that execution structure exists, switch entry and SL together.
+  const hasValidLtfExecution = executionOb != null && executionEntry != null && executionSweepExtreme != null;
+  const activeEntry = hasValidLtfExecution ? executionEntry : primaryEntry;
+  const activeStopLoss = hasValidLtfExecution
+    ? deriveInstitutionalExecutionRisk(
+        direction, executionEntry, executionSweepExtreme,
+        { obHigh: executionOb.obHigh, obLow: executionOb.obLow },
+        tp2, executionSweepExtreme * bufferPercent,
+      ).stopLoss
+    : primaryStop;
+  const riskSource: "PRIMARY" | "LTF_EXECUTION" | null = activeEntry == null || activeStopLoss == null
+    ? null
+    : hasValidLtfExecution ? "LTF_EXECUTION" : "PRIMARY";
+  const activeRisk = activeEntry != null && activeStopLoss != null
+    ? Math.abs(activeEntry - activeStopLoss)
+    : 0;
+  const rr = activeRisk > 0 ? Math.abs(tp2 - activeEntry!) / activeRisk : 0;
+  const stopLoss = activeStopLoss;
+  const tp1 = activeEntry == null ? null : activeEntry + (tp2 - activeEntry) * 0.5;
   const reasons: string[] = [];
   if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
   if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the Primary OB tap.");
@@ -838,6 +864,9 @@ export function evaluateInstitutionalEngine(
     executionFvgLow: executionOb?.fvgLow ?? null,
     executionFvgTs: executionOb?.fvgTs ?? null,
     executionEntry,
+    activeEntry,
+    activeStopLoss,
+    riskSource,
     executionSweepExtreme,
     rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
