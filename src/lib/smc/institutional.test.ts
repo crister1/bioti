@@ -322,17 +322,72 @@ describe("Institutional LTF confirmation allowlist", () => {
     mk(10,12,12.5,9,10),
     mk(11,10,12,9.5,11),  // confirms LH at index 9
     ...(strict
-      ? [mk(12,11,12,5.5,6), mk(13,7,14,6.5,14)] // breakdown then bullish reversal
-      : [mk(12,12,14,11.5,14)]),                  // bullish close above LH
+      ? [mk(12,11,12,5.5,6), mk(13,7,14,6.5,14)] // bearish body close below LL, then bullish reversal
+      : [mk(12,12,12.5,6.5,12.5), mk(13,12.5,14,11.5,14)]), // wick below LL, then bullish close above LH
   ];
 
-  it("accepts a structurally valid post-tap CHoCH in frequency mode", () => {
+  it("accepts frequency CHoCH only after a wick sweeps below the LL and a later bullish close reclaims the LH", () => {
     expect(detectPostTapLtfConfirmation(longReversal(), 0, "LONG", false)).toBe("CHOCH");
+    const noSweep = longReversal().map(c => ({ ...c }));
+    noSweep[12] = mk(12, 12, 12.5, 7.1, 12.5); // no wick below the LL at 7
+    expect(detectPostTapLtfConfirmation(noSweep, 0, "LONG", false)).toBeNull();
   });
 
-  it("requires the additional counter-directional break in strict CHoCH mode", () => {
+  it("requires a bearish body close below the LL in strict mode before the bullish reclaim", () => {
     expect(detectPostTapLtfConfirmation(longReversal(true), 0, "LONG", true)).toBe("CHOCH");
     expect(detectPostTapLtfConfirmation(longReversal(), 0, "LONG", true)).toBeNull();
+  });
+
+  it("mirrors frequency wick-sweep and strict body-break rules for SHORT", () => {
+    const mirror = (candles: Candle[]) => candles.map(c => ({
+      ...c, open: 200 - c.open, high: 200 - c.low, low: 200 - c.high, close: 200 - c.close,
+    }));
+    expect(detectPostTapLtfConfirmation(mirror(longReversal()), 0, "SHORT", false)).toBe("CHOCH");
+    expect(detectPostTapLtfConfirmation(mirror(longReversal(true)), 0, "SHORT", true)).toBe("CHOCH");
+  });
+
+  it("accepts an already-confirmed IDM-led LH after IDM sweep and subsequent OB tap in both modes", () => {
+    const candles = [
+      mk(0,9,10,8,9),
+      mk(1,10,12,9,11),
+      mk(2,11,15,10,12), // prior swing high
+      mk(3,12,13,10,11),
+      mk(4,11,12,9,10),
+      mk(5,10,12,9.5,11),
+      mk(6,11,13,10,12), // LH below prior high 15
+      mk(7,12,12.5,10,11),
+      mk(8,11,12,9,10), // LH becomes confirmed here
+      mk(9,10,11,7,9), // IDM low swept after LH confirmation
+      mk(10,9.5,11,8,9.8), // primary OB tap after IDM sweep
+      mk(11,12,14,11,13.5), // bullish close above IDM LH 13
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 10, "LONG", true, 9)).toBe("CHOCH");
+    expect(detectPostTapLtfConfirmation(candles, 10, "LONG", false, 9)).toBe("CHOCH");
+  });
+
+  it("mirrors the IDM-led pre-confirmed HL path for SHORT", () => {
+    const long = [
+      mk(0,9,10,8,9), mk(1,10,12,9,11), mk(2,11,15,10,12),
+      mk(3,12,13,10,11), mk(4,11,12,9,10), mk(5,10,12,9.5,11),
+      mk(6,11,13,10,12), mk(7,12,12.5,10,11), mk(8,11,12,9,10),
+      mk(9,10,11,7,9), mk(10,9.5,11,8,9.8), mk(11,12,14,11,13.5),
+    ];
+    const short = long.map(c => ({
+      ...c, open: 200 - c.open, high: 200 - c.low, low: 200 - c.high, close: 200 - c.close,
+    }));
+    expect(detectPostTapLtfConfirmation(short, 10, "SHORT", true, 9)).toBe("CHOCH");
+    expect(detectPostTapLtfConfirmation(short, 10, "SHORT", false, 9)).toBe("CHOCH");
+  });
+
+  it("does not accept an IDM-led LH unless it was confirmed before the IDM sweep", () => {
+    const candles = [
+      mk(0,9,10,8,9), mk(1,10,12,9,11), mk(2,11,15,10,12),
+      mk(3,12,13,10,11), mk(4,11,12,9,10), mk(5,10,12,9.5,11),
+      mk(6,11,13,10,12), mk(7,12,12.5,10,11), mk(8,11,12,9,10),
+      mk(9,10,11,7,9), mk(10,9.5,11,8,9.8), mk(11,12,14,11,13.5),
+    ];
+    // The LH at index 6 is only confirmed by index 8, so sweep index 8 is too early.
+    expect(detectPostTapLtfConfirmation(candles, 10, "LONG", false, 8)).toBeNull();
   });
 
   it("does not classify a simple swing break as CHoCH without a reversal structure", () => {
