@@ -1,5 +1,4 @@
 import type { Candle, Direction, Timeframe } from "./types";
-import { timeframeDurationMs } from "./matrix";
 import { evaluateScob, idmSwept, pipSize } from "./institutional";
 import { buildPOI } from "./pois";
 import type { StructuralLevel } from "./institutional";
@@ -130,25 +129,6 @@ export function findFirstConfirmedBreakIndex(
       ? suffixMinClose[j + 1] < protectedPrice
       : suffixMaxClose[j + 1] > protectedPrice;
     return laterInvalidated ? -1 : j;
-  }
-  return -1;
-}
-
-/** A directional three-candle FVG completed during the BOS displacement leg. */
-export function findDisplacementFvgIndex(
-  candles: Candle[],
-  breakIndex: number,
-  direction: Direction,
-): number {
-  // The BOS candle may be the middle candle of the three-candle sequence.
-  // Allow the FVG's third candle to complete on the BOS candle or either of
-  // the next two closed candles; the FVG requirement itself remains mandatory.
-  const last = Math.min(candles.length - 1, breakIndex + 2);
-  for (let i = Math.max(2, breakIndex); i <= last; i++) {
-    const hasGap = direction === "LONG"
-      ? candles[i].low > candles[i - 2].high
-      : candles[i].high < candles[i - 2].low;
-    if (hasGap) return i;
   }
   return -1;
 }
