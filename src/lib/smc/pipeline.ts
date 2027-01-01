@@ -1,6 +1,6 @@
 import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, ChecklistRule } from "./types";
 import { atr } from "./atr";
-import { buildLiquidityPools, distancePct, findSwings, unsweptPoolsBeyondSL } from "./liquidity";
+import { buildLiquidityPools, distancePct, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
 import { detectSMCZones } from "./zones";
