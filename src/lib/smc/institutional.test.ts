@@ -5,7 +5,7 @@ import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes, timeframeDurat
 import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, ROUND_TRIP_FEE,
 } from "./institutional";
-import { backtestPoiIdentity, runBacktest } from "./backtest";
+import { backtestPoiIdentity, meetsMinimumRewardRisk, MINIMUM_ENTRY_REWARD_RISK, runBacktest } from "./backtest";
 import { detectPostTapLtfConfirmation, findPostSweepObTapIndices, isPrimaryObOnProtectedSide } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
@@ -364,6 +364,17 @@ describe("Institutional LTF confirmation allowlist", () => {
       mk(2,99,102,98.8,101.5),
     ];
     expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBeNull();
+  });
+});
+
+describe("Backtester minimum executable reward-to-risk", () => {
+  it("uses a 1R minimum, accepting exactly 1R and rejecting values below it", () => {
+    expect(MINIMUM_ENTRY_REWARD_RISK).toBe(1);
+    expect(meetsMinimumRewardRisk(1, 1)).toBe(true);
+    expect(meetsMinimumRewardRisk(1.5, 1)).toBe(true);
+    expect(meetsMinimumRewardRisk(0.999, 1)).toBe(false);
+    expect(meetsMinimumRewardRisk(3, 0)).toBe(false);
+    expect(meetsMinimumRewardRisk(Number.NaN, 1)).toBe(false);
   });
 });
 
