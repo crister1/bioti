@@ -169,7 +169,7 @@ describe("stage-aware institutional execution risk", () => {
   });
 
   it("still rejects genuinely invalid execution-stop geometry", () => {
-    expect(deriveInstitutionalExecutionRisk("LONG", 105, 98, { obHigh: 105, obLow: 100 }, 120, 1))
+    expect(deriveInstitutionalExecutionRisk("LONG", 98, 99, { obHigh: 100, obLow: 99 }, 120, 1))
       .toMatchObject({ stopLoss: null, rr: 0, stopFailure: "STOP_NOT_BEYOND_ENTRY" });
   });
 
