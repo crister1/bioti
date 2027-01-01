@@ -463,6 +463,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     htfProtectedLevel: number | null; htfExternalBoundary: number | null; htfEquilibrium: number | null;
     extremePoiPdRange: { high: number; low: number; equilibrium: number } | null; poiTs: number; poiHigh: number; poiLow: number;
     ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
+    ltfChochType?: "MAIN_CHOCH" | "ALTERNATIVE_CHOCH";
     executionObHigh: number; executionObLow: number;
     confluenceScore: number; confluenceModules: ConfluenceModule[];
     closestMissPrice: number | null; closestMissDistance: number | null; closestMissTs: number | null;
