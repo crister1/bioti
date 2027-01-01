@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation, findPostSweepObTapIndices } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation, findPostSweepObTapIndices, isPrimaryObOnProtectedSide } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -262,6 +262,26 @@ describe("Backtest POI identity / duplicate protection", () => {
   });
 });
 
+
+describe("Primary HTF OB protected-level geometry", () => {
+  it("requires the complete LONG primary OB to sit above Protected Low", () => {
+    expect(isPrimaryObOnProtectedSide("LONG", 100, 105, 101)).toBe(true);
+    expect(isPrimaryObOnProtectedSide("LONG", 100, 105, 100)).toBe(false);
+    expect(isPrimaryObOnProtectedSide("LONG", 100, 105, 99)).toBe(false);
+  });
+
+  it("requires the complete SHORT primary OB to sit below Protected High", () => {
+    expect(isPrimaryObOnProtectedSide("SHORT", 110, 109, 105)).toBe(true);
+    expect(isPrimaryObOnProtectedSide("SHORT", 110, 110, 105)).toBe(false);
+    expect(isPrimaryObOnProtectedSide("SHORT", 110, 111, 105)).toBe(false);
+  });
+
+  it("rejects malformed or non-finite OB geometry", () => {
+    expect(isPrimaryObOnProtectedSide("LONG", 100, 99, 101)).toBe(false);
+    expect(isPrimaryObOnProtectedSide("SHORT", 110, 109, 0)).toBe(false);
+    expect(isPrimaryObOnProtectedSide("LONG", Infinity, 105, 101)).toBe(false);
+  });
+});
 
 describe("Institutional post-IDM primary OB tap chronology", () => {
   it("ignores an OB tap before the IDM sweep and accepts the first later retap", () => {
