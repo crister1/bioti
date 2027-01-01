@@ -264,21 +264,78 @@ describe("Backtest POI identity / duplicate protection", () => {
 
 
 describe("Institutional LTF confirmation allowlist", () => {
-  it("accepts a confirmed body-close CHoCH formed after the POI tap", () => {
-    const candles = [mk(0,10,10.5,9.5,10),mk(1,10,11,9.8,10.5),mk(2,10.5,12,10,11.5),mk(3,11,11.5,10.5,11),mk(4,10.8,11.2,10,10.5),mk(5,11,13,10.8,12.5)];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("CHOCH");
+  const longReversal = (strict = false): Candle[] => [
+    mk(0,10,11,9.5,10),   // POI tap
+    mk(1,10,12,9,11),
+    mk(2,11,15,10,12),    // prior confirmed swing high
+    mk(3,11,13,8,9),      // prior swing low
+    mk(4,9,12,9,10),
+    mk(5,10,12,9,11),
+    mk(6,10,11,7,8),      // lower low
+    mk(7,8,12,8,10),
+    mk(8,10,12,9,11),
+    mk(9,11,13,10,12),    // lower high
+    mk(10,12,12.5,9,10),
+    mk(11,10,12,9.5,11),  // confirms LH at index 9
+    ...(strict
+      ? [mk(12,11,12,5.5,6), mk(13,7,14,6.5,14)] // breakdown then bullish reversal
+      : [mk(12,12,14,11.5,14)]),                  // bullish close above LH
+  ];
+
+  it("accepts a structurally valid post-tap CHoCH in frequency mode", () => {
+    expect(detectPostTapLtfConfirmation(longReversal(), 0, "LONG", false)).toBe("CHOCH");
   });
-  it("accepts SCOB independently without a separate CHoCH", () => {
-    const candles = [mk(0,100,100.5,99.5,100),mk(1,100,101,99,100.5),mk(2,102,104,101.5,103)];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBe("SCOB");
+
+  it("requires the additional counter-directional break in strict CHoCH mode", () => {
+    expect(detectPostTapLtfConfirmation(longReversal(true), 0, "LONG", true)).toBe("CHOCH");
+    expect(detectPostTapLtfConfirmation(longReversal(), 0, "LONG", true)).toBeNull();
   });
+
+  it("does not classify a simple swing break as CHoCH without a reversal structure", () => {
+    const continuation = [
+      mk(0,10,10.5,9.5,10), mk(1,10,11,9.8,10.5),
+      mk(2,10.5,12,10,11.5), mk(3,11,11.5,10.5,11),
+      mk(4,10.8,11.2,10,10.5), mk(5,11,13,10.8,12.5),
+    ];
+    expect(detectPostTapLtfConfirmation(continuation, 0, "LONG", false)).toBeNull();
+  });
+
+  it("does not authorize from SCOB PRE_ENTRY before the third candle mitigates", () => {
+    const candles = [
+      mk(0,99,100,98,99.5), // tap
+      mk(1,100,101,99,100.5), // SCOB candle 1
+      mk(2,102,104,101.5,103), // SCOB candle 2: PRE_ENTRY only
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBeNull();
+  });
+
+  it("accepts SCOB only after a third post-tap candle actually mitigates the entry", () => {
+    const candles = [
+      mk(0,99,100,98,99.5), // tap
+      mk(1,100,101,99,100.5), // candle 1
+      mk(2,102,104,101.5,103), // candle 2: displacement + FVG
+      mk(3,103,104,101.2,102), // candle 3 taps candle 1 high
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBe("SCOB");
+  });
+
   it("does not reuse a SCOB sequence formed before the POI tap", () => {
-    const candles = [mk(0,100,101,99,100.5),mk(1,102,104,101.5,103),mk(2,100,100.5,99,100)];
-    expect(detectPostTapLtfConfirmation(candles,2,"LONG")).toBeNull();
+    const candles = [
+      mk(0,100,101,99,100.5),
+      mk(1,102,104,101.5,103),
+      mk(2,100,100.5,99,100),
+      mk(3,100,101,99.5,100.5), // tap is at index 2; no complete later SCOB
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 2, "LONG")).toBeNull();
   });
+
   it("does not accept a directional engulfing candle as a substitute", () => {
-    const candles = [mk(0,100,100.5,99.5,100),mk(1,99.5,100,98.5,99),mk(2,99,102,98.8,101.5)];
-    expect(detectPostTapLtfConfirmation(candles,0,"LONG")).toBeNull();
+    const candles = [
+      mk(0,100,100.5,99.5,100),
+      mk(1,99.5,100,98.5,99),
+      mk(2,99,102,98.8,101.5),
+    ];
+    expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBeNull();
   });
 });
 
