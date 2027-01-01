@@ -384,10 +384,10 @@ export function selectLtfExecutionOb(
   };
 }
 
-/** LTF execution OB must be no farther than 1R from the original Primary OB entry.
+/** LTF execution OB must be no farther than 0.5R from the original Primary OB entry.
  * R is measured from the original Primary OB proximal entry to its protected-level SL.
  */
-export function isLtfExecutionObWithinOneR(
+export function isLtfExecutionObWithinHalfR(
   originalObEntry: number,
   executionObEntry: number,
   originalObStopLoss: number,
@@ -398,7 +398,7 @@ export function isLtfExecutionObWithinOneR(
   if (originalRisk <= 0) return false;
   const placementDistance = Math.abs(executionObEntry - originalObEntry);
   const tolerance = Math.max(1e-10, Math.abs(originalObEntry) * 1e-10);
-  return placementDistance <= originalRisk + tolerance;
+  return placementDistance <= originalRisk * 0.5 + tolerance;
 }
 
 /** Proximal limit entry: bullish OB high, bearish OB low. */
@@ -822,10 +822,10 @@ export function evaluateInstitutionalEngine(
   const candidateExecutionEntry = executionObCandidate
     ? deriveProximalExecutionEntry(direction, executionObCandidate.obHigh, executionObCandidate.obLow)
     : null;
-  const executionObWithinOneR = !!executionObCandidate && primaryEntry != null && primaryStop != null &&
+  const executionObWithinHalfR = !!executionObCandidate && primaryEntry != null && primaryStop != null &&
     candidateExecutionEntry != null &&
-    isLtfExecutionObWithinOneR(primaryEntry, candidateExecutionEntry, primaryStop);
-  const executionOb = executionObWithinOneR ? executionObCandidate : null;
+    isLtfExecutionObWithinHalfR(primaryEntry, candidateExecutionEntry, primaryStop);
+  const executionOb = executionObWithinHalfR ? executionObCandidate : null;
   const executionEntry = executionOb ? candidateExecutionEntry : null;
   const executionSweepExtreme = sweepIndex >= 0
     ? (direction === "LONG" ? ltf[sweepIndex].low : ltf[sweepIndex].high)
@@ -870,8 +870,8 @@ export function evaluateInstitutionalEngine(
     executionObFound: executionOb != null,
   });
   if (stageRejection) reasons.push(stageRejection);
-  if (executionObCandidate && !executionObWithinOneR) {
-    reasons.push("LTF Execution OB placement is more than 1R from the original Primary OB entry (R measured to the protected-level stop).");
+  if (executionObCandidate && !executionObWithinHalfR) {
+    reasons.push("LTF Execution OB placement is more than 0.5R from the original Primary OB entry (R measured to the protected-level stop).");
   }
   if (authoritativeEntry != null && authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
   if (executionRisk.stopFailure) {
