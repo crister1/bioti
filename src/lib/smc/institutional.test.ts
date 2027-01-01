@@ -63,7 +63,7 @@ describe("Confirmed candle chronology", () => {
         [mk(duration / 2, 100, 101, 99, 100.5)],
         [mk(0, 100.5, 102, 98.5, 101)],
         null,
-        levels,
+        protectedLevel,
         "LONG",
         timeframe,
       );
@@ -83,7 +83,7 @@ describe("Confirmed candle chronology", () => {
       ],
       [mk(0, 100.5, 102, 98.5, 101)],
       null,
-      levels,
+      protectedLevel,
       "LONG",
       "1H",
     );
@@ -101,7 +101,7 @@ describe("Confirmed candle chronology", () => {
         [mk(duration, 100, 101, 99, 100.5)],
         [mk(0, 100.5, 102, 98.5, 101)],
         null,
-        levels,
+        protectedLevel,
         "LONG",
         timeframe,
       );
