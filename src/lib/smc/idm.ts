@@ -59,25 +59,21 @@ export function findBestInducementForPOI(
   if (candidateSwings.length === 0) return null;
 
   // The IDM is the FIRST qualifying post-BOS liquidity swing, not the
-  // closest swing found after scanning the entire history. If the first
-  // qualifying liquidity pool is an equal-low/high pair, use that pair's
-  // shared extreme and the second pivot's confirmation index.
+  // closest swing found after scanning the entire history. Only the first
+  // chronological pair may qualify as an equal-low/high liquidity pool.
   const tolerance = (poi.top - poi.bottom) * 0.25;
-  for (let i = 1; i < candidateSwings.length; i++) {
-    const older = candidateSwings[i - 1];
-    const newer = candidateSwings[i];
-    if (Math.abs(newer.price - older.price) > tolerance) continue;
-
+  const first = candidateSwings[0];
+  const second = candidateSwings[1];
+  if (second && Math.abs(second.price - first.price) <= tolerance) {
     const price = direction === "LONG"
-      ? Math.min(newer.price, older.price)
-      : Math.max(newer.price, older.price);
+      ? Math.min(second.price, first.price)
+      : Math.max(second.price, first.price);
     const distanceToPoiPercent = direction === "LONG"
       ? ((price - poi.top) / poi.top) * 100
       : ((poi.bottom - price) / poi.bottom) * 100;
-    return { price, index: newer.index, isEqualLows: true, distanceToPoiPercent };
+    return { price, index: second.index, isEqualLows: true, distanceToPoiPercent };
   }
 
-  const first = candidateSwings[0];
   const distanceToPoiPercent = direction === "LONG"
     ? ((first.price - poi.top) / poi.top) * 100
     : ((poi.bottom - first.price) / poi.bottom) * 100;
