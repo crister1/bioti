@@ -10,7 +10,7 @@ const mk = (ts: number, open: number, high: number, low: number, close: number):
 
 const protectedLow: StructuralLevel = {
   price: 100, index: 2, ts: 20, side: "LOW", tag: "PROTECTED_LOW",
-  idmTarget: false, sweptLevel: 99, sweepIndex: 2,
+  sweptLevel: 99, sweepIndex: 2,
 };
 
 function makeZone(overrides: Partial<SMCZone> = {}): SMCZone {
@@ -36,7 +36,7 @@ describe("Canonical protected primary POI", () => {
   it("mirrors the protected-price containment rule for a SHORT Protected High", () => {
     const high: StructuralLevel = {
       price: 100, index: 2, ts: 20, side: "HIGH", tag: "PROTECTED_HIGH",
-      idmTarget: false, sweptLevel: 101, sweepIndex: 2,
+      sweptLevel: 101, sweepIndex: 2,
     };
     const candles = [mk(10, 99, 101, 98, 99), mk(20, 99, 100, 97, 98)];
     const anchored = makeZone({ direction: "SHORT", kind: "SUPPLY", high: 101, low: 98 });
