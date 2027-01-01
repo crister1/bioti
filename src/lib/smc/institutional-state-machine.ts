@@ -309,6 +309,42 @@ export function detectPostTapLtfConfirmation(
 }
 
 /**
+ * Find the first IDM sweep after the IDM pivot becomes available, then the
+ * first primary-OB overlap on that candle or a later candle. Pre-sweep OB
+ * overlaps are deliberately ignored and never consume the setup.
+ */
+export function findPostSweepObTapIndices(
+  candles: Candle[],
+  idmLevel: number,
+  obLow: number,
+  obHigh: number,
+  direction: Direction,
+  idmAvailableTs: number,
+): { sweepIndex: number; tapIndex: number } {
+  let sweepIndex = -1;
+  let tapIndex = -1;
+  const sweepPip = pipSize(candles[candles.length - 1]?.close ?? idmLevel);
+
+  for (let i = 0; i < candles.length; i++) {
+    const candle = candles[i];
+    if (candle.ts < idmAvailableTs) continue;
+
+    if (sweepIndex < 0) {
+      const wickExtreme = direction === "LONG" ? candle.low : candle.high;
+      if (idmSwept(idmLevel, wickExtreme, direction, sweepPip)) sweepIndex = i;
+    }
+
+    // Check the sweep candle too: it may also overlap the primary OB.
+    if (sweepIndex >= 0 && candle.high >= obLow && candle.low <= obHigh) {
+      tapIndex = i;
+      break;
+    }
+  }
+
+  return { sweepIndex, tapIndex };
+}
+
+/**
  * Closed-candle SMC state machine. It deliberately has no indicator dependencies.
  * Sweeps use wicks; BOS/CHoCH and invalidation use candle closes.
  */
@@ -465,22 +501,12 @@ export function evaluateInstitutionalEngine(
   const idmAvailableTs = idm
     ? htf[idm.index + 2].ts + timeframeDurationMs(htfTimeframe)
     : Infinity;
-  let tapIndex = -1;
-  let sweepIndex = -1;
-  if (idmLevel != null) {
-    const sweepPip = pipSize(ltf[ltf.length - 1]?.close ?? idmLevel);
-    for (let i = 0; i < ltf.length; i++) {
-      if (ltf[i].ts < idmAvailableTs) continue;
-      const wickExtreme = direction === "LONG" ? ltf[i].low : ltf[i].high;
-      if (sweepIndex < 0 && idmSwept(idmLevel, wickExtreme, direction, sweepPip)) {
-        sweepIndex = i;
-        continue;
-      }
-      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
-    }
-  }
+  const { sweepIndex, tapIndex } = idmLevel == null
+    ? { sweepIndex: -1, tapIndex: -1 }
+    : findPostSweepObTapIndices(ltf, idmLevel, obLow, obHigh, direction, idmAvailableTs);
   const idmSweepConfirmed = sweepIndex >= 0;
-  const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex < tapIndex;
+  // The sweep candle itself may also be the first qualifying OB tap.
+  const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex <= tapIndex;
 
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
   const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
