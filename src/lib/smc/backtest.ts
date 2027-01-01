@@ -668,28 +668,49 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
     const sl = res.stopLoss;
     const tp = res.tp2;
     const tp1 = res.tp1;
-    // Setup 3 is authorized by the institutional state machine, so its primary
-    // OB must come from that same engine—not the parallel legacy POI detector,
-    // whose PENDING sentinel intentionally contains zero bounds.
+    // The Primary HTF OB remains the institutional parent POI. The actual entry
+    // must come from a separate, valid post-tap LTF Execution OB and its mandatory FVG.
     const primaryOb = res.institutionalOb;
     if (!isValidInstitutionalOb(primaryOb, res.direction)) {
       filtered++;
-      const reason = "Institutional authorization returned a missing or invalid primary OB.";
+      const reason = "Institutional authorization returned a missing or invalid Primary HTF OB.";
       institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
       institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
       continue;
     }
-    const primaryObEntry = institutionalObEntryPrice(primaryOb, res.direction);
-    const entryTolerance = Math.max(1e-10, Math.abs(primaryObEntry) * 1e-10);
-    if (!Number.isFinite(entry) || Math.abs(entry - primaryObEntry) > entryTolerance) {
+    const executionOb = res.institutionalExecutionOb;
+    if (!isValidInstitutionalOb(executionOb, res.direction)) {
       filtered++;
-      const reason = "Institutional entry does not match the directional primary OB boundary.";
+      const reason = "Institutional authorization returned a missing or invalid LTF Execution OB.";
       institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
       institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
       continue;
     }
-    // Stable identity must use the same authoritative OB that supplied entry/SL/TP.
-    const setupKey = backtestPoiIdentity(res.direction, primaryOb.ts, primaryOb.high, primaryOb.low);
+    const executionFvg = res.institutionalExecutionFvg;
+    const validExecutionFvg = !!executionFvg &&
+      executionFvg.direction === res.direction &&
+      [executionFvg.high, executionFvg.low, executionFvg.mid, executionFvg.ts].every(Number.isFinite) &&
+      executionFvg.low > 0 && executionFvg.high > executionFvg.low &&
+      executionFvg.ts >= executionOb.ts;
+    if (!validExecutionFvg) {
+      filtered++;
+      const reason = "Institutional LTF Execution OB is missing its mandatory displacement-linked FVG.";
+      institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
+      institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
+      continue;
+    }
+    const executionObEntry = institutionalObEntryPrice(executionOb, res.direction);
+    const entryTolerance = Math.max(1e-10, Math.abs(executionObEntry) * 1e-10);
+    if (!Number.isFinite(entry) || Math.abs(entry - executionObEntry) > entryTolerance) {
+      filtered++;
+      const reason = "Institutional entry does not match the proximal LTF Execution OB boundary.";
+      institutionalRejections[reason] = (institutionalRejections[reason] ?? 0) + 1;
+      institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
+      continue;
+    }
+    // Keep the parent POI in the setup identity, but distinguish separate
+    // post-tap execution OBs belonging to that same Primary HTF OB.
+    const setupKey = `${backtestPoiIdentity(res.direction, primaryOb.ts, primaryOb.high, primaryOb.low)}|EXEC|${backtestPoiIdentity(res.direction, executionOb.ts, executionOb.high, executionOb.low)}`;
     if (seenSetups.has(setupKey)) {
       duplicateSetupsSkipped++;
       continue;
