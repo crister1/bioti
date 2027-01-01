@@ -469,7 +469,11 @@ function ChartPage() {
                           ) : (
                             <>
                               <span className="text-muted-foreground">No-fill reason</span>
-                              <span className="text-right font-medium">{report.status === "NO_FILL" ? `${report.noFillReason}${report.noFillDetail ? ` · ${report.noFillDetail.replaceAll("_", " ")}` : ""}` : ""}</span>
+                              <span className="text-right font-medium">{report.status === "NO_FILL" ? report.noFillReason === "MARKET_FALLBACK_REJECTED" ? ({
+                                PRICE_OUTSIDE_ONE_R: "Rejected: market price was more than 1R from OB entry",
+                                INVALID_ENTRY_GEOMETRY: "Rejected: market entry was outside the SL–TP2 range",
+                                BELOW_MINIMUM_RR: "Rejected: adjusted entry offered less than 1R reward/risk",
+                              }[report.noFillDetail ?? ""] ?? "Rejected: market fallback conditions were not met") : report.noFillReason.replaceAll("_", " ") : ""}</span>
                             </>
                           )}
                           <span className="text-muted-foreground">Stop loss</span>
