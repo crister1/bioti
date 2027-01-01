@@ -7,7 +7,15 @@ import { detectSMCZones } from "./zones";
 export interface InstitutionalEngineResult {
   validStructure: boolean;
   protectedLevel: number | null;
+  /** Confirmed HTF pivot index and timestamp backing the canonical protected level. */
+  protectedIndex: number | null;
+  protectedTs: number | null;
+  /** Prior confirmed liquidity pool raided by the protected pivot. */
+  protectedSweptLevel: number | null;
+  protectedSweepIndex: number | null;
   externalLiquidity: number | null;
+  externalIndex: number | null;
+  externalTs: number | null;
   equilibrium: number | null;
   premiumDiscount: "DISCOUNT" | "PREMIUM" | "EQUILIBRIUM" | "UNAVAILABLE";
   obHigh: number | null;
@@ -485,7 +493,9 @@ export function evaluateInstitutionalEngine(
   mode: "strict" | "frequency" = "strict",
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
-    validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
+    validStructure: false, protectedLevel: null, protectedIndex: null, protectedTs: null,
+    protectedSweptLevel: null, protectedSweepIndex: null,
+    externalLiquidity: null, externalIndex: null, externalTs: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
     idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
     executionObHigh: null, executionObLow: null, executionObTs: null,
@@ -502,6 +512,7 @@ export function evaluateInstitutionalEngine(
   const sweeps = pivots.filter(p => p.side === side);
   const opposing = pivots.filter(p => p.side === opposite);
   let protectedPivot: Pivot | undefined;
+  let protectedSweptLevel: number | undefined;
   let displacementIndex = -1;
   // Precompute suffix close extremes once. The previous implementation allocated and
   // rescanned htf.slice(j + 1) for every candidate break, creating quadratic work
@@ -606,6 +617,7 @@ export function evaluateInstitutionalEngine(
     }
 
     protectedPivot = candidate;
+    protectedSweptLevel = previousPool.price;
     displacementIndex = firstBreakIndex;
     external = candidateExternal;
     obIndex = candidateObIndex;
@@ -696,7 +708,15 @@ export function evaluateInstitutionalEngine(
   if (!(rr >= 3)) reasons.push("External-liquidity target offers less than 3.0R.");
   const validStructure = true;
   return {
-    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
+    validStructure,
+    protectedLevel: protectedPivot.price,
+    protectedIndex: protectedPivot.index,
+    protectedTs: htf[protectedPivot.index].ts,
+    protectedSweptLevel: protectedSweptLevel ?? null,
+    protectedSweepIndex: protectedPivot.index,
+    externalLiquidity: selectedExternal.price,
+    externalIndex: selectedExternal.index,
+    externalTs: htf[selectedExternal.index].ts,
     equilibrium, premiumDiscount: authoritativePd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation,
     executionObHigh: executionOb?.obHigh ?? null,
