@@ -19,7 +19,7 @@ import {
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
-import { deriveChecklistLifecycle, deriveProtectedStopLoss, evaluateInstitutionalEngine } from "./institutional-state-machine";
+import { deriveChecklistLifecycle, deriveProtectedStopLoss, evaluateInstitutionalEngine, MIN_INSTITUTIONAL_RR } from "./institutional-state-machine";
 
 /**
  * POI-specific HTF/MTF directional gate.
@@ -737,8 +737,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     },
     {
       key: "premium_discount",      label: direction === "LONG" ? "Discount entry (< 0.50 fib)" : "Premium entry (> 0.50 fib)",
-      passed: institutional.premiumDiscount === (direction === "LONG" ? "DISCOUNT" : "PREMIUM") && institutional.rr >= 3,
-      detail: `Institutional ${institutional.premiumDiscount} · RR ${institutional.rr.toFixed(2)} · ${institutional.reasons.find(r => r.includes("premium/discount") || r.includes("3.0R")) ?? "External-liquidity target validated"}`,
+      passed: institutional.premiumDiscount === (direction === "LONG" ? "DISCOUNT" : "PREMIUM") && institutional.rr >= MIN_INSTITUTIONAL_RR,
+      detail: `Institutional ${institutional.premiumDiscount} · RR ${institutional.rr.toFixed(2)} · ${institutional.reasons.find(r => r.includes("premium/discount") || r.includes(`${MIN_INSTITUTIONAL_RR.toFixed(1)}R`)) ?? "External-liquidity target validated"}`,
     },
     { key: "unswept_pools", label: "Un-swept pools beyond SL", passed: institutional.validStructure && institutional.stopLoss != null, detail: institutional.validStructure && institutional.stopLoss != null ? "Setup 3 stop is anchored beyond its swept protected liquidity and primary OB; no legacy pool veto." : "Setup 3 has not established valid protected-liquidity stop geometry." }
   ];
