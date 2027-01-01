@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -227,5 +227,15 @@ describe("proximal LTF execution OB entry", () => {
   it("rejects invalid or inverted execution OB bounds", () => {
     expect(deriveProximalExecutionEntry("LONG", 100, 100)).toBeNull();
     expect(deriveProximalExecutionEntry("SHORT", 99, 100)).toBeNull();
+  });
+});
+
+describe("mandatory-FVG LTF execution OB selection", () => {
+  it("rejects an execution candidate when there is no post-tap displacement/FVG structure", () => {
+    const candles = Array.from({ length: 8 }, (_, i) => ({
+      ts: i, open: 100, high: 101, low: 99, close: 100, volume: 100,
+    }));
+    expect(selectLtfExecutionOb(candles, 2, 7, "LONG")).toBeNull();
+    expect(selectLtfExecutionOb(candles, 2, 7, "SHORT")).toBeNull();
   });
 });
