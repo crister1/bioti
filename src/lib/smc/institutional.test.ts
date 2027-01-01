@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation, findPostSweepObTapIndices } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -262,6 +262,50 @@ describe("Backtest POI identity / duplicate protection", () => {
   });
 });
 
+
+describe("Institutional post-IDM primary OB tap chronology", () => {
+  it("ignores an OB tap before the IDM sweep and accepts the first later retap", () => {
+    const candles = [
+      mk(0, 101, 102, 100.5, 101.5), // pre-sweep OB tap: must not consume the setup
+      mk(1, 100, 100.5, 99.8, 100),  // IDM low sweep, no OB overlap
+      mk(2, 101.2, 102.2, 101, 101.8), // first valid post-sweep OB retap
+    ];
+
+    expect(findPostSweepObTapIndices(candles, 100, 101, 102, "LONG", 0))
+      .toEqual({ sweepIndex: 1, tapIndex: 2 });
+  });
+
+  it("accepts an OB tap on the same candle that sweeps the IDM", () => {
+    const candles = [
+      mk(0, 101.5, 102.5, 99.8, 101), // sweeps IDM and overlaps primary OB
+      mk(1, 101, 102, 100.5, 101.5),
+    ];
+
+    expect(findPostSweepObTapIndices(candles, 100, 101, 102, "LONG", 0))
+      .toEqual({ sweepIndex: 0, tapIndex: 0 });
+  });
+
+  it("mirrors post-sweep tap ordering for SHORT setups", () => {
+    const candles = [
+      mk(0, 101, 102, 100.5, 101.5), // pre-sweep OB tap
+      mk(1, 102, 102.2, 101.5, 102), // IDM high sweep, no OB overlap
+      mk(2, 100.8, 101.5, 100.5, 101), // first valid post-sweep OB retap
+    ];
+
+    expect(findPostSweepObTapIndices(candles, 102, 100, 101, "SHORT", 0))
+      .toEqual({ sweepIndex: 1, tapIndex: 2 });
+  });
+
+  it("does not count a sweep that occurs before the IDM becomes available", () => {
+    const candles = [
+      mk(0, 101, 102, 99.8, 101), // pre-availability sweep and OB overlap
+      mk(1, 101, 102, 100.5, 101.5),
+    ];
+
+    expect(findPostSweepObTapIndices(candles, 100, 101, 102, "LONG", 1))
+      .toEqual({ sweepIndex: -1, tapIndex: -1 });
+  });
+});
 
 describe("Institutional LTF confirmation allowlist", () => {
   const longReversal = (strict = false): Candle[] => [
