@@ -2,6 +2,7 @@ import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
 import { evaluateScob, idmSwept, pipSize } from "./institutional";
 import { findBestInducementForPOI } from "./idm";
+import { detectSMCZones } from "./zones";
 
 export interface InstitutionalEngineResult {
   validStructure: boolean;
@@ -16,7 +17,15 @@ export interface InstitutionalEngineResult {
   idmSwept: boolean;
   obTapped: boolean;
   ltfConfirmed: boolean;
-  ltfConfirmation: "CHOCH" | "SCOB" | null;
+  ltfConfirmation: "CHOCH" | null;
+  executionObHigh: number | null;
+  executionObLow: number | null;
+  executionObTs: number | null;
+  executionFvgHigh: number | null;
+  executionFvgLow: number | null;
+  executionFvgTs: number | null;
+  executionEntry: number | null;
+  executionSweepExtreme: number | null;
   rr: number;
   tp1: number | null;
   tp2: number | null;
@@ -207,7 +216,66 @@ export function selectExternalLiquidityPivot(
 }
 
 
-export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
+export type InstitutionalLtfConfirmation = "CHOCH";
+
+/**
+ * Select the post-tap execution OB whose displacement confirms the directional
+ * CHoCH and leaves a mandatory three-candle FVG. Candidate OB formation must
+ * occur after the primary POI tap. Later mitigation is allowed only after the
+ * FVG is complete, because that later touch may be the intended limit fill.
+ */
+export function selectLtfExecutionOb(
+  candles: Candle[],
+  tapIndex: number,
+  chochIndex: number,
+  direction: Direction,
+): {
+  obHigh: number;
+  obLow: number;
+  obTs: number;
+  fvgHigh: number;
+  fvgLow: number;
+  fvgTs: number;
+} | null {
+  const confirmation = candles[chochIndex];
+  if (!confirmation || tapIndex < 0 || chochIndex <= tapIndex) return null;
+
+  const candidate = detectSMCZones(candles).zones
+    .filter((zone) => zone.direction === direction)
+    .filter((zone) => zone.startIndex > tapIndex && zone.displacementIndex > tapIndex)
+    .filter((zone) => zone.displacementIndex <= chochIndex)
+    .filter((zone) => zone.fvg.index >= zone.endIndex + 2 && zone.fvg.index <= chochIndex + 2)
+    .filter((zone) => zone.fvg.index < candles.length)
+    .filter((zone) => zone.mitigatedIndex == null || zone.mitigatedIndex > zone.fvg.index)
+    .filter((zone) => direction === "LONG"
+      ? confirmation.close > zone.brokenLevel
+      : confirmation.close < zone.brokenLevel)
+    .sort((a, b) => b.displacementIndex - a.displacementIndex || b.score - a.score)[0];
+
+  if (!candidate) return null;
+  const fvg = candidate.fvg;
+  const fvgCandle = candles[fvg.index];
+  if (!fvgCandle || !(fvg.high > fvg.low)) return null;
+
+  return {
+    obHigh: candidate.high,
+    obLow: candidate.low,
+    obTs: candidate.ts,
+    fvgHigh: fvg.high,
+    fvgLow: fvg.low,
+    fvgTs: fvgCandle.ts,
+  };
+}
+
+/** Proximal limit entry: bullish OB high, bearish OB low. */
+export function deriveProximalExecutionEntry(
+  direction: Direction,
+  obHigh: number,
+  obLow: number,
+): number | null {
+  if (![obHigh, obLow].every(Number.isFinite) || obLow <= 0 || obHigh <= obLow) return null;
+  return direction === "LONG" ? obHigh : obLow;
+}
 
 /**
  * Strict four-stage CHoCH. All swing points are 2-left/2-right confirmed,
@@ -420,7 +488,10 @@ export function evaluateInstitutionalEngine(
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
-    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, rr: 0,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
+    executionObHigh: null, executionObLow: null, executionObTs: null,
+    executionFvgHigh: null, executionFvgLow: null, executionFvgTs: null,
+    executionEntry: null, executionSweepExtreme: null, rr: 0,
     tp1: null, tp2: null, stopLoss: null, authorized: false, reasons: [reason],
   });
   if (htf.length < 8 || ltf.length < 5) return fail("Insufficient closed candles to confirm institutional structure.");
@@ -582,24 +653,48 @@ export function evaluateInstitutionalEngine(
   // The sweep candle itself may also be the first qualifying OB tap.
   const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex <= tapIndex;
 
-  // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
-  const ltfConfirmation = obTapped
-    ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict", sweepIndex)
+  // Execution is CHoCH-led only. A SCOB or an unrelated FVG cannot substitute
+  // for the post-tap structural reversal and its displacement-linked imbalance.
+  const chochIndex = obTapped
+    ? findPostTapChochConfirmationIndex(ltf, tapIndex, direction, mode === "strict", sweepIndex)
+    : -1;
+  const executionOb = chochIndex >= 0
+    ? selectLtfExecutionOb(ltf, tapIndex, chochIndex, direction)
     : null;
+  const executionEntry = executionOb
+    ? deriveProximalExecutionEntry(direction, executionOb.obHigh, executionOb.obLow)
+    : null;
+  const executionSweepExtreme = sweepIndex >= 0
+    ? (direction === "LONG" ? ltf[sweepIndex].low : ltf[sweepIndex].high)
+    : null;
+  const ltfConfirmation: InstitutionalLtfConfirmation | null = executionOb && executionEntry != null ? "CHOCH" : null;
   const ltfConfirmed = ltfConfirmation != null;
 
+  // The entry is the proximal boundary of the LTF execution OB. Until a valid
+  // execution OB exists, retain the primary-OB edge only for diagnostic PD math;
+  // it can never authorize an order or leak into the pipeline's executable entry.
+  const authoritativeEntry = executionEntry ?? (direction === "LONG" ? obHigh : obLow);
+  const authoritativePd = direction === "LONG"
+    ? authoritativeEntry < equilibrium ? "DISCOUNT" : authoritativeEntry > equilibrium ? "PREMIUM" : "EQUILIBRIUM"
+    : authoritativeEntry > equilibrium ? "PREMIUM" : authoritativeEntry < equilibrium ? "DISCOUNT" : "EQUILIBRIUM";
+
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
-  const buffer = protectedPivot.price * bufferPercent;
-  const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
+  const bufferAnchor = executionSweepExtreme ?? protectedPivot.price;
+  const buffer = bufferAnchor * bufferPercent;
+  const stopLoss = executionOb && executionEntry != null && executionSweepExtreme != null
+    ? deriveProtectedStopLoss(direction, executionEntry, executionSweepExtreme, executionOb.obHigh, executionOb.obLow, buffer)
+    : null;
   const tp2 = selectedExternal.price;
-  const tp1 = entry + (tp2 - entry) * 0.5;
-  const risk = stopLoss != null ? Math.abs(entry - stopLoss) : 0;
-  const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
+  const tp1 = authoritativeEntry + (tp2 - authoritativeEntry) * 0.5;
+  const risk = stopLoss != null ? Math.abs(authoritativeEntry - stopLoss) : 0;
+  const rr = risk > 0 ? Math.abs(tp2 - authoritativeEntry) / risk : 0;
   const reasons: string[] = [];
-  if (pd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Entry is not in the required premium/discount array.");
-  if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the OB tap.");
-  if (!obTapped) reasons.push("The OB has not been tapped after the IDM sweep.");
-  if (!ltfConfirmed) reasons.push("No post-tap LTF CHoCH or Single Candle Order Block (SCOB) confirmation.");
+  if (authoritativePd !== (direction === "LONG" ? "DISCOUNT" : "PREMIUM")) reasons.push("Proximal LTF execution entry is not in the required premium/discount array.");
+  if (!idmSweepConfirmed) reasons.push("The inducement level has not been swept before the Primary OB tap.");
+  if (!obTapped) reasons.push("The Primary OB has not been tapped after the IDM sweep.");
+  if (chochIndex < 0) reasons.push("No confirmed post-tap LTF CHoCH.");
+  else if (!executionOb) reasons.push("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
+  if (stopLoss == null) reasons.push("Invalid execution stop: SL must be beyond both the qualifying LTF sweep extreme and the execution OB distal boundary.");
   if (stopLoss == null) reasons.push(direction === "LONG"
     ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
     : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
@@ -607,8 +702,17 @@ export function evaluateInstitutionalEngine(
   const validStructure = true;
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
-    equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
-    ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
+    equilibrium, premiumDiscount: authoritativePd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
+    ltfConfirmed, ltfConfirmation,
+    executionObHigh: executionOb?.obHigh ?? null,
+    executionObLow: executionOb?.obLow ?? null,
+    executionObTs: executionOb?.obTs ?? null,
+    executionFvgHigh: executionOb?.fvgHigh ?? null,
+    executionFvgLow: executionOb?.fvgLow ?? null,
+    executionFvgTs: executionOb?.fvgTs ?? null,
+    executionEntry,
+    executionSweepExtreme,
+    rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,
   };
 }
