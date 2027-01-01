@@ -282,7 +282,7 @@ export function evaluateInstitutionalEngine(
   entryHint?: number,
   htfTimeframe: Timeframe = "1H",
   mode: "strict" | "frequency" = "strict",
-  dealingRange?: { protectedLevel: number; externalRange: number },
+  dealingRange?: { protectedLevel: number; externalRange: number } | null,
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -412,6 +412,7 @@ export function evaluateInstitutionalEngine(
   // Setup 3. The state machine still validates the swept structure, BOS, OB,
   // IDM and execution sequence; it no longer invents a competing external
   // boundary/equilibrium from its own pivot-selection heuristic.
+  if (dealingRange === null) return fail("The canonical protected-level dealing range is unavailable.");
   const canonicalProtected = dealingRange?.protectedLevel ?? protectedPivot.price;
   const canonicalExternal = dealingRange?.externalRange ?? selectedExternal.price;
   if (![canonicalProtected, canonicalExternal].every(Number.isFinite) ||
