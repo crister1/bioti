@@ -162,6 +162,16 @@ describe("Backtester real-market performance benchmark", () => {
             cacheMisses: diagnostics.pipelineCacheMisses,
             signalsScored: result.signalsScored,
             qualifiedSignals: result.qualifiedSignals,
+            // Surface the exact first-stage and all-condition blockers alongside
+            // performance timings so a zero-trade run is diagnosable, not opaque.
+            institutionalRejections: result.institutionalRejections,
+            institutionalRejectionConditions: result.institutionalRejectionConditions,
+            filteredSetups: result.filteredSetups,
+            noFillSetups: result.noFillSetups,
+            slBeforeEntry: result.slBeforeEntry,
+            tp2BeforeEntry: result.tp2BeforeEntry,
+            duplicateSetupsSkipped: result.duplicateSetupsSkipped,
+            busySkips: result.busySkips,
             trades: result.totalTrades,
           };
           reports.push(report);
