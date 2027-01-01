@@ -7,7 +7,7 @@ const candle = (i: number, low: number, high = low + 10): Candle => ({
 });
 
 describe("post-BOS POI-aware IDM selection", () => {
-  it("selects the closest confirmed swing low above a bullish POI", () => {
+  it("selects the first confirmed swing low above a bullish POI", () => {
     const candles = [
       candle(0, 90), candle(1, 91), candle(2, 89), candle(3, 92),
       candle(4, 94), candle(5, 93), candle(6, 95), candle(7, 96),
@@ -16,6 +16,14 @@ describe("post-BOS POI-aware IDM selection", () => {
     ];
     const result = findBestInducementForPOI(candles, { top: 90, bottom: 80 }, 3, "LONG");
     expect(result).toMatchObject({ price: 94, index: 8, isEqualLows: false });
+  });
+
+  it("does not replace the first qualifying IDM with a later, closer swing", () => {
+    const candles = Array.from({ length: 14 }, (_, i) => candle(i, 100));
+    candles[5] = candle(5, 95);
+    candles[9] = candle(9, 91);
+    const result = findBestInducementForPOI(candles, { top: 90, bottom: 80 }, 3, "LONG");
+    expect(result).toMatchObject({ price: 95, index: 5, isEqualLows: false });
   });
 
   it("selects equal lows as the liquidity-concentration candidate", () => {
