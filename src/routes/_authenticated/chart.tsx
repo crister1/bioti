@@ -107,14 +107,32 @@ function ChartPage() {
         open: k.open, high: k.high, low: k.low, close: k.close,
       })));
       if (analysis) {
-        series.createPriceLine({ price: analysis.entryConservative, color: "#3b82f6", lineWidth: 1, title: "Entry B" });
-        series.createPriceLine({ price: analysis.entryAggressive, color: "#60a5fa", lineWidth: 1, lineStyle: 2, title: "Entry A" });
-        series.createPriceLine({ price: analysis.stopLoss, color: "#ef4444", lineWidth: 1, title: "SL" });
-        if (Number.isFinite(analysis.tp1)) series.createPriceLine({ price: analysis.tp1, color: "#10b981", lineWidth: 1, lineStyle: 2, title: "TP1" });
-        if (Number.isFinite(analysis.tp2)) series.createPriceLine({ price: analysis.tp2, color: "#10b981", lineWidth: 1, title: "TP2" });
-        if (analysis.inducement.price) {
-          series.createPriceLine({ price: analysis.inducement.price, color: "#eab308", lineWidth: 1, lineStyle: 3, title: "IDM" });
-        }
+        // Never pass NaN/Infinity or non-positive levels into Lightweight Charts.
+        // Unavailable institutional levels are normal while a setup is still forming.
+        const addLevel = (
+          price: number | null | undefined,
+          title: string,
+          color: string,
+          lineStyle: 0 | 1 | 2 | 3 = 0,
+        ) => {
+          if (price != null && Number.isFinite(price) && price > 0) {
+            series.createPriceLine({ price, color, lineWidth: 1, lineStyle, title });
+          }
+        };
+        addLevel(analysis.protectedLow, "Protected Low", "#a78bfa");
+        addLevel(analysis.protectedHigh, "Protected High", "#a78bfa");
+        addLevel(analysis.institutionalOb?.high, "Primary OB High", "#f59e0b", 2);
+        addLevel(analysis.institutionalOb?.low, "Primary OB Low", "#f59e0b", 2);
+        addLevel(analysis.institutionalExecutionOb?.high, "Execution OB High", "#38bdf8", 2);
+        addLevel(analysis.institutionalExecutionOb?.low, "Execution OB Low", "#38bdf8", 2);
+        addLevel(analysis.institutionalExecutionFvg?.high, "Execution FVG High", "#64748b", 3);
+        addLevel(analysis.institutionalExecutionFvg?.low, "Execution FVG Low", "#64748b", 3);
+        addLevel(analysis.entryConservative, "Entry B", "#3b82f6");
+        addLevel(analysis.entryAggressive, "Entry A", "#60a5fa", 2);
+        addLevel(analysis.stopLoss, "SL", "#ef4444");
+        addLevel(analysis.tp1, "TP1", "#10b981", 2);
+        addLevel(analysis.tp2, "TP2", "#10b981");
+        addLevel(analysis.inducement.price, "IDM", "#eab308", 3);
       }
       c.timeScale().fitContent();
       chart = c;
