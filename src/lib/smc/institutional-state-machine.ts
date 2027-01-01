@@ -215,7 +215,7 @@ export function selectExternalLiquidityPivot(
 }
 
 
-export type InstitutionalLtfConfirmation = "CHOCH";
+export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
 
 /**
  * Select the post-tap execution OB whose displacement confirms the directional
@@ -662,7 +662,7 @@ export function evaluateInstitutionalEngine(
   const executionSweepExtreme = sweepIndex >= 0
     ? (direction === "LONG" ? ltf[sweepIndex].low : ltf[sweepIndex].high)
     : null;
-  const ltfConfirmation: InstitutionalLtfConfirmation | null = executionOb && executionEntry != null ? "CHOCH" : null;
+  const ltfConfirmation: "CHOCH" | null = executionOb && executionEntry != null ? "CHOCH" : null;
   const ltfConfirmed = ltfConfirmation != null;
 
   // The entry is the proximal boundary of the LTF execution OB. Until a valid
