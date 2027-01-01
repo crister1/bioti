@@ -221,9 +221,50 @@ export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
  * LH; SHORT HH -> HL -> close below HL. Strict mode additionally requires the
  * counter-directional break of the new extreme before the reversal close.
  */
+function findIdmLedChochConfirmationIndex(
+  candles: Candle[], tapIndex: number, sweepIndex: number, direction: Direction,
+): number {
+  // The reversal swing must already be confirmed before the IDM sweep. A pivot
+  // needs two right-hand closes, so its availability index must be strictly
+  // earlier than the sweep candle to avoid same-candle ordering assumptions.
+  if (sweepIndex < 0 || sweepIndex > tapIndex) return -1;
+  const pivots = confirmedPivots(candles);
+  const highs = pivots.filter(p => p.side === "HIGH");
+  const lows = pivots.filter(p => p.side === "LOW");
+
+  if (direction === "LONG") {
+    for (let i = highs.length - 1; i >= 0; i--) {
+      const lh = highs[i];
+      if (lh.index + 2 >= sweepIndex) continue;
+      const priorHigh = [...highs.slice(0, i)].reverse().find(p => p.index + 2 < lh.index);
+      if (!priorHigh || lh.price >= priorHigh.price) continue;
+      return candles.findIndex((c, index) =>
+        index > tapIndex && c.close > c.open && c.close > lh.price);
+    }
+    return -1;
+  }
+
+  for (let i = lows.length - 1; i >= 0; i--) {
+    const hl = lows[i];
+    if (hl.index + 2 >= sweepIndex) continue;
+    const priorLow = [...lows.slice(0, i)].reverse().find(p => p.index + 2 < hl.index);
+    if (!priorLow || hl.price <= priorLow.price) continue;
+    return candles.findIndex((c, index) =>
+      index > tapIndex && c.close < c.open && c.close < hl.price);
+  }
+  return -1;
+}
+
 function findPostTapChochConfirmationIndex(
   candles: Candle[], tapIndex: number, direction: Direction, strictMode: boolean,
+  idmSweepIndex = -1,
 ): number {
+  // IDM-led path: an already-confirmed LH/HL is reclaimed only after the
+  // IDM sweep and subsequent primary-OB tap. This path is shared by both modes.
+  const idmLedIndex = findIdmLedChochConfirmationIndex(candles, tapIndex, idmSweepIndex, direction);
+  if (idmLedIndex >= 0) return idmLedIndex;
+
+  // Standard post-tap reversal path: pivots must form after the primary-OB tap.
   const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
   const lows = pivots.filter(p => p.side === "LOW");
   const highs = pivots.filter(p => p.side === "HIGH");
@@ -239,13 +280,12 @@ function findPostTapChochConfirmationIndex(
       if (!lh) continue;
 
       const lhAvailable = lh.index + 2;
-      const breakdownIndex = strictMode
-        ? candles.findIndex((c, i) => i > lhAvailable && c.close < ll.price)
-        : -1;
-      if (strictMode && breakdownIndex < 0) continue;
-      const reversalAfter = strictMode ? breakdownIndex : lhAvailable;
+      const breakIndex = candles.findIndex((c, i) => i > lhAvailable && (
+        strictMode ? c.close < c.open && c.close < ll.price : c.low < ll.price
+      ));
+      if (breakIndex < 0) continue;
       const confirmation = candles.findIndex((c, i) =>
-        i > reversalAfter && c.close > lh.price && c.close > c.open);
+        i > breakIndex && c.close > lh.price && c.close > c.open);
       if (confirmation >= 0) return confirmation;
     }
     return -1;
@@ -261,13 +301,12 @@ function findPostTapChochConfirmationIndex(
     if (!hl) continue;
 
     const hlAvailable = hl.index + 2;
-    const breakoutIndex = strictMode
-      ? candles.findIndex((c, i) => i > hlAvailable && c.close > hh.price)
-      : -1;
-    if (strictMode && breakoutIndex < 0) continue;
-    const reversalAfter = strictMode ? breakoutIndex : hlAvailable;
+    const breakIndex = candles.findIndex((c, i) => i > hlAvailable && (
+      strictMode ? c.close > c.open && c.close > hh.price : c.high > hh.price
+    ));
+    if (breakIndex < 0) continue;
     const confirmation = candles.findIndex((c, i) =>
-      i > reversalAfter && c.close < hl.price && c.close < c.open);
+      i > breakIndex && c.close < hl.price && c.close < c.open);
     if (confirmation >= 0) return confirmation;
   }
   return -1;
@@ -287,10 +326,11 @@ export function hasStrictFourStageChoch(
  */
 export function detectPostTapLtfConfirmation(
   candles: Candle[], tapIndex: number, direction: Direction, strictMode = false,
+  idmSweepIndex = -1,
 ): InstitutionalLtfConfirmation | null {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
 
-  const chochIndex = findPostTapChochConfirmationIndex(candles, tapIndex, direction, strictMode);
+  const chochIndex = findPostTapChochConfirmationIndex(candles, tapIndex, direction, strictMode, idmSweepIndex);
   let scobIndex = -1;
 
   // A SCOB needs two completed setup candles AND a later third candle that
@@ -509,7 +549,9 @@ export function evaluateInstitutionalEngine(
   const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex <= tapIndex;
 
   // Only a post-tap, closed-candle CHoCH or SCOB can confirm the setup.
-  const ltfConfirmation = obTapped ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict") : null;
+  const ltfConfirmation = obTapped
+    ? detectPostTapLtfConfirmation(ltf, tapIndex, direction, mode === "strict", sweepIndex)
+    : null;
   const ltfConfirmed = ltfConfirmation != null;
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
