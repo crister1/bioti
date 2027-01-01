@@ -152,6 +152,8 @@ export interface BacktestTrade {
   poiLow: number;
   /** LTF confirmation(s) present on the signal candle. */
   ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
+  /** Main post-tap CHoCH or IDM-led alternative CHoCH used for execution. */
+  ltfChochType?: "MAIN_CHOCH" | "ALTERNATIVE_CHOCH";
   /** Closest post-confirmation price that did not touch the OB entry, before eventual fill. */
   closestMissPrice: number | null;
   closestMissDistance: number | null;
@@ -191,6 +193,8 @@ export interface BacktestNoFillReport {
   poiHigh: number;
   poiLow: number;
   ltfConfirmation: "CHOCH" | "SCOB" | "BOTH";
+  /** Main post-tap CHoCH or IDM-led alternative CHoCH used for execution. */
+  ltfChochType?: "MAIN_CHOCH" | "ALTERNATIVE_CHOCH";
   closestMissPrice: number | null;
   closestMissDistance: number | null;
   closestMissTs: number | null;
@@ -483,6 +487,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified),
       poiTs: p.poiTs, poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
+      ltfChochType: p.ltfChochType,
       closestMissPrice: p.closestMissPrice, closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
       closestMissDistancePct: resolveClosestMissMetrics(p.direction, p.entry, p.risk, p.closestMissPrice).distancePct,
@@ -524,6 +529,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       extremePoiPdRange: p.extremePoiPdRange,
       htfPdResult: resolveHtfPdReportResult(p.poiType, p.htfPdQualified, r > 0 ? "WIN" : "LOSS"),
       poiHigh: p.poiHigh, poiLow: p.poiLow, ltfConfirmation: p.ltfConfirmation,
+      ltfChochType: p.ltfChochType,
       closestMissPrice: p.closestMissPrice,
       closestMissDistance: p.closestMissDistance,
       closestMissTs: p.closestMissTs,
@@ -813,6 +819,7 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       extremePoiPdRange: res.extremePoiPdRange ?? null,
       poiTs: primaryOb.ts, poiHigh: primaryOb.high, poiLow: primaryOb.low,
       ltfConfirmation,
+      ltfChochType: res.ltfChochType,
       executionObHigh: executionOb.high,
       executionObLow: executionOb.low,
       confluenceScore: res.confluence.total,
