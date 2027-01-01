@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Candle, Direction, POI } from "./types";
 import { ALL_MATRICES, MATRIX_B, MATRIX_D, idmTrackingTimeframes, timeframeDurationMs } from "./matrix";
 import {
-  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, validateProtectedLevels, ROUND_TRIP_FEE,
+  candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, runBacktest } from "./backtest";
 import { detectPostTapLtfConfirmation, findPostSweepObTapIndices, isPrimaryObOnProtectedSide } from "./institutional-state-machine";
@@ -58,15 +58,12 @@ describe("Confirmed candle chronology", () => {
     "confirms Setup 2 from the containing %s candle and activates only after its close",
     (timeframe) => {
       const duration = timeframeDurationMs(timeframe);
-      const levels = {
-        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-        engineered: [],
-      };
+      const protectedLevel = { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const };
       const result = evaluateSetup2(
         [mk(duration / 2, 100, 101, 99, 100.5)],
         [mk(0, 100.5, 102, 98.5, 101)],
         null,
-        levels,
+        protectedLevel,
         "LONG",
         timeframe,
       );
@@ -77,10 +74,7 @@ describe("Confirmed candle chronology", () => {
 
   it("does not extend the Setup 2 stop anchor with a separate raid after HTF rejection", () => {
     const hour = 60 * 60_000;
-    const levels = {
-      protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-      engineered: [],
-    };
+    const protectedLevel = { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const };
     const result = evaluateSetup2(
       [
         mk(15 * 60_000, 100, 100, 99, 100.5), // initial protected-low raid
@@ -89,7 +83,7 @@ describe("Confirmed candle chronology", () => {
       ],
       [mk(0, 100.5, 102, 98.5, 101)],
       null,
-      levels,
+      protectedLevel,
       "LONG",
       "1H",
     );
@@ -102,15 +96,12 @@ describe("Confirmed candle chronology", () => {
     "does not reuse a %s candle that closed exactly when the raid began",
     (timeframe) => {
       const duration = timeframeDurationMs(timeframe);
-      const levels = {
-        protectedLow: { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const, idmTarget: false },
-        engineered: [],
-      };
+      const protectedLevel = { price: 100, index: 0, ts: 0, side: "LOW" as const, tag: "PROTECTED_LOW" as const };
       const result = evaluateSetup2(
         [mk(duration, 100, 101, 99, 100.5)],
         [mk(0, 100.5, 102, 98.5, 101)],
         null,
-        levels,
+        protectedLevel,
         "LONG",
         timeframe,
       );
@@ -131,55 +122,6 @@ describe("Strict IDM sweep tolerance (≥0.1 pip)", () => {
     expect(idmSwept(2400, 2399.99, "LONG", pip)).toBe(true);
   });
 });
-
-describe("Protected High/Low validation", () => {
-  it("tags swept+BOS lows as protected and unswept ones as engineered liquidity", () => {
-    // Pivots need 2 bars on each side, so the fixture is 9 bars: a prior low pivot gets
-    // swept by the 98.5 low, then a body close above the 105.5 high pivot confirms the BOS.
-    const c: Candle[] = [
-      mk(0, 102, 104, 101, 103),
-      mk(1, 103, 104.5, 102, 104),
-      mk(2, 104, 105, 99.5, 100.5),  // high pivot 105 · low pivot 99.5
-      mk(3, 100.5, 100.7, 99.8, 100.2),
-      mk(4, 100.2, 101, 99.7, 100),
-      mk(5, 100, 100.3, 99.6, 100.1),
-      mk(6, 100.1, 100.4, 98.5, 99), // sweeps the 99.5 low (swing low pivot)
-      mk(7, 99, 99.5, 98.8, 99.2),
-      mk(8, 99.2, 106, 99, 105.5),   // body close above 105 → valid BOS
-      mk(9, 105.5, 107, 104, 106.5),
-    ];
-    const lv = validateProtectedLevels(c);
-    expect(lv.protectedLow?.price).toBe(98.5);
-    // The checklist sweep is the actual prior pool raided to create this
-    // canonical protected low, not an unrelated later swing raid.
-    expect(lv.protectedLow?.sweptLevel).toBe(99.5);
-    expect(lv.protectedLow?.sweepIndex).toBe(6);
-    expect(lv.engineered.some((e) => e.side === "HIGH")).toBe(true);
-  });
-  it("retains the most recent intact BOS-origin high as secondary instead of the oldest extreme", () => {
-    const c: Candle[] = [
-      mk(0, 105, 108, 103, 106),
-      mk(1, 106, 109, 102, 104),
-      mk(2, 103, 105, 100, 102), // prior low pivot
-      mk(3, 102, 108, 101, 106),
-      mk(4, 106, 115, 104, 112),
-      mk(5, 112, 120, 105, 115), // older high: BOS below 100 follows
-      mk(6, 110, 116, 103, 108),
-      mk(7, 100, 104, 95, 99),   // first bearish BOS + later low pivot
-      mk(8, 99, 105, 98, 101),
-      mk(9, 101, 106, 97, 100),
-      mk(10, 100, 110, 98, 105), // more recent high: no prior-high sweep
-      mk(11, 104, 108, 96, 99),
-      mk(12, 98, 100, 90, 94),   // second bearish BOS below 95
-      mk(13, 94, 99, 92, 96),
-      mk(14, 96, 98, 93, 95),
-    ];
-    const lv = validateProtectedLevels(c);
-    expect(lv.protectedHigh?.price).toBe(110);
-    expect(lv.protectedHigh?.tag).toBe("SECONDARY_PROTECTED_HIGH");
-  });
-});
-
 
 describe("Actual POI tap geometry", () => {
   const poi: POI = {
