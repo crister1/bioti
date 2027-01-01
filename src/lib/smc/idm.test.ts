@@ -28,11 +28,11 @@ describe("post-BOS POI-aware IDM selection", () => {
 
   it("does not let a later equal-low pair replace the first qualifying IDM", () => {
     const candles = Array.from({ length: 16 }, (_, i) => candle(i, 100));
-    candles[5] = candle(5, 96);
+    candles[5] = candle(5, 99);
     candles[9] = candle(9, 95);
     candles[13] = candle(13, 95);
     const result = findBestInducementForPOI(candles, { top: 90, bottom: 80 }, 3, "LONG");
-    expect(result).toMatchObject({ price: 96, index: 5, isEqualLows: false });
+    expect(result).toMatchObject({ price: 99, index: 5, isEqualLows: false });
   });
 
   it("selects equal lows as the liquidity-concentration candidate", () => {
