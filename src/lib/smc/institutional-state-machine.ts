@@ -258,6 +258,23 @@ function confirmedPivots(candles: Candle[]): Pivot[] {
   return out.sort((a, b) => a.index - b.index);
 }
 
+/**
+ * A protected swing is a valid liquidity raid only when its wick trades
+ * strictly beyond a previously confirmed pool and that same candle closes
+ * back through the pool. The reclaim must occur on the sweep candle itself.
+ */
+export function isWickSweepAndReclaim(
+  candle: Candle,
+  priorPoolPrice: number,
+  direction: Direction,
+): boolean {
+  if (![candle.high, candle.low, candle.close, priorPoolPrice].every(Number.isFinite) ||
+      priorPoolPrice <= 0 || candle.low <= 0 || candle.high <= candle.low) return false;
+  return direction === "LONG"
+    ? candle.low < priorPoolPrice && candle.close > priorPoolPrice
+    : candle.high > priorPoolPrice && candle.close < priorPoolPrice;
+}
+
 function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
   for (let i = items.length - 1; i >= 0; i--) if (predicate(items[i])) return i;
   return -1;
@@ -660,8 +677,8 @@ export function evaluateInstitutionalEngine(
       const p = sweeps[k];
       // The raided reference pool must itself have been confirmed before
       // the candidate swing forms; otherwise the sweep is not knowable in real time.
-      if (p.index + 2 < candidate.index && (direction === "LONG"
-        ? candidate.price < p.price : candidate.price > p.price)) {
+      if (p.index + 2 < candidate.index &&
+          isWickSweepAndReclaim(htf[candidate.index], p.price, direction)) {
         previousPool = p;
         break;
       }
