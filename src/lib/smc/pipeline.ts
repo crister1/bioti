@@ -15,7 +15,7 @@ import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } fro
 import type { BTCCandles } from "./btc-context";
 import {
   candleOverlapsPoi, evaluateScob, estimatedSpread, pushedThrough, riskBuffer,
-  isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel, type ProtectedLevels,
+  isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
 import { assessPattern, type PatternOutcome, type PatternScope } from "./pattern-memory";
@@ -349,19 +349,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
           ts: institutional.protectedTs,
           side: direction === "LONG" ? "LOW" : "HIGH",
           tag: direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
-          idmTarget: false,
           sweptLevel: institutional.protectedSweptLevel,
           sweepIndex: institutional.protectedSweepIndex,
         }
       : undefined;
-  const canonicalLevels: ProtectedLevels = {
-    ...(authoritativeProtected
-      ? direction === "LONG"
-        ? { protectedLow: authoritativeProtected }
-        : { protectedHigh: authoritativeProtected }
-      : {}),
-    engineered: [],
-  };
   const canonicalProtected = authoritativeProtected;
   const canonicalOpposing = institutional.validStructure ? institutional.externalLiquidity : null;
   const canonicalRange = canonicalProtected && canonicalOpposing != null && Number.isFinite(canonicalOpposing)
@@ -425,9 +416,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
   // working (a ready setup) wins. Decisional has priority only when both are ready.
   // Both POI tracks and all chart/report consumers share the same HTF institutional level.
-  const decLevels = canonicalLevels;
   // Execution POI diagnostics remain available; all PD decisions use canonical HTF levels.
-  const extLevels = canonicalLevels;
 
   // Extreme POI PD is the directional gate for the MTF Decisional POI.
   // Build the range from the Extreme POI's native hierarchy, anchored to its protected
@@ -451,7 +440,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiTrack: POITrack = decisionalEligible ? "DECISIONAL" : "EXTREME";
   const poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
   const poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
-  const levels = poiTrack === "DECISIONAL" ? decLevels : extLevels;
   const setupState: SetupState = "TRACKING";
   const poiActivationTs: number | undefined = undefined;
   const setupReady = false;
@@ -919,8 +907,8 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     ltfTrigger,
     scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
-    protectedLow: levels.protectedLow?.price,
-    protectedHigh: levels.protectedHigh?.price,
+    protectedLow: direction === "LONG" ? canonicalProtected?.price : undefined,
+    protectedHigh: direction === "SHORT" ? canonicalProtected?.price : undefined,
     spread,
     slRoute: rb.route,
   };
