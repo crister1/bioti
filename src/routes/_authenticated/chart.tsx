@@ -121,8 +121,6 @@ function ChartPage() {
         };
         addLevel(analysis.protectedLow, "Protected Low", "#a78bfa");
         addLevel(analysis.protectedHigh, "Protected High", "#a78bfa");
-        addLevel(analysis.institutionalOb?.high, "Primary OB High", "#f59e0b", 2);
-        addLevel(analysis.institutionalOb?.low, "Primary OB Low", "#f59e0b", 2);
         addLevel(analysis.institutionalExecutionOb?.high, "Execution OB High", "#38bdf8", 2);
         addLevel(analysis.institutionalExecutionOb?.low, "Execution OB Low", "#38bdf8", 2);
         addLevel(analysis.institutionalExecutionFvg?.high, "Execution FVG High", "#64748b", 3);
@@ -132,7 +130,10 @@ function ChartPage() {
         addLevel(analysis.stopLoss, "SL", "#ef4444");
         addLevel(analysis.tp1, "TP1", "#10b981", 2);
         addLevel(analysis.tp2, "TP2", "#10b981");
-        addLevel(analysis.inducement.price, "IDM", "#eab308", 3);
+        const inducementPrice = Number.isFinite(analysis.inducement.price) && analysis.inducement.price > 0
+          ? analysis.inducement.price
+          : analysis.poi.inducementPrice;
+        addLevel(inducementPrice, "IDM", "#eab308", 3);
       }
       c.timeScale().fitContent();
       chart = c;
