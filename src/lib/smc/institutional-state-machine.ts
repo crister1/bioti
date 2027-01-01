@@ -194,6 +194,21 @@ function lastIndex<T>(items: T[], predicate: (item: T) => boolean): number {
  * External dealing-range liquidity is the farthest confirmed opposing swing
  * beyond the protected level, not simply the most recently formed swing.
  */
+/**
+ * The primary HTF POI must remain fully on the retracement side of its
+ * protected swing: above Protected Low for LONG, below Protected High for SHORT.
+ */
+export function isPrimaryObOnProtectedSide(
+  direction: Direction,
+  protectedPrice: number,
+  obHigh: number,
+  obLow: number,
+): boolean {
+  if (![protectedPrice, obHigh, obLow].every(Number.isFinite) ||
+      protectedPrice <= 0 || obLow <= 0 || obHigh <= obLow) return false;
+  return direction === "LONG" ? obLow > protectedPrice : obHigh < protectedPrice;
+}
+
 export function selectExternalLiquidityPivot(
   pivots: Pivot[],
   suffixMinLow: number[],
@@ -596,6 +611,12 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
+    if (!isPrimaryObOnProtectedSide(direction, candidate.price, candidateOb.high, candidateOb.low)) {
+      candidateFailure ??= direction === "LONG"
+        ? "The primary LONG order block is not fully above its Protected Low."
+        : "The primary SHORT order block is not fully below its Protected High.";
+      continue;
+    }
     // The OB must be the final opposing candle before the displacement leg,
     // and that leg must complete its FVG after the OB within the BOS window.
     // This prevents an unrelated earlier opposing candle being promoted to POI.
