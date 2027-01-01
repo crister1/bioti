@@ -4,6 +4,9 @@ import { evaluateScob, idmSwept, pipSize } from "./institutional";
 import { findBestInducementForPOI } from "./idm";
 import { detectSMCZones } from "./zones";
 
+/** Minimum external-liquidity reward relative to structural stop risk. */
+export const MIN_INSTITUTIONAL_RR = 1;
+
 export interface InstitutionalEngineResult {
   validStructure: boolean;
   protectedLevel: number | null;
@@ -732,7 +735,7 @@ export function evaluateInstitutionalEngine(
   if (stopLoss == null) reasons.push(direction === "LONG"
     ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
     : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
-  if (!(rr >= 3)) reasons.push("External-liquidity target offers less than 3.0R.");
+  if (!(rr >= MIN_INSTITUTIONAL_RR)) reasons.push(`External-liquidity target offers less than ${MIN_INSTITUTIONAL_RR.toFixed(1)}R.`);
   const validStructure = true;
   return {
     validStructure,
