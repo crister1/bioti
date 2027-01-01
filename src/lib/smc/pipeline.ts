@@ -586,7 +586,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode, canonicalLevels));
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode));
   // Capture the exact protected→external range used by the authoritative
   // institutional engine. Reporting must not substitute the parallel legacy
   // POI detector's range, which can be different or unavailable.
