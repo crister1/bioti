@@ -13,7 +13,7 @@ export interface ValidInducement {
 }
 
 /**
- * Select the nearest valid internal liquidity pool formed strictly after BOS.
+ * Select the first valid internal liquidity pool formed strictly after BOS.
  * LONG uses confirmed swing lows above the bullish POI; SHORT mirrors this
  * with confirmed swing highs below the bearish POI.
  *
@@ -58,30 +58,28 @@ export function findBestInducementForPOI(
 
   if (candidateSwings.length === 0) return null;
 
-  // Equal-low/high tolerance is 25% of the POI height.
+  // The IDM is the FIRST qualifying post-BOS liquidity swing, not the
+  // closest swing found after scanning the entire history. If the first
+  // qualifying liquidity pool is an equal-low/high pair, use that pair's
+  // shared extreme and the second pivot's confirmation index.
   const tolerance = (poi.top - poi.bottom) * 0.25;
-  for (let i = candidateSwings.length - 1; i > 0; i--) {
-    const newer = candidateSwings[i];
+  for (let i = 1; i < candidateSwings.length; i++) {
     const older = candidateSwings[i - 1];
-    if (Math.abs(newer.price - older.price) <= tolerance) {
-      const price = direction === "LONG"
-        ? Math.min(newer.price, older.price)
-        : Math.max(newer.price, older.price);
-      const distanceToPoiPercent = direction === "LONG"
-        ? ((price - poi.top) / poi.top) * 100
-        : ((poi.bottom - price) / poi.bottom) * 100;
-      return { price, index: newer.index, isEqualLows: true, distanceToPoiPercent };
-    }
+    const newer = candidateSwings[i];
+    if (Math.abs(newer.price - older.price) > tolerance) continue;
+
+    const price = direction === "LONG"
+      ? Math.min(newer.price, older.price)
+      : Math.max(newer.price, older.price);
+    const distanceToPoiPercent = direction === "LONG"
+      ? ((price - poi.top) / poi.top) * 100
+      : ((poi.bottom - price) / poi.bottom) * 100;
+    return { price, index: newer.index, isEqualLows: true, distanceToPoiPercent };
   }
 
-  // Closest valid swing: lowest low above LONG POI, highest high below SHORT POI.
-  const best = candidateSwings.reduce((closest, current) =>
-    direction === "LONG"
-      ? current.price < closest.price ? current : closest
-      : current.price > closest.price ? current : closest,
-  );
+  const first = candidateSwings[0];
   const distanceToPoiPercent = direction === "LONG"
-    ? ((best.price - poi.top) / poi.top) * 100
-    : ((poi.bottom - best.price) / poi.bottom) * 100;
-  return { price: best.price, index: best.index, isEqualLows: false, distanceToPoiPercent };
+    ? ((first.price - poi.top) / poi.top) * 100
+    : ((poi.bottom - first.price) / poi.bottom) * 100;
+  return { price: first.price, index: first.index, isEqualLows: false, distanceToPoiPercent };
 }
