@@ -461,8 +461,8 @@ export function detectPostTapLtfConfirmation(
 
 /**
  * Find the first IDM sweep after the IDM pivot becomes available, then the
- * first primary-OB overlap on that candle or a later candle. Pre-sweep OB
- * overlaps are deliberately ignored and never consume the setup.
+ * first primary-OB overlap on a distinct later candle. The sweep candle
+ * itself cannot also satisfy the tap stage; pre-sweep overlaps are ignored.
  */
 export function findPostSweepObTapIndices(
   candles: Candle[],
@@ -679,8 +679,8 @@ export function evaluateInstitutionalEngine(
     ? { sweepIndex: -1, tapIndex: -1 }
     : findPostSweepObTapIndices(ltf, idmLevel, obLow, obHigh, direction, idmAvailableTs);
   const idmSweepConfirmed = sweepIndex >= 0;
-  // The sweep candle itself may also be the first qualifying OB tap.
-  const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex <= tapIndex;
+  // Enforce the distinct-candle chronology even at the state transition boundary.
+  const obTapped = tapIndex >= 0 && idmSweepConfirmed && sweepIndex < tapIndex;
 
   // Execution is CHoCH-led only. A SCOB or an unrelated FVG cannot substitute
   // for the post-tap structural reversal and its displacement-linked imbalance.
