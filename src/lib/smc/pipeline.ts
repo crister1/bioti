@@ -232,7 +232,7 @@ function applyBtcModifier(res: AnalysisResult, input: ProcessInput): AnalysisRes
     rvol14d: relativeVolume14d(input.ltfCandles),
   });
   const total = out.finalAdjustedScore;
-  const triggered = res.confluence.triggered && total >= 35;
+  const triggered = res.confluence.triggered;
   return {
     ...res,
     confluence: { ...res.confluence, total, triggered },
@@ -586,10 +586,10 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   const institutional = measure("institutionalStateMachine", () =>
-    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode, canonicalRange ?? null));
-  // Setup 3 and the legacy HTF range resolver now share one canonical
-  // protected-level → external-liquidity range. The institutional engine owns
-  // structural qualification; this pipeline-owned range owns PD/equilibrium/TP2.
+    evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode));
+  // Capture the exact protected→external range used by the authoritative
+  // institutional engine. Reporting must not substitute the parallel legacy
+  // POI detector's range, which can be different or unavailable.
   const institutionalPdRange =
     Number.isFinite(institutional.protectedLevel) &&
     Number.isFinite(institutional.externalLiquidity) &&

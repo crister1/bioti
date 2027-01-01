@@ -219,16 +219,17 @@ export function hasStrictFourStageChoch(
   candles: Candle[], tapIndex: number, direction: Direction,
 ): boolean {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
-  const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex && p.index + 2 < candles.length);
+  const pivots = confirmedPivots(candles).filter(p => p.index > tapIndex);
   const lows = pivots.filter(p => p.side === "LOW");
   const highs = pivots.filter(p => p.side === "HIGH");
+
   if (direction === "LONG") {
-    for (const ll of lows) {
-      const priorLow = [...lows].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
-      if (!priorLow || ll.price >= priorLow.price) continue;
-      const priorHigh = highs.filter(p => p.index < ll.index && p.index + 2 < ll.index).at(-1);
-      if (!priorHigh) continue;
-      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
+    for (let a = 0; a < lows.length; a++) {
+      const ll = lows[a];
+      // A confirmed lower low must follow a prior confirmed low.
+      const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
+      if (!priorLow || !(ll.price < priorLow.price)) continue;
+      const lh = highs.find(p => p.index > ll.index && p.index + 2 < candles.length && p.price < (highs.filter(h => h.index < ll.index).at(-1)?.price ?? Infinity));
       if (!lh) continue;
       const breakdown = candles.findIndex((c, i) => i > lh.index + 2 && c.close < ll.price);
       if (breakdown < 0) continue;
@@ -236,12 +237,12 @@ export function hasStrictFourStageChoch(
     }
     return false;
   }
-  for (const hh of highs) {
-    const priorHigh = [...highs].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
-    if (!priorHigh || hh.price <= priorHigh.price) continue;
-    const priorLow = lows.filter(p => p.index < hh.index && p.index + 2 < hh.index).at(-1);
-    if (!priorLow) continue;
-    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
+
+  for (let a = 0; a < highs.length; a++) {
+    const hh = highs[a];
+    const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
+    if (!priorHigh || !(hh.price > priorHigh.price)) continue;
+    const hl = lows.find(p => p.index > hh.index && p.index + 2 < candles.length && p.price > (lows.filter(l => l.index < hh.index).at(-1)?.price ?? -Infinity));
     if (!hl) continue;
     const breakout = candles.findIndex((c, i) => i > hl.index + 2 && c.close > hh.price);
     if (breakout < 0) continue;
@@ -266,7 +267,7 @@ export function detectPostTapLtfConfirmation(
   })()) return "CHOCH";
   for (let i = tapIndex + 1; i < candles.length; i++) {
     const scob = evaluateScob(candles.slice(Math.max(tapIndex + 1, i - 2), i + 1), direction);
-    if (scob.phase === "TRIGGERED") return "SCOB";
+    if (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED") return "SCOB";
   }
   return null;
 }
@@ -282,7 +283,6 @@ export function evaluateInstitutionalEngine(
   entryHint?: number,
   htfTimeframe: Timeframe = "1H",
   mode: "strict" | "frequency" = "strict",
-  dealingRange?: { protectedLevel: number; externalRange: number } | null,
 ): InstitutionalEngineResult {
   const fail = (reason: string): InstitutionalEngineResult => ({
     validStructure: false, protectedLevel: null, externalLiquidity: null, equilibrium: null,
@@ -381,16 +381,9 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
-    const obBodyMidpoint = (candidateOb.open + candidateOb.close) / 2;
-    const invalidatedByHtfClose = direction === "LONG"
-      ? suffixMinClose[candidateObIndex + 1] < obBodyMidpoint
-      : suffixMaxClose[candidateObIndex + 1] > obBodyMidpoint;
-    // LTF closes are only eligible after the native HTF OB candle itself
-    // has closed; earlier sub-bars belong to an unfinished origin candle.
-    const obConfirmedTs = candidateOb.ts + timeframeDurationMs(htfTimeframe);
-    const invalidatedByLtfClose = ltf.some(c => c.ts >= obConfirmedTs &&
-      (direction === "LONG" ? c.close < obBodyMidpoint : c.close > obBodyMidpoint));
-    const candidateObInvalidated = invalidatedByHtfClose || invalidatedByLtfClose;
+    const candidateObInvalidated = direction === "LONG"
+      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
+      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
@@ -408,24 +401,11 @@ export function evaluateInstitutionalEngine(
     return fail(candidateFailure ?? "No swept swing followed by a confirmed body-close structure break.");
   }
 
-  // One canonical dealing range is shared by the legacy HTF range resolver and
-  // Setup 3. The state machine still validates the swept structure, BOS, OB,
-  // IDM and execution sequence; it no longer invents a competing external
-  // boundary/equilibrium from its own pivot-selection heuristic.
-  if (dealingRange === null) return fail("The canonical protected-level dealing range is unavailable.");
-  const canonicalProtected = dealingRange?.protectedLevel ?? protectedPivot.price;
-  const canonicalExternal = dealingRange?.externalRange ?? selectedExternal.price;
-  if (![canonicalProtected, canonicalExternal].every(Number.isFinite) ||
-      canonicalProtected <= 0 || canonicalExternal <= 0 ||
-      (direction === "LONG" ? canonicalExternal <= canonicalProtected : canonicalExternal >= canonicalProtected)) {
-    return fail("The canonical protected-level dealing range is invalid for the confirmed direction.");
-  }
-
   const ob = htf[obIndex];
   const obHigh = ob.high;
   const obLow = ob.low;
 
-  const equilibrium = canonicalProtected + 0.5 * (canonicalExternal - canonicalProtected);
+  const equilibrium = protectedPivot.price + 0.5 * (selectedExternal.price - protectedPivot.price);
   // Classify the proposed execution price, not the latest market close. The pipeline
   // reports current-price PD separately; authorization must match the actual entry.
   const entry = Number.isFinite(entryHint) && (entryHint as number) > 0 ? entryHint! : (direction === "LONG" ? obHigh : obLow);
@@ -460,11 +440,7 @@ export function evaluateInstitutionalEngine(
         sweepIndex = i;
         continue;
       }
-      // Ignore pre-sweep touches and keep scanning for the required later retap.
-      if (sweepIndex >= 0 && i > sweepIndex && ltf[i].high >= obLow && ltf[i].low <= obHigh) {
-        tapIndex = i;
-        break;
-      }
+      if (ltf[i].high >= obLow && ltf[i].low <= obHigh) { tapIndex = i; break; }
     }
   }
   const idmSweepConfirmed = sweepIndex >= 0;
@@ -476,8 +452,8 @@ export function evaluateInstitutionalEngine(
 
   const bufferPercent = deriveAdaptiveInstitutionalBufferPercent(htf);
   const buffer = protectedPivot.price * bufferPercent;
-  const stopLoss = deriveProtectedStopLoss(direction, entry, canonicalProtected, obHigh, obLow, buffer);
-  const tp2 = canonicalExternal;
+  const stopLoss = deriveProtectedStopLoss(direction, entry, protectedPivot.price, obHigh, obLow, buffer);
+  const tp2 = selectedExternal.price;
   const tp1 = entry + (tp2 - entry) * 0.5;
   const risk = stopLoss != null ? Math.abs(entry - stopLoss) : 0;
   const rr = risk > 0 ? Math.abs(tp2 - entry) / risk : 0;
@@ -492,7 +468,7 @@ export function evaluateInstitutionalEngine(
   if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
   const validStructure = true;
   return {
-    validStructure, protectedLevel: canonicalProtected, externalLiquidity: canonicalExternal,
+    validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
     equilibrium, premiumDiscount: pd, obHigh, obLow, obTs: ob.ts, idmLevel, idmSwept: idmSweepConfirmed, obTapped,
     ltfConfirmed, ltfConfirmation, rr, tp1, tp2, stopLoss,
     authorized: reasons.length === 0, reasons,

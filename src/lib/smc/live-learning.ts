@@ -35,14 +35,7 @@ export function classifyLiveRegime(candles: Candle[]): RegimeAssessment {
   return { regime: "TRANSITIONAL", volatilityRatio, directionalEfficiency };
 }
 
-function candleHit(c: Candle, level: number, previousClose?: number): boolean {
-  if (c.low <= level && c.high >= level) return true;
-  // A gap from the prior close to this candle's open crosses the level even
-  // when the new candle's full range remains beyond it.
-  return Number.isFinite(previousClose) &&
-    Math.min(previousClose!, c.open) <= level &&
-    Math.max(previousClose!, c.open) >= level;
-}
+function candleHit(c: Candle, level: number): boolean { return c.low <= level && c.high >= level; }
 function isLong(s: LiveSetupForLearning): boolean { return s.direction.toUpperCase() === "LONG"; }
 
 /**
@@ -81,11 +74,9 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   let outcome: "WIN" | "LOSS" | null = null;
   const long = isLong(s);
   for (const c of fresh) {
-    const candleIndex = candles.indexOf(c);
-    const previousClose = candleIndex > 0 ? candles[candleIndex - 1].close : undefined;
     if (status === "PENDING") {
-      const entryHit = candleHit(c,s.entry,previousClose);
-      const pendingStopHit = candleHit(c,s.stopLoss,previousClose);
+      const entryHit = candleHit(c,s.entry);
+      const pendingStopHit = candleHit(c,s.stopLoss);
       if (!entryHit) {
         if (pendingStopHit) { status = "INVALIDATED"; break; }
         continue;
@@ -101,12 +92,12 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
       continue;
     }
     if (status === "FILLED" || status === "TP1_HIT") {
-      const stopHit = candleHit(c,s.stopLoss,previousClose);
-      const tp2Hit = candleHit(c,s.tp2,previousClose);
+      const stopHit = candleHit(c,s.stopLoss);
+      const tp2Hit = candleHit(c,s.tp2);
       if (stopHit && tp2Hit) { status = "STOPPED"; outcome = "LOSS"; resolvedAt = c.ts; break; }
       if (stopHit) { status = "STOPPED"; outcome = "LOSS"; resolvedAt = c.ts; break; }
       if (tp2Hit) { status = "TP2_HIT"; outcome = "WIN"; resolvedAt = c.ts; break; }
-      if (!tp1Hit && candleHit(c,s.tp1,previousClose)) { tp1Hit = true; status = "TP1_HIT"; }
+      if (!tp1Hit && candleHit(c,s.tp1)) { tp1Hit = true; status = "TP1_HIT"; }
     }
   }
   const lastTs = resolvedAt ?? fresh.at(-1)!.ts;
@@ -120,7 +111,7 @@ export async function trackDisplayedSetup(s: LiveSetupForLearning, candles: Cand
   const risk = Math.abs(s.entry - s.stopLoss);
   const rMultiple = outcome === "WIN" && risk > 0
     ? Math.abs(s.tp2 - s.entry) / risk
-    : outcome === "LOSS" ? -1 : null;
+    : outcome === "LOSS" && !tp1Hit ? -1 : null;
   const { error: updateError } = await db.from("live_execution_outcomes").update({
     status, filled_at: filledAt ? new Date(filledAt).toISOString() : null,
     tp1_hit: tp1Hit, resolved_at: resolvedAt ? new Date(resolvedAt).toISOString() : null,
@@ -178,19 +169,11 @@ export function assessAdaptiveShadow(regime: LiveMarketRegime, rows: Array<{regi
 
 
 export function buildLivePatternPerformance(rows: Array<{pattern_signature: PatternSignature | null; outcome: string | null; r_multiple: number | null}>) {
-  const groups = new Map<string,{signature:PatternSignature;sampleSize:number;wins:number;losses:number;netR:number;rCount:number}>();
-  const stableStringify = (value: unknown): string => {
-    if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
-    if (value && typeof value === "object") {
-      const record = value as Record<string, unknown>;
-      return "{" + Object.keys(record).sort().map(key => JSON.stringify(key) + ":" + stableStringify(record[key])).join(",") + "}";
-    }
-    return JSON.stringify(value) ?? "null";
-  };
+  const groups = new Map<string,{signature:PatternSignature;sampleSize:number;wins:number;losses:number;netR:number}>();
   for (const row of rows) {
     if (!row.pattern_signature || (row.outcome !== "WIN" && row.outcome !== "LOSS")) continue;
-    const key = stableStringify(row.pattern_signature);
-    const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0,rCount:0};
+    const key = JSON.stringify(row.pattern_signature);
+    const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0};
     group.sampleSize++;
     if (row.outcome === "WIN") group.wins++; else group.losses++;
     if (Number.isFinite(row.r_multiple)) { group.netR += Number(row.r_multiple); group.rCount++; }
