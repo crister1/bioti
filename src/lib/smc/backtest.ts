@@ -657,13 +657,14 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
       profile.engineCalls++;
     }
     if (!res.confluence.triggered || !res.ltfTrigger) {
-      const reasons = [...(res.institutionalRejectionReasons ?? [])];
-      if (!res.ltfTrigger && !reasons.some((reason) => reason.includes("CHoCH") || reason.includes("SCOB"))) {
-        reasons.push("No post-tap LTF CHoCH or Single Candle Order Block (SCOB) confirmation.");
-      }
+      // Only count reasons explicitly emitted by the institutional state machine.
+      // A missing ltfTrigger is not evidence that post-tap CHoCH/SCOB was evaluated:
+      // most rejected evaluations stop at an earlier structural stage.
+      const reasons = [...new Set((res.institutionalRejectionReasons ?? [])
+        .filter((reason) => typeof reason === "string" && reason.trim().length > 0))];
       const primaryReason = reasons[0] ?? "Institutional engine rejected without a reason";
       institutionalRejections[primaryReason] = (institutionalRejections[primaryReason] ?? 0) + 1;
-      for (const reason of new Set(reasons.length ? reasons : [primaryReason])) {
+      for (const reason of reasons.length ? reasons : [primaryReason]) {
         institutionalRejectionConditions[reason] = (institutionalRejectionConditions[reason] ?? 0) + 1;
       }
       continue;
