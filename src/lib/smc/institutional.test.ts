@@ -6,7 +6,7 @@ import {
   candleOverlapsPoi, evaluateScob, evaluateSetup1, evaluateSetup2, estimatedSpread, idmSwept, isCanonicalProtectedSweep, pipSize, riskBuffer, ROUND_TRIP_FEE,
 } from "./institutional";
 import { backtestPoiIdentity, meetsMinimumRewardRisk, MINIMUM_ENTRY_REWARD_RISK, runBacktest } from "./backtest";
-import { detectPostTapLtfConfirmation, findPostSweepObTapIndices, isLtfExecutionObWithinOneR, isPrimaryObOnProtectedSide } from "./institutional-state-machine";
+import { detectPostTapLtfConfirmation, findPostSweepObTapIndices, isLtfExecutionObWithinHalfR, isPrimaryObOnProtectedSide } from "./institutional-state-machine";
 
 const mk = (ts: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({ ts, open: o, high: h, low: l, close: c, volume: v });
 
@@ -23,21 +23,21 @@ describe("Model 1 + Matrix D hierarchy", () => {
 });
 
 describe("LTF execution OB placement envelope", () => {
-  it("accepts execution OB entry at exactly 1R from the original Primary OB", () => {
-    expect(isLtfExecutionObWithinOneR(100, 102, 98)).toBe(true);
+  it("accepts execution OB entry at exactly 0.5R from the original Primary OB", () => {
+    expect(isLtfExecutionObWithinHalfR(100, 101, 98)).toBe(true);
   });
 
-  it("accepts execution OB entry inside the original Primary OB 1R envelope", () => {
-    expect(isLtfExecutionObWithinOneR(100, 101.5, 98)).toBe(true);
+  it("accepts execution OB entry inside the original Primary OB 0.5R envelope", () => {
+    expect(isLtfExecutionObWithinHalfR(100, 100.75, 98)).toBe(true);
   });
 
-  it("rejects execution OB entry beyond 1R from the original Primary OB", () => {
-    expect(isLtfExecutionObWithinOneR(100, 102.0001, 98)).toBe(false);
+  it("rejects execution OB entry beyond 0.5R from the original Primary OB", () => {
+    expect(isLtfExecutionObWithinHalfR(100, 101.0001, 98)).toBe(false);
   });
 
   it("rejects missing or invalid original risk inputs", () => {
-    expect(isLtfExecutionObWithinOneR(100, 101, 100)).toBe(false);
-    expect(isLtfExecutionObWithinOneR(100, 101, Number.NaN)).toBe(false);
+    expect(isLtfExecutionObWithinHalfR(100, 101, 100)).toBe(false);
+    expect(isLtfExecutionObWithinHalfR(100, 101, Number.NaN)).toBe(false);
   });
 });
 
