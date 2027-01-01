@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveProtectedStopLoss, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -183,5 +183,33 @@ describe("adaptive price-based institutional SL buffer", () => {
 
   it("falls back to the 0.20% baseline when candle data is unavailable", () => {
     expect(deriveAdaptiveInstitutionalBufferPercent([])).toBe(0.002);
+  });
+});
+
+
+describe("complete IDM-led CHoCH chronology", () => {
+  function reversalCandles(strictBreak: boolean): Candle[] {
+    const candles = Array.from({ length: 17 }, (_, i) => ({
+      ts: i, open: 12, high: 13, low: 11, close: 12, volume: 100,
+    }));
+    // Prior confirmed low/high, followed by a lower-low and lower-high.
+    candles[2] = { ...candles[2], low: 10 };
+    candles[4] = { ...candles[4], high: 16 };
+    candles[7] = { ...candles[7], low: 8 };
+    candles[11] = { ...candles[11], high: 14 };
+    // The break is after LH confirmation; frequency uses the wick, strict the close.
+    candles[14] = { ...candles[14], low: 7, close: strictBreak ? 7 : 12, open: 12 };
+    // OB tap follows the sweep; reclaim follows the tap.
+    candles[16] = { ...candles[16], open: 13, close: 15, high: 16 };
+    return candles;
+  }
+
+  it("accepts LL → LH → wick break → OB tap → reclaim in frequency mode", () => {
+    expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", false, 14)).toBe("CHOCH");
+  });
+
+  it("requires a body-close break below LL in strict mode", () => {
+    expect(detectPostTapLtfConfirmation(reversalCandles(false), 15, "LONG", true, 14)).toBeNull();
+    expect(detectPostTapLtfConfirmation(reversalCandles(true), 15, "LONG", true, 14)).toBe("CHOCH");
   });
 });

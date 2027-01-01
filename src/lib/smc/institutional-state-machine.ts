@@ -222,37 +222,56 @@ export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
  * counter-directional break of the new extreme before the reversal close.
  */
 function findIdmLedChochConfirmationIndex(
-  candles: Candle[], tapIndex: number, sweepIndex: number, direction: Direction,
+  candles: Candle[], tapIndex: number, sweepIndex: number, direction: Direction, strictMode: boolean,
 ): number {
-  // The reversal swing must already be confirmed before the IDM sweep. A pivot
-  // needs two right-hand closes, so its availability index must be strictly
-  // earlier than the sweep candle to avoid same-candle ordering assumptions.
+  // IDM-led confirmation must preserve the complete reversal chronology:
+  // LONG: confirmed LL -> confirmed LH -> break below LL -> bullish reclaim above LH.
+  // SHORT is the exact mirror. Frequency accepts a wick through the extreme;
+  // strict requires a body close through it. The reclaim is always a body close.
   if (sweepIndex < 0 || sweepIndex > tapIndex) return -1;
   const pivots = confirmedPivots(candles);
   const highs = pivots.filter(p => p.side === "HIGH");
   const lows = pivots.filter(p => p.side === "LOW");
 
   if (direction === "LONG") {
-    for (let i = highs.length - 1; i >= 0; i--) {
-      const lh = highs[i];
-      if (lh.index + 2 >= sweepIndex) continue;
-      const priorHigh = [...highs.slice(0, i)].reverse().find(p => p.index + 2 < lh.index);
-      if (!priorHigh || lh.price >= priorHigh.price) continue;
+    for (let a = 0; a < lows.length; a++) {
+      const ll = lows[a];
+      const priorLow = [...lows.slice(0, a)].reverse().find(p => p.index + 2 < ll.index);
+      if (!priorLow || ll.price >= priorLow.price) continue;
+      const priorHigh = [...highs].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
+      if (!priorHigh) continue;
+      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
+      if (!lh) continue;
+      const lhAvailable = lh.index + 2;
+      if (lhAvailable >= sweepIndex) continue;
       const confirmation = candles.findIndex((c, index) =>
         index > tapIndex && c.close > c.open && c.close > lh.price);
-      if (confirmation >= 0) return confirmation;
+      if (confirmation < 0) continue;
+      const breakIndex = candles.findIndex((c, index) => index > lhAvailable && index < confirmation && (
+        strictMode ? c.close < ll.price : c.low < ll.price
+      ));
+      if (breakIndex >= 0) return confirmation;
     }
     return -1;
   }
 
-  for (let i = lows.length - 1; i >= 0; i--) {
-    const hl = lows[i];
-    if (hl.index + 2 >= sweepIndex) continue;
-    const priorLow = [...lows.slice(0, i)].reverse().find(p => p.index + 2 < hl.index);
-    if (!priorLow || hl.price <= priorLow.price) continue;
+  for (let a = 0; a < highs.length; a++) {
+    const hh = highs[a];
+    const priorHigh = [...highs.slice(0, a)].reverse().find(p => p.index + 2 < hh.index);
+    if (!priorHigh || hh.price <= priorHigh.price) continue;
+    const priorLow = [...lows].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
+    if (!priorLow) continue;
+    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
+    if (!hl) continue;
+    const hlAvailable = hl.index + 2;
+    if (hlAvailable >= sweepIndex) continue;
     const confirmation = candles.findIndex((c, index) =>
       index > tapIndex && c.close < c.open && c.close < hl.price);
-    if (confirmation >= 0) return confirmation;
+    if (confirmation < 0) continue;
+    const breakIndex = candles.findIndex((c, index) => index > hlAvailable && index < confirmation && (
+      strictMode ? c.close > hh.price : c.high > hh.price
+    ));
+    if (breakIndex >= 0) return confirmation;
   }
   return -1;
 }
@@ -263,7 +282,7 @@ function findPostTapChochConfirmationIndex(
 ): number {
   // IDM-led path: an already-confirmed LH/HL is reclaimed only after the
   // IDM sweep and subsequent primary-OB tap. This path is shared by both modes.
-  const idmLedIndex = findIdmLedChochConfirmationIndex(candles, tapIndex, idmSweepIndex, direction);
+  const idmLedIndex = findIdmLedChochConfirmationIndex(candles, tapIndex, idmSweepIndex, direction, strictMode);
   if (idmLedIndex >= 0) return idmLedIndex;
 
   // Standard post-tap reversal path: pivots must form after the primary-OB tap.
@@ -283,7 +302,7 @@ function findPostTapChochConfirmationIndex(
 
       const lhAvailable = lh.index + 2;
       const breakIndex = candles.findIndex((c, i) => i > lhAvailable && (
-        strictMode ? c.close < c.open && c.close < ll.price : c.low < ll.price
+        strictMode ? c.close < ll.price : c.low < ll.price
       ));
       if (breakIndex < 0) continue;
       const confirmation = candles.findIndex((c, i) =>
@@ -304,7 +323,7 @@ function findPostTapChochConfirmationIndex(
 
     const hlAvailable = hl.index + 2;
     const breakIndex = candles.findIndex((c, i) => i > hlAvailable && (
-      strictMode ? c.close > c.open && c.close > hh.price : c.high > hh.price
+      strictMode ? c.close > hh.price : c.high > hh.price
     ));
     if (breakIndex < 0) continue;
     const confirmation = candles.findIndex((c, i) =>
@@ -495,6 +514,19 @@ export function evaluateInstitutionalEngine(
     }
 
     const candidateOb = htf[candidateObIndex];
+    // The OB must be the final opposing candle before the displacement leg,
+    // and that leg must complete its FVG after the OB within the BOS window.
+    // This prevents an unrelated earlier opposing candle being promoted to POI.
+    const displacementStart = candidateObIndex + 1;
+    const hasDirectionalDisplacement = displacementStart <= firstBreakIndex &&
+      htf.slice(displacementStart, firstBreakIndex + 1).some(c =>
+        direction === "LONG" ? c.close > c.open : c.close < c.open);
+    const fvgIsPartOfDisplacement = candidateFvgIndex >= candidateObIndex + 2 &&
+      candidateFvgIndex <= firstBreakIndex + 2;
+    if (!hasDirectionalDisplacement || !fvgIsPartOfDisplacement) {
+      candidateFailure ??= "The candidate order block is not causally linked to the BOS displacement and FVG.";
+      continue;
+    }
     const candidateObInvalidated = direction === "LONG"
       ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
       : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
@@ -571,7 +603,7 @@ export function evaluateInstitutionalEngine(
   if (stopLoss == null) reasons.push(direction === "LONG"
     ? "Invalid LONG stop: SL must be below both the primary OB low and swept protected liquidity."
     : "Invalid SHORT stop: SL must be above both the primary OB high and swept protected liquidity.");
-  if (!(rr >= 2)) reasons.push("External-liquidity target offers less than 2.0R.");
+  if (!(rr >= 3)) reasons.push("External-liquidity target offers less than 3.0R.");
   const validStructure = true;
   return {
     validStructure, protectedLevel: protectedPivot.price, externalLiquidity: selectedExternal.price,
