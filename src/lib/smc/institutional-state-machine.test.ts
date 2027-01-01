@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./types";
-import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, deriveInstitutionalExecutionRisk, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
+import { deriveAdaptiveInstitutionalBufferPercent, deriveChecklistLifecycle, firstInstitutionalStageRejection, deriveInstitutionalExecutionRisk, deriveProtectedStopLoss, deriveProtectedStopLossResult, deriveProximalExecutionEntry, detectPostTapLtfConfirmation, findDisplacementFvgIndex, findFirstConfirmedBreakIndex, selectExternalLiquidityPivot, selectLtfExecutionOb } from "./institutional-state-machine";
 
 const candle = (ts: number, close: number, high = close + 1, low = close - 1): Candle => ({
   ts, open: close, high, low, close, volume: 100,
@@ -345,5 +345,47 @@ describe("causally anchored LTF execution OB", () => {
     const candles = bullishDisplacement();
     candles.push({ ts: 13, open: 94, high: 96, low: 92, close: 94, volume: 100 });
     expect(selectLtfExecutionOb(candles, 6, 10, "LONG")).toBeNull();
+  });
+});
+
+
+describe("first unmet institutional stage diagnostics", () => {
+  const passed = {
+    idmCandidateFound: true,
+    idmSweepFound: true,
+    primaryObTapFound: true,
+    chochEvaluated: true,
+    chochConfirmed: true,
+    executionObFound: true,
+  };
+
+  it("reports a missing IDM candidate separately from an unswept IDM", () => {
+    expect(firstInstitutionalStageRejection({ ...passed, idmCandidateFound: false }))
+      .toBe("No qualifying IDM candidate was found after the Primary OB formed.");
+    expect(firstInstitutionalStageRejection({ ...passed, idmSweepFound: false }))
+      .toBe("The confirmed IDM has not been swept.");
+  });
+
+  it("does not report an OB tap or CHoCH failure before the IDM sweep", () => {
+    expect(firstInstitutionalStageRejection({ ...passed, idmSweepFound: false, primaryObTapFound: false, chochEvaluated: false, chochConfirmed: false }))
+      .toBe("The confirmed IDM has not been swept.");
+  });
+
+  it("does not report a CHoCH failure when the Primary OB tap was never reached", () => {
+    expect(firstInstitutionalStageRejection({ ...passed, primaryObTapFound: false, chochEvaluated: false, chochConfirmed: false }))
+      .toBe("The Primary OB has not been tapped after the IDM sweep.");
+  });
+
+  it("reports CHoCH only after its detector actually ran", () => {
+    expect(firstInstitutionalStageRejection({ ...passed, chochEvaluated: false, chochConfirmed: false }))
+      .toBe("Post-tap CHoCH evaluation was not reached despite a recorded Primary OB tap.");
+    expect(firstInstitutionalStageRejection({ ...passed, chochConfirmed: false }))
+      .toBe("No confirmed post-tap LTF CHoCH.");
+  });
+
+  it("reports execution-OB failure only after CHoCH confirmation", () => {
+    expect(firstInstitutionalStageRejection({ ...passed, executionObFound: false }))
+      .toBe("No fresh post-tap LTF Execution OB with CHoCH-linked displacement and mandatory FVG.");
+    expect(firstInstitutionalStageRejection(passed)).toBeNull();
   });
 });
