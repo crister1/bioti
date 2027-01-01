@@ -103,7 +103,7 @@ export interface BacktestTrade {
   exit: number;
   outcome: "WIN" | "LOSS" | "BREAKEVEN";
   /** Execution route used to enter the trade. */
-  entryType: "LIMIT" | "MARKET_FALLBACK";
+  entryType?: "LIMIT" | "MARKET_FALLBACK";
   /** Which level actually resolved the trade. */
   exitReason: ExitReason;
   /** True when price traded through TP1 at any point, even if the trade ended elsewhere. */
@@ -596,9 +596,11 @@ function runBacktestPass(opts: BacktestOptions): BacktestResult {
         const tp2AtOpen = p.direction === "LONG" ? rawOpen >= p.tp : rawOpen <= p.tp;
         pending.splice(pIdx, 1);
         if (withinOneR && validGeometry && meetsMinimumR && !slAtOpen && !tp2AtOpen) {
+          const marketEntryFib = resolveEntryFibReport(executableEntry, p.direction, p.extremePoiPdRange);
           const marketSetup: Setup = {
             ...p, entry: executableEntry, risk: nextRisk,
             friction: frictionR(executableEntry, nextRisk, p.spread),
+            ...marketEntryFib,
             entryType: "MARKET_FALLBACK", marketFallbackArmed: false,
           };
           const position: Position = {
