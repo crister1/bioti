@@ -114,8 +114,8 @@ export interface AnalysisResult {
   direction: Direction;
   currentPrice: number;
   atr14: number;
-  entryAggressive: number; // Layer A — FVG 0.5
-  entryConservative: number; // Layer B — OB 0.5
+  entryAggressive: number; // LTF displacement FVG midpoint (diagnostic)
+  entryConservative: number; // LTF Execution OB proximal-boundary entry
   stopLoss: number;
   inducement: { price: number; state: "pending" | "swept" };
   tp1: number;
