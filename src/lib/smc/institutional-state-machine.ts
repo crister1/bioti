@@ -1,7 +1,7 @@
 import type { Candle, Direction, Timeframe } from "./types";
+import { timeframeDurationMs } from "./matrix";
 import { evaluateScob, idmSwept, pipSize } from "./institutional";
-import { buildPOI } from "./pois";
-import type { StructuralLevel } from "./institutional";
+import { findBestInducementForPOI } from "./idm";
 
 export interface InstitutionalEngineResult {
   validStructure: boolean;
@@ -129,6 +129,25 @@ export function findFirstConfirmedBreakIndex(
       ? suffixMinClose[j + 1] < protectedPrice
       : suffixMaxClose[j + 1] > protectedPrice;
     return laterInvalidated ? -1 : j;
+  }
+  return -1;
+}
+
+/** A directional three-candle FVG completed during the BOS displacement leg. */
+export function findDisplacementFvgIndex(
+  candles: Candle[],
+  breakIndex: number,
+  direction: Direction,
+): number {
+  // The BOS candle may be the middle candle of the three-candle sequence.
+  // Allow the FVG's third candle to complete on the BOS candle or either of
+  // the next two closed candles; the FVG requirement itself remains mandatory.
+  const last = Math.min(candles.length - 1, breakIndex + 2);
+  for (let i = Math.max(2, breakIndex); i <= last; i++) {
+    const hasGap = direction === "LONG"
+      ? candles[i].low > candles[i - 2].high
+      : candles[i].high < candles[i - 2].low;
+    if (hasGap) return i;
   }
   return -1;
 }
@@ -415,7 +434,6 @@ export function evaluateInstitutionalEngine(
   let external: Pivot | undefined;
   let obIndex = -1;
   let candidateFailure: string | undefined;
-  let selectedLegacyPoi: ReturnType<typeof buildPOI> | undefined;
 
   for (const candidate of [...sweeps].reverse()) {
     let previousPool: Pivot | undefined;
@@ -457,27 +475,31 @@ export function evaluateInstitutionalEngine(
       continue;
     }
 
-    // Use the legacy pipeline POI detector for the primary protected OB.
-    // It anchors a qualified SMC zone to this exact protected swing and applies
-    // the established Rule 6 midpoint-close invalidation semantics.
-    const protectedLevel: StructuralLevel = {
-      price: candidate.price,
-      index: candidate.index,
-      ts: htf[candidate.index].ts,
-      side: direction === "LONG" ? "LOW" : "HIGH",
-      tag: direction === "LONG" ? "PROTECTED_LOW" : "PROTECTED_HIGH",
-      idmTarget: false,
-      sweptLevel: previousPool.price,
-      sweepIndex: candidate.index,
-    };
-    const legacyPoi = buildPOI(htf, direction, protectedLevel, true);
-    if (legacyPoi.status !== "VALID_PROTECTED" || !legacyPoi.ob.ts) {
-      candidateFailure ??= "Legacy protected-POI detection found no valid OB anchored to the protected swing.";
+    let candidateObIndex = -1;
+    for (let i = firstBreakIndex - 1; i >= candidate.index; i--) {
+      const c = htf[i];
+      if (direction === "LONG" ? c.close < c.open : c.close > c.open) {
+        candidateObIndex = i;
+        break;
+      }
+    }
+    if (candidateObIndex < 0 || firstBreakIndex < 2) {
+      candidateFailure ??= "No qualifying origin candle for the displacement order block.";
       continue;
     }
-    const candidateObIndex = htf.findIndex(c => c.ts === legacyPoi.ob.ts);
-    if (candidateObIndex < candidate.index || candidateObIndex >= firstBreakIndex) {
-      candidateFailure ??= "Legacy protected POI did not resolve to a valid pre-displacement OB origin.";
+
+    const candidateFvgIndex = findDisplacementFvgIndex(htf, firstBreakIndex, direction);
+    if (candidateFvgIndex < 0) {
+      candidateFailure ??= "Displacement did not leave the required three-candle fair value gap.";
+      continue;
+    }
+
+    const candidateOb = htf[candidateObIndex];
+    const candidateObInvalidated = direction === "LONG"
+      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
+      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
+    if (candidateObInvalidated) {
+      candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
     }
 
@@ -485,7 +507,6 @@ export function evaluateInstitutionalEngine(
     displacementIndex = firstBreakIndex;
     external = candidateExternal;
     obIndex = candidateObIndex;
-    selectedLegacyPoi = legacyPoi;
     break;
   }
 
@@ -509,10 +530,19 @@ export function evaluateInstitutionalEngine(
 
   // IDM is selected only from confirmed internal pivots formed after the
   // completed BOS, strictly on the protective side of the primary POI.
-  // Reuse the legacy POI detector's inducement selection and availability
-  // timestamp so the institutional engine consumes the same primary POI package.
-  const idmLevel = selectedLegacyPoi?.inducementPrice ?? null;
-  const idmAvailableTs = selectedLegacyPoi?.inducementAvailableTs ?? Infinity;
+  const idm = findBestInducementForPOI(
+    htf,
+    { top: obHigh, bottom: obLow },
+    displacementIndex,
+    direction,
+    2,
+  );
+  const idmLevel = idm?.price ?? null;
+  // The candidate pivot is not knowable until its two right-hand candles close.
+  // LTF sweep and OB tap must both occur after that confirmation time.
+  const idmAvailableTs = idm
+    ? htf[idm.index + 2].ts + timeframeDurationMs(htfTimeframe)
+    : Infinity;
   const { sweepIndex, tapIndex } = idmLevel == null
     ? { sweepIndex: -1, tapIndex: -1 }
     : findPostSweepObTapIndices(ltf, idmLevel, obLow, obHigh, direction, idmAvailableTs);
