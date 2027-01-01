@@ -449,6 +449,8 @@ function ChartPage() {
                           <span className="text-right font-mono">{item.poiHigh.toPrecision(8)} / {item.poiLow.toPrecision(8)}</span>
                           <span className="text-muted-foreground">LTF confirmation</span>
                           <span className="text-right font-medium">{item.ltfConfirmation}</span>
+                          <span className="text-muted-foreground">CHoCH route</span>
+                          <span className="text-right font-medium">{item.ltfConfirmation.includes("CHOCH") ? (item.ltfChochType === "ALTERNATIVE_CHOCH" ? "Alternative CHoCH (IDM-led)" : item.ltfChochType === "MAIN_CHOCH" ? "Main LTF CHoCH" : "Not recorded") : "N/A"}</span>
                           <span className="text-muted-foreground">OB entry</span>
                           <span className="text-right font-mono">{item.entry.toPrecision(8)}</span>
                           <span className="text-muted-foreground">Closest price without OB touch</span>
