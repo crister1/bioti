@@ -245,7 +245,7 @@ export function selectLtfExecutionOb(
     .filter((zone) => zone.displacementIndex === chochIndex)
     .filter((zone) => zone.fvg.index >= zone.displacementIndex && zone.fvg.index <= zone.displacementIndex + 2)
     .filter((zone) => zone.fvg.index < candles.length)
-    .filter((zone) => zone.mitigatedIndex == null || zone.mitigatedIndex > zone.fvg.index)
+    .filter((zone) => !zone.mitigated)
     .filter((zone) => direction === "LONG"
       ? confirmation.close > zone.brokenLevel
       : confirmation.close < zone.brokenLevel)
