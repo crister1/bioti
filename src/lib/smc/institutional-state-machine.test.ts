@@ -239,3 +239,47 @@ describe("mandatory-FVG LTF execution OB selection", () => {
     expect(selectLtfExecutionOb(candles, 2, 7, "SHORT")).toBeNull();
   });
 });
+
+describe("causally anchored LTF execution OB", () => {
+  const bullishDisplacement = (): Candle[] => {
+    const candles = Array.from({ length: 12 }, (_, i) => ({
+      ts: i + 1, open: 90, high: 98, low: 85, close: 92, volume: 100,
+    }));
+    candles[5] = { ts: 6, open: 94, high: 97, low: 90, close: 93, volume: 100 };
+    candles[6] = { ts: 7, open: 93, high: 98, low: 89, close: 94, volume: 100 };
+    candles[7] = { ts: 8, open: 96, high: 100, low: 92, close: 98, volume: 100 };
+    candles[8] = { ts: 9, open: 97, high: 99, low: 94, close: 98, volume: 100 };
+    candles[9] = { ts: 10, open: 98, high: 99.4, low: 95, close: 96, volume: 100 };
+    candles[10] = { ts: 11, open: 100, high: 105, low: 101, close: 104, volume: 150 };
+    candles[11] = { ts: 12, open: 104, high: 106, low: 102, close: 105, volume: 120 };
+    return candles;
+  };
+
+  it("selects the post-tap opposing candle that directly causes CHoCH and leaves its FVG", () => {
+    const selected = selectLtfExecutionOb(bullishDisplacement(), 6, 10, "LONG");
+    expect(selected).not.toBeNull();
+    expect(selected?.obTs).toBe(10);
+    expect(selected?.obHigh).toBe(99.4);
+    expect(selected?.obLow).toBe(95);
+    expect(selected?.fvgTs).toBe(12);
+    expect(selected?.fvgHigh).toBe(102);
+    expect(selected?.fvgLow).toBe(99.4);
+  });
+
+  it("mirrors the same causal selection for SHORT", () => {
+    const mirrored = bullishDisplacement().map((c) => ({
+      ...c,
+      open: 200 - c.open,
+      high: 200 - c.low,
+      low: 200 - c.high,
+      close: 200 - c.close,
+    }));
+    const selected = selectLtfExecutionOb(mirrored, 6, 10, "SHORT");
+    expect(selected).not.toBeNull();
+    expect(selected?.obTs).toBe(10);
+  });
+
+  it("rejects an earlier OB even when its later structure and FVG otherwise qualify", () => {
+    expect(selectLtfExecutionOb(bullishDisplacement(), 9, 10, "LONG")).toBeNull();
+  });
+});
