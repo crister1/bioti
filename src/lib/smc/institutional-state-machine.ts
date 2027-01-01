@@ -268,7 +268,12 @@ export function selectLtfExecutionOb(
     .filter((zone) => zone.displacementIndex === chochIndex)
     .filter((zone) => zone.fvg.index >= zone.displacementIndex && zone.fvg.index <= zone.displacementIndex + 2)
     .filter((zone) => zone.fvg.index < candles.length)
-    .filter((zone) => !zone.mitigated)
+    // Wick mitigation after FVG completion is a potential proximal-limit fill,
+    // not automatic invalidation. Invalidate only on a later body close beyond
+    // the execution OB's distal boundary, evaluated as of the current cutoff.
+    .filter((zone) => !candles.slice(zone.fvg.index + 1).some((candle) =>
+      direction === "LONG" ? candle.close < zone.low : candle.close > zone.high
+    ))
     .filter((zone) => direction === "LONG"
       ? confirmation.close > zone.brokenLevel
       : confirmation.close < zone.brokenLevel)
