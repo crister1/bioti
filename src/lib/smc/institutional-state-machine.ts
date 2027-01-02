@@ -447,7 +447,7 @@ function findIdmLedChochConfirmationIndex(
       const confirmation = candles.findIndex((c, index) =>
         index > tapIndex && c.close > c.open && c.close > lh.price);
       if (confirmation < 0) continue;
-      const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > tapIndex &&
+      const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index < tapIndex &&
         index > lhAvailable && index < confirmation && (
           strictMode ? c.close < ll.price : c.low < ll.price
         ));
@@ -471,7 +471,7 @@ function findIdmLedChochConfirmationIndex(
     const confirmation = candles.findIndex((c, index) =>
       index > tapIndex && c.close < c.open && c.close < hl.price);
     if (confirmation < 0) continue;
-    const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > tapIndex &&
+    const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index < tapIndex &&
       index > hlAvailable && index < confirmation && (
         strictMode ? c.close > hh.price : c.high > hh.price
       ));
@@ -552,6 +552,20 @@ export function hasStrictFourStageChoch(
 ): boolean {
   if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return false;
   return findPostTapChochConfirmationIndex(candles, tapIndex, direction, true) >= 0;
+}
+
+/**
+ * Compatibility-facing institutional confirmation helper. SCOB is deliberately
+ * excluded; only a structurally validated post-tap CHoCH can confirm execution.
+ */
+export function detectPostTapLtfConfirmation(
+  candles: Candle[], tapIndex: number, direction: Direction, strictMode = false,
+  idmSweepIndex = -1,
+): InstitutionalLtfConfirmation | null {
+  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
+  return findPostTapChochConfirmationIndex(candles, tapIndex, direction, strictMode, idmSweepIndex) >= 0
+    ? "CHOCH"
+    : null;
 }
 
 /**
