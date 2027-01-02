@@ -3,7 +3,6 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
-import { detectSMCZones } from "./zones";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
@@ -14,7 +13,7 @@ import { resolveBias } from "./bias";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  candleOverlapsPoi, evaluateScob, estimatedSpread, pushedThrough, riskBuffer,
+  candleOverlapsPoi, estimatedSpread, pushedThrough, riskBuffer,
   isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
@@ -526,68 +525,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-  // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
-  // Evaluate SCOB only on the post-POI stream. A pre-POI 3-bar pattern must
-  // never qualify as the execution trigger for this setup.
-  const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction);
-  const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
-  // SCOB is an independent alternative; it must be directional and post-POI,
-  // but does not require a separate CHoCH to be present.
-  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
-  // Legacy post-POI detectors remain available for execution-OB construction and diagnostics.
-  // Final trade confirmation is assigned from the institutional state machine below.
-  let ltfTrigger: "CHOCH" | "SCOB" | undefined = chochQualified ? "CHOCH" : scobFired ? "SCOB" : undefined;
-  const ltfConfirmed = ltfTrigger != null;
-
-  // CHoCH pathway: bind the execution OB to a directional zone whose
-  // displacement actually breaks the CHoCH reference level. The CHoCH and zone
-  // detectors confirm structure independently, so requiring identical candle
-  // indices incorrectly rejects valid structures. A zone is eligible only when
-  // its displacement is no later than the CHoCH candle, its broken level is
-  // crossed by that candle's body, and it had not already been mitigated at
-  // confirmation time. Later mitigation is allowed because it can represent
-  // the subsequent execution tap rather than a stale zone.
-  const executionPoi = ltfTrigger === "CHOCH" && choch.index != null
-    ? (() => {
-        const chochLocalIndex = choch.index! - poiActivationIndex!;
-        const confirmation = postPoiCandles[chochLocalIndex];
-        if (!confirmation) return null;
-        const zones = detectSMCZones(postPoiCandles).zones
-          .filter((z) => z.direction === direction)
-          .filter((z) => z.displacementIndex <= chochLocalIndex)
-          .filter((z) => z.mitigatedIndex == null || z.mitigatedIndex > chochLocalIndex)
-          .filter((z) => direction === "LONG"
-            ? confirmation.close > z.brokenLevel
-            : confirmation.close < z.brokenLevel)
-          .sort((a, b) => b.displacementIndex - a.displacementIndex || b.score - a.score);
-        const z = zones[0];
-        if (!z) return null;
-        return {
-          ob: { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts },
-          fvg: { high: z.fvg.high, low: z.fvg.low, mid: (z.fvg.high + z.fvg.low) / 2, direction, ts: postPoiCandles[z.fvg.index]?.ts ?? z.ts },
-          status: "VALID_PROTECTED" as const,
-          label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
-        };
-      })()
-    : ltfTrigger === "SCOB" && scob.candle1
-      ? (() => {
-          const c1 = scob.candle1!;
-          const c2 = scob.candle2!;
-          const high = c1.high, low = c1.low;
-          const mid = (c1.open + c1.close) / 2;
-          const fvgHigh = direction === "LONG" ? c2.low : c1.low;
-          const fvgLow = direction === "LONG" ? c1.high : c2.high;
-          return {
-            ob: { high, low, mid, direction, ts: c1.ts },
-            fvg: { high: fvgHigh, low: fvgLow, mid: (fvgHigh + fvgLow) / 2, direction, ts: c2.ts },
-            status: "VALID_PROTECTED" as const,
-            label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
-          };
-        })()
-      : null;
-  let executionObValid = executionPoi?.status === "VALID_PROTECTED";
-  let entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
-  let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
+  // Institutional CHoCH is the only confirmation and execution authority.
+  let ltfTrigger: "CHOCH" | undefined;
+  let executionObValid = false;
+  let entryA = Number.NaN;
+  let entryB = Number.NaN;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   // Capture the exact protected→external range used by the authoritative
