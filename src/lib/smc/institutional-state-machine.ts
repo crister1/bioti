@@ -1,6 +1,6 @@
 import type { Candle, Direction, Timeframe } from "./types";
 import { timeframeDurationMs } from "./matrix";
-import { evaluateScob, idmSwept, pipSize } from "./institutional";
+import { idmSwept, pipSize } from "./institutional";
 import { findBestInducementForPOI } from "./idm";
 import { detectSMCZones } from "./zones";
 
