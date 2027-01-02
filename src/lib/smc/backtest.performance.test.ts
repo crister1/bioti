@@ -197,7 +197,7 @@ describe("Backtester performance forensics", () => {
     expect(d!.totalLtfCandlesEvaluated).toBe((94 * 95) / 2);
     expect(d!.maxLtfWindow).toBe(94);
     expect(d!.totalMs).toBeGreaterThanOrEqual(d!.engineMs);
-    expect(d!.pipelineStageCalls.buildPOI).toBe(d!.engineCalls * 2);
+    expect(d!.pipelineStageCalls.buildPOI).toBeUndefined();
     expect(d!.pipelineStageCalls.institutionalStateMachine).toBe(d!.engineCalls);
     // Flat candles never tap a valid protected POI, so the POI-gated structure
     // detectors must not run. Keep this assertion aligned with the live pipeline.
@@ -222,7 +222,7 @@ describe("Backtester performance forensics", () => {
     console.info("[backtester-forensics:matrix-baseline]", JSON.stringify(reports));
     for (const report of reports) {
       expect(report.pipelineStageCalls.institutionalStateMachine).toBe(report.engineCalls);
-      expect(report.pipelineStageCalls.buildPOI).toBe(report.engineCalls * 2);
+      expect(report.pipelineStageCalls.buildPOI).toBeUndefined();
     }
     expect(reports.map((report) => report.matrix)).toEqual(["A", "B", "C", "D"]);
   });
