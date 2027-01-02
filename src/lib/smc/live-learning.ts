@@ -173,7 +173,7 @@ export function buildLivePatternPerformance(rows: Array<{pattern_signature: Patt
   for (const row of rows) {
     if (!row.pattern_signature || (row.outcome !== "WIN" && row.outcome !== "LOSS")) continue;
     const key = JSON.stringify(row.pattern_signature);
-    const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0};
+    const group = groups.get(key) ?? {signature:row.pattern_signature,sampleSize:0,wins:0,losses:0,netR:0,rCount:0};
     group.sampleSize++;
     if (row.outcome === "WIN") group.wins++; else group.losses++;
     if (Number.isFinite(row.r_multiple)) { group.netR += Number(row.r_multiple); group.rCount++; }
