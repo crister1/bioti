@@ -314,12 +314,6 @@ export function selectExternalLiquidityPivot(
       ? pivot.price > protectedPrice
       : pivot.price < protectedPrice;
     if (!beyondProtected) continue;
-    // A liquidity level already raided after its pivot formed is no longer a
-    // valid forward target at this evaluation cutoff.
-    const alreadySwept = direction === "LONG"
-      ? suffixMaxHigh[pivot.index + 1] > pivot.price
-      : suffixMinLow[pivot.index + 1] < pivot.price;
-    if (alreadySwept) continue;
     if (!selected || (direction === "LONG"
       ? pivot.price > selected.price
       : pivot.price < selected.price)) selected = pivot;
@@ -443,16 +437,20 @@ function findIdmLedChochConfirmationIndex(
       if (!priorLow || ll.price >= priorLow.price) continue;
       const priorHigh = [...highs].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
       if (!priorHigh) continue;
-      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
+      const lh = [...highs].reverse().find(p =>
+        p.index > ll.index && p.index + 2 < candles.length &&
+        p.price < priorHigh.price && p.index + 2 < (candles.length - 1)
+      );
       if (!lh) continue;
       const lhAvailable = lh.index + 2;
       if (lhAvailable >= sweepIndex) continue;
       const confirmation = candles.findIndex((c, index) =>
         index > tapIndex && c.close > c.open && c.close > lh.price);
       if (confirmation < 0) continue;
-      const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > lhAvailable && index < confirmation && (
-        strictMode ? c.close < ll.price : c.low < ll.price
-      ));
+      const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > tapIndex &&
+        index > lhAvailable && index < confirmation && (
+          strictMode ? c.close < ll.price : c.low < ll.price
+        ));
       if (breakIndex >= 0) return confirmation;
     }
     return -1;
@@ -464,16 +462,19 @@ function findIdmLedChochConfirmationIndex(
     if (!priorHigh || hh.price <= priorHigh.price) continue;
     const priorLow = [...lows].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
     if (!priorLow) continue;
-    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
+    const hl = [...lows].reverse().find(p =>
+      p.index > hh.index && p.price > priorLow.price && p.index + 2 < (candles.length - 1)
+    );
     if (!hl) continue;
     const hlAvailable = hl.index + 2;
     if (hlAvailable >= sweepIndex) continue;
     const confirmation = candles.findIndex((c, index) =>
       index > tapIndex && c.close < c.open && c.close < hl.price);
     if (confirmation < 0) continue;
-    const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > hlAvailable && index < confirmation && (
-      strictMode ? c.close > hh.price : c.high > hh.price
-    ));
+    const breakIndex = candles.findIndex((c, index) => index >= sweepIndex && index > tapIndex &&
+      index > hlAvailable && index < confirmation && (
+        strictMode ? c.close > hh.price : c.high > hh.price
+      ));
     if (breakIndex >= 0) return confirmation;
   }
   return -1;
@@ -500,7 +501,7 @@ function findPostTapChochConfirmation(
       if (!priorLow || ll.price >= priorLow.price) continue;
       const priorHigh = [...highs].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
       if (!priorHigh) continue;
-      const lh = highs.find(p => p.index > ll.index && p.price < priorHigh.price);
+      const lh = [...highs].reverse().find(p => p.index > ll.index && p.price < priorHigh.price);
       if (!lh) continue;
 
       const lhAvailable = lh.index + 2;
@@ -509,7 +510,8 @@ function findPostTapChochConfirmation(
       ));
       if (breakIndex < 0) continue;
       const confirmation = candles.findIndex((c, i) =>
-        i > breakIndex && c.close > lh.price && c.close > c.open);
+        i > breakIndex && c.close > lh.price && c.close > c.open &&
+        !candles.slice(breakIndex + 1, i).some(bar => bar.close < ll.price));
       if (confirmation >= 0) return { index: confirmation, type: "MAIN_CHOCH" };
     }
     return null;
@@ -521,7 +523,7 @@ function findPostTapChochConfirmation(
     if (!priorHigh || hh.price <= priorHigh.price) continue;
     const priorLow = [...lows].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
     if (!priorLow) continue;
-    const hl = lows.find(p => p.index > hh.index && p.price > priorLow.price);
+    const hl = [...lows].reverse().find(p => p.index > hh.index && p.price > priorLow.price);
     if (!hl) continue;
 
     const hlAvailable = hl.index + 2;
@@ -530,7 +532,8 @@ function findPostTapChochConfirmation(
     ));
     if (breakIndex < 0) continue;
     const confirmation = candles.findIndex((c, i) =>
-      i > breakIndex && c.close < hl.price && c.close < c.open);
+      i > breakIndex && c.close < hl.price && c.close < c.open &&
+      !candles.slice(breakIndex + 1, i).some(bar => bar.close > hh.price));
     if (confirmation >= 0) return { index: confirmation, type: "MAIN_CHOCH" };
   }
   return null;
@@ -830,14 +833,15 @@ export function evaluateInstitutionalEngine(
     direction, executionEntry, protectedPivot.price, tp2, primaryBuffer,
   );
   const activeEntry = hasValidLtfExecution ? executionEntry : primaryEntry;
-  const activeStopLoss = primaryStop;
+  const activeStopLoss = hasValidLtfExecution ? executionRisk.stopLoss : primaryStop;
   const riskSource: "HTF_PROTECTED" | null = activeEntry == null || activeStopLoss == null
     ? null
     : "HTF_PROTECTED";
   const activeRisk = activeEntry != null && activeStopLoss != null
     ? Math.abs(activeEntry - activeStopLoss)
     : 0;
-  const rr = activeRisk > 0 ? Math.abs(tp2 - activeEntry!) / activeRisk : 0;
+  const rr = hasValidLtfExecution ? executionRisk.rr
+    : activeRisk > 0 ? Math.abs(tp2 - activeEntry!) / activeRisk : 0;
   const stopLoss = activeStopLoss;
   const tp1 = activeEntry == null ? null : activeEntry + (tp2 - activeEntry) * 0.5;
   const reasons: string[] = [];
