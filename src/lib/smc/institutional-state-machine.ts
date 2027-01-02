@@ -438,8 +438,8 @@ function findIdmLedChochConfirmationIndex(
       const priorHigh = [...highs].reverse().find(p => p.index < ll.index && p.index + 2 < ll.index);
       if (!priorHigh) continue;
       const lh = [...highs].reverse().find(p =>
-        p.index > ll.index && p.index + 2 < candles.length &&
-        p.price < priorHigh.price && p.index + 2 < (candles.length - 1)
+        p.index > ll.index &&
+        p.price < priorHigh.price
       );
       if (!lh) continue;
       const lhAvailable = lh.index + 2;
@@ -463,7 +463,7 @@ function findIdmLedChochConfirmationIndex(
     const priorLow = [...lows].reverse().find(p => p.index < hh.index && p.index + 2 < hh.index);
     if (!priorLow) continue;
     const hl = [...lows].reverse().find(p =>
-      p.index > hh.index && p.price > priorLow.price && p.index + 2 < (candles.length - 1)
+      p.index > hh.index && p.price > priorLow.price
     );
     if (!hl) continue;
     const hlAvailable = hl.index + 2;
