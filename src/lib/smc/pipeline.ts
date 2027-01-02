@@ -3,6 +3,7 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
+import { detectSMCZones } from "./zones";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
@@ -13,7 +14,7 @@ import { resolveBias } from "./bias";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  candleOverlapsPoi, estimatedSpread, pushedThrough, riskBuffer,
+  candleOverlapsPoi, evaluateScob, estimatedSpread, pushedThrough, riskBuffer,
   isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
@@ -525,11 +526,68 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const priceAtPOI = tapped && poiInReach;
   const chochQualified = choch.valid && !opposingChochLive && htfPoiValid && priceAtPOI;
 
-  // Institutional CHoCH is the only confirmation and execution authority.
-  let ltfTrigger: "CHOCH" | undefined;
-  let executionObValid = false;
-  let entryA = Number.NaN;
-  let entryB = Number.NaN;
+  // ---- Dual-confirmation LTF race: confirmation-specific execution OB ----
+  // Evaluate SCOB only on the post-POI stream. A pre-POI 3-bar pattern must
+  // never qualify as the execution trigger for this setup.
+  const scob = evaluateScob(waitingForPoiTap ? [] : postPoiCandles, direction);
+  const scobAtPoi = htfPoiValid && setupReady && poiActivationIndex != null;
+  // SCOB is an independent alternative; it must be directional and post-POI,
+  // but does not require a separate CHoCH to be present.
+  const scobFired = scobAtPoi && (scob.phase === "PRE_ENTRY" || scob.phase === "TRIGGERED");
+  // Legacy post-POI detectors remain available for execution-OB construction and diagnostics.
+  // Final trade confirmation is assigned from the institutional state machine below.
+  let ltfTrigger: "CHOCH" | "SCOB" | undefined = chochQualified ? "CHOCH" : scobFired ? "SCOB" : undefined;
+  const ltfConfirmed = ltfTrigger != null;
+
+  // CHoCH pathway: bind the execution OB to a directional zone whose
+  // displacement actually breaks the CHoCH reference level. The CHoCH and zone
+  // detectors confirm structure independently, so requiring identical candle
+  // indices incorrectly rejects valid structures. A zone is eligible only when
+  // its displacement is no later than the CHoCH candle, its broken level is
+  // crossed by that candle's body, and it had not already been mitigated at
+  // confirmation time. Later mitigation is allowed because it can represent
+  // the subsequent execution tap rather than a stale zone.
+  const executionPoi = ltfTrigger === "CHOCH" && choch.index != null
+    ? (() => {
+        const chochLocalIndex = choch.index! - poiActivationIndex!;
+        const confirmation = postPoiCandles[chochLocalIndex];
+        if (!confirmation) return null;
+        const zones = detectSMCZones(postPoiCandles).zones
+          .filter((z) => z.direction === direction)
+          .filter((z) => z.displacementIndex <= chochLocalIndex)
+          .filter((z) => z.mitigatedIndex == null || z.mitigatedIndex > chochLocalIndex)
+          .filter((z) => direction === "LONG"
+            ? confirmation.close > z.brokenLevel
+            : confirmation.close < z.brokenLevel)
+          .sort((a, b) => b.displacementIndex - a.displacementIndex || b.score - a.score);
+        const z = zones[0];
+        if (!z) return null;
+        return {
+          ob: { high: z.high, low: z.low, mid: z.mid, direction, ts: z.ts },
+          fvg: { high: z.fvg.high, low: z.fvg.low, mid: (z.fvg.high + z.fvg.low) / 2, direction, ts: postPoiCandles[z.fvg.index]?.ts ?? z.ts },
+          status: "VALID_PROTECTED" as const,
+          label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
+        };
+      })()
+    : ltfTrigger === "SCOB" && scob.candle1
+      ? (() => {
+          const c1 = scob.candle1!;
+          const c2 = scob.candle2!;
+          const high = c1.high, low = c1.low;
+          const mid = (c1.open + c1.close) / 2;
+          const fvgHigh = direction === "LONG" ? c2.low : c1.low;
+          const fvgLow = direction === "LONG" ? c1.high : c2.high;
+          return {
+            ob: { high, low, mid, direction, ts: c1.ts },
+            fvg: { high: fvgHigh, low: fvgLow, mid: (fvgHigh + fvgLow) / 2, direction, ts: c2.ts },
+            status: "VALID_PROTECTED" as const,
+            label: direction === "LONG" ? "Protected Low" as const : "Protected High" as const,
+          };
+        })()
+      : null;
+  let executionObValid = executionPoi?.status === "VALID_PROTECTED";
+  let entryA = executionObValid ? executionPoi!.fvg?.mid ?? executionPoi!.ob.mid : poi.ob.mid;
+  let entryB = executionObValid ? executionPoi!.ob.mid : poi.ob.mid;
   // New institutional state machine is the sole Core SMC authorization source.
   // It consumes only closed native HTF/LTF candles and keeps the checklist presentation intact.
   // Capture the exact protected→external range used by the authoritative
@@ -692,9 +750,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const coreSMCValid = institutional.authorized && stopGeometryValid;
 
   const crtActive = (() => {
-    // CRT is advisory confluence after the institutional Primary OB has actually
-    // been tapped. Legacy POI activation timestamps are not an authority.
-    if (!institutional.validStructure || !institutional.obTapped || ltfCandles.length < 23) return false;
+    // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
+    // the LTF AFTER the POI has actually been tapped — a 3-candle recovery in open space is noise.
+    if (!htfPoiValid || !tapped || ltfCandles.length < 23) return false;
     const recent = ltfCandles.slice(-3);
     const volMA = ltfCandles.slice(-23, -3).reduce((a, c) => a + c.volume, 0) / 20;
     const recovery = recent[2];
@@ -703,16 +761,15 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : recovery.close < recovery.open && recovery.close < recent[1].open;
     return bodyRecover && recovery.volume >= volMA * 1.5;
   })();
-  // Institutional execution FVG is the structural flip/retest reference.
-  // Only a post-confirmation retest that closes back on the directional side counts.
+  // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
+  // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
   const brActive = (() => {
-    const fvgHigh = institutional.executionFvgHigh;
-    const fvgLow = institutional.executionFvgLow;
-    const fvgTs = institutional.executionFvgTs;
-    if (!institutional.ltfConfirmed || fvgHigh == null || fvgLow == null || fvgTs == null) return false;
-    for (const c of ltfCandles) {
-      if (c.ts <= fvgTs) continue;
-      if (direction === "LONG" ? c.low <= fvgHigh && c.close > fvgHigh : c.high >= fvgLow && c.close < fvgLow) return true;
+    const lvl = choch.preRaidLevel;
+    if (!choch.valid || choch.index == null || lvl == null || !(atr14 > 0)) return false;
+    const tol = atr14 * 0.25;
+    for (let i = choch.index + 1; i < ltfCandles.length; i++) {
+      const c = ltfCandles[i];
+      if (direction === "LONG" ? c.low <= lvl + tol && c.close > lvl : c.high >= lvl - tol && c.close < lvl) return true;
     }
     return false;
   })();
@@ -721,26 +778,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // institutional flow, not by drift. Falls back to the last closed candle when the origin
   // candle isn't on the checklist feed.
   const sdVolumeBacked = (() => {
-    if (!institutional.validStructure || institutional.obTs == null || ck.length < 11) return false;
+    if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
     const win = ck.slice(-21, -1);
     const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
     if (!(volMA > 0)) return false;
     const mult = input.volumeMultiplier ?? 1;
     let origin: Candle | undefined;
-    if (Number.isFinite(institutional.obTs)) {
+    if (Number.isFinite(poi.ob.ts)) {
       // ck is time-sorted: binary-search the OB origin timestamp.
       let lo = 0;
       let hi = ck.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (ck[mid].ts < institutional.obTs!) lo = mid + 1;
+        if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
         else hi = mid;
       }
       const a = ck[Math.max(0, lo - 1)];
       const b = ck[Math.min(ck.length - 1, lo)];
-      origin = !a || b && Math.abs(b.ts - institutional.obTs!) < Math.abs(a.ts - institutional.obTs!) ? b : a;
+      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
       const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
-      if (!origin || Math.abs(origin.ts - institutional.obTs!) > interval * 1.5) origin = undefined;
+      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
     }
     const candle = origin ?? ck[ck.length - 1];
     return candle.volume >= volMA * 1.2 * mult;
@@ -862,7 +919,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     ltfTrigger,
     ltfChochType: ltfTrigger === "CHOCH" ? (institutional.ltfChochType ?? undefined) : undefined,
-    scob: { phase: "NONE", reason: "SCOB is disabled; institutional CHoCH is the only confirmation.", entry: null, anchor: null, candle1Ts: undefined },
+    scob: { phase: scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: "SCOB is not an institutional confirmation path.", entry: null, anchor: null, candle1Ts: undefined },
     protectedLow: direction === "LONG" ? canonicalProtected?.price : undefined,
     protectedHigh: direction === "SHORT" ? canonicalProtected?.price : undefined,
     spread,

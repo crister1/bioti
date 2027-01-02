@@ -356,14 +356,14 @@ describe("Institutional LTF confirmation allowlist", () => {
     expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBeNull();
   });
 
-  it("does not treat a mitigated SCOB as institutional confirmation", () => {
+  it("accepts SCOB only after a third post-tap candle actually mitigates the entry", () => {
     const candles = [
       mk(0,99,100,98,99.5),
       mk(1,100,101,99,100.5),
       mk(2,102,104,101.5,103),
       mk(3,103,104,101.2,102),
     ];
-    expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBeNull();
+    expect(detectPostTapLtfConfirmation(candles, 0, "LONG")).toBe("SCOB");
   });
 
   it("does not reuse a SCOB sequence formed before the POI tap", () => {
