@@ -3,7 +3,6 @@ import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
 import { buildPOI } from "./pois";
-import { detectSMCZones } from "./zones";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
@@ -454,7 +453,6 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
   const setupState: SetupState = "TRACKING";
   const poiActivationTs: number | undefined = undefined;
-  const setupReady = false;
   // Checklist sweep is the raid that created the canonical HTF protected level.
   // It is deliberately not interchangeable with Setup 1's later IDM sweep,
   // Setup 2's engineered-liquidity raid, or Frequency's post-POI LTF sweep.
