@@ -322,7 +322,22 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   // ---- STEP 1: HTF bias (+ counter-trend exception handler) ----------------
   const bias = measure("bias", () => memoized(input, "bias", [views.htf, views.mtf], `${mode}|${matrix.mtf}|${matrix.htf}`, () => resolveBias(views.htf, views.mtf, mode, { mtf: matrix.mtf, htf: matrix.htf })));
-  const direction = bias.direction;
+  // Legacy bias is presentation/tie-break context only. Both directions are
+  // evaluated independently by the institutional authority.
+  const institutionalLong = measure("institutionalStateMachineLong", () =>
+    memoized(input, "institutionalStateMachineLong", [views.htf, ltfCandles],
+      `LONG|${matrix.htf}|${mode}`,
+      () => evaluateInstitutionalEngine(views.htf, ltfCandles, "LONG", undefined, matrix.htf, mode)));
+  const institutionalShort = measure("institutionalStateMachineShort", () =>
+    memoized(input, "institutionalStateMachineShort", [views.htf, ltfCandles],
+      `SHORT|${matrix.htf}|${mode}`,
+      () => evaluateInstitutionalEngine(views.htf, ltfCandles, "SHORT", undefined, matrix.htf, mode)));
+  const institutional = institutionalLong.authorized && institutionalShort.authorized
+    ? (bias.direction === "LONG" ? institutionalLong : institutionalShort)
+    : institutionalLong.authorized ? institutionalLong
+    : institutionalShort.authorized ? institutionalShort
+    : (bias.direction === "LONG" ? institutionalLong : institutionalShort);
+  const direction: Direction = institutional === institutionalLong ? "LONG" : "SHORT";
 
   // ---- Checklist timeframe: 1H by default; 80/20 HTF extreme → 4H (B) / 1D (C) ----
   const tfMap: Record<string, Candle[]> = {
@@ -332,10 +347,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // One structural authority for the whole analysis: the institutional engine
   // supplies the protected pivot, its actual raided pool, and the opposing external
   // liquidity boundary. Do not rebuild these values with the legacy swing validator.
-  const institutional = measure("institutionalStateMachine", () =>
-    memoized(input, "institutionalStateMachine", [views.htf, ltfCandles],
-      `${direction}|${matrix.htf}|${mode}`,
-      () => evaluateInstitutionalEngine(views.htf, ltfCandles, direction, undefined, matrix.htf, mode)));
+
   const authoritativeProtected: StructuralLevel | undefined =
     institutional.validStructure &&
     institutional.protectedLevel != null &&
