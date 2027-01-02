@@ -896,7 +896,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     winRateProjection: Math.min(95, 40 + confluence.total * 0.55),
     criticalFilterFailed,
     failureReasons,
-    tradeStatus: confluence.triggered && ltfTrigger != null && !(ltfTrigger === "SCOB" && scob.phase === "PRE_ENTRY") ? "Execution Triggered" : "Waiting For Entry",
+    tradeStatus: confluence.triggered && ltfTrigger === "CHOCH" ? "Execution Triggered" : "Waiting For Entry",
     choch,
     poi,
     institutionalOb: institutional.obHigh != null && institutional.obLow != null && institutional.obTs != null
@@ -919,7 +919,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     ltfTrigger,
     ltfChochType: ltfTrigger === "CHOCH" ? (institutional.ltfChochType ?? undefined) : undefined,
-    scob: { phase: ltfTrigger === "SCOB" ? scob.phase : scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: scob.reason, entry: scob.entry, anchor: scob.anchor, candle1Ts: scob.candle1?.ts },
+    scob: { phase: scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: "SCOB is not an institutional confirmation path.", entry: null, anchor: null, candle1Ts: undefined },
     protectedLow: direction === "LONG" ? canonicalProtected?.price : undefined,
     protectedHigh: direction === "SHORT" ? canonicalProtected?.price : undefined,
     spread,
