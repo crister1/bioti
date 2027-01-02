@@ -36,6 +36,7 @@ export type Database = {
           user_id: string
           win_rate: number
         }
+        ComputedFields: never
         Insert: {
           asset_type?: string
           created_at?: string
@@ -85,15 +86,16 @@ export type Database = {
           computed_at: string
           id: number
           mode: string
-          payload: Json
+          payload: NonNullable<Json>
           symbol: string
           timeframe: string
         }
+        ComputedFields: never
         Insert: {
           computed_at?: string
           id?: number
           mode: string
-          payload: Json
+          payload: NonNullable<Json>
           symbol: string
           timeframe: string
         }
@@ -101,7 +103,7 @@ export type Database = {
           computed_at?: string
           id?: number
           mode?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           symbol?: string
           timeframe?: string
         }
@@ -121,6 +123,7 @@ export type Database = {
           ts: string
           volume: number
         }
+        ComputedFields: never
         Insert: {
           close: number
           created_at?: string
@@ -158,6 +161,7 @@ export type Database = {
           symbol: string
           ts: string
         }
+        ComputedFields: never
         Insert: {
           asset_type: string
           confidence?: number | null
@@ -189,6 +193,7 @@ export type Database = {
           symbol: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cache_key: string
           created_at?: string
@@ -234,6 +239,7 @@ export type Database = {
           tp2: number | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           closed_at?: string | null
           created_at?: string
@@ -286,6 +292,7 @@ export type Database = {
           verify_sl_liquidity: boolean
           volume_multiplier: number
         }
+        ComputedFields: never
         Insert: {
           auto_favorites?: boolean
           fib_max?: number
@@ -324,6 +331,7 @@ export type Database = {
           symbol: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           asset_type: string
           created_at?: string
