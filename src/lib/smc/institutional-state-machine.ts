@@ -328,7 +328,7 @@ export function selectExternalLiquidityPivot(
 }
 
 
-export type InstitutionalLtfConfirmation = "CHOCH" | "SCOB";
+export type InstitutionalLtfConfirmation = "CHOCH";
 
 /**
  * Select the post-tap execution OB whose displacement confirms the directional
@@ -355,8 +355,9 @@ export function selectLtfExecutionOb(
   const candidate = detectSMCZones(candles).zones
     .filter((zone) => zone.direction === direction)
     .filter((zone) => zone.startIndex > tapIndex && zone.displacementIndex > tapIndex)
-    .filter((zone) => zone.displacementIndex === chochIndex)
+    .filter((zone) => Math.abs(zone.displacementIndex - chochIndex) <= 1)
     .filter((zone) => zone.fvg.index >= zone.displacementIndex && zone.fvg.index <= zone.displacementIndex + 2)
+    .filter((zone) => zone.displacementIndex <= chochIndex)
     .filter((zone) => zone.fvg.index < candles.length)
     // Wick mitigation after FVG completion is a potential proximal-limit fill,
     // not automatic invalidation. Invalidate only on a later body close beyond
@@ -551,34 +552,6 @@ export function hasStrictFourStageChoch(
 }
 
 /**
- * Only a post-tap, closed-candle CHoCH or an actually triggered SCOB qualifies.
- * Return whichever valid confirmation occurred first in candle chronology.
- */
-export function detectPostTapLtfConfirmation(
-  candles: Candle[], tapIndex: number, direction: Direction, strictMode = false,
-  idmSweepIndex = -1,
-): InstitutionalLtfConfirmation | null {
-  if (!Number.isInteger(tapIndex) || tapIndex < 0 || tapIndex >= candles.length - 1) return null;
-
-  const chochIndex = findPostTapChochConfirmationIndex(candles, tapIndex, direction, strictMode, idmSweepIndex);
-  let scobIndex = -1;
-
-  // A SCOB needs two completed setup candles AND a later third candle that
-  // actually mitigates the entry. PRE_ENTRY alone is not confirmation.
-  for (let i = tapIndex + 3; i < candles.length; i++) {
-    const scob = evaluateScob(candles.slice(i - 2, i + 1), direction);
-    if (scob.phase === "TRIGGERED") {
-      scobIndex = i;
-      break;
-    }
-  }
-
-  if (chochIndex < 0 && scobIndex < 0) return null;
-  if (chochIndex >= 0 && (scobIndex < 0 || chochIndex <= scobIndex)) return "CHOCH";
-  return "SCOB";
-}
-
-/**
  * Find the first IDM sweep after the IDM pivot becomes available, then the
  * first primary-OB overlap on a distinct later candle. The sweep candle
  * itself cannot also satisfy the tap stage; pre-sweep overlaps are ignored.
@@ -593,7 +566,7 @@ export function findPostSweepObTapIndices(
 ): { sweepIndex: number; tapIndex: number } {
   let sweepIndex = -1;
   let tapIndex = -1;
-  const sweepPip = pipSize(candles[candles.length - 1]?.close ?? idmLevel);
+  const sweepPip = pipSize(idmLevel);
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -632,7 +605,7 @@ export function evaluateInstitutionalEngine(
     protectedSweptLevel: null, protectedSweepIndex: null,
     externalLiquidity: null, externalIndex: null, externalTs: null, equilibrium: null,
     premiumDiscount: "UNAVAILABLE", obHigh: null, obLow: null, obTs: null, idmLevel: null,
-    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null,
+    idmSwept: false, obTapped: false, ltfConfirmed: false, ltfConfirmation: null, ltfChochType: null,
     executionObHigh: null, executionObLow: null, executionObTs: null,
     executionFvgHigh: null, executionFvgLow: null, executionFvgTs: null,
     executionEntry: null, activeEntry: null, activeStopLoss: null, riskSource: null,
@@ -750,9 +723,16 @@ export function evaluateInstitutionalEngine(
       candidateFailure ??= "The candidate order block is not causally linked to the BOS displacement and FVG.";
       continue;
     }
-    const candidateObInvalidated = direction === "LONG"
-      ? suffixMinClose[candidateObIndex + 1] < candidateOb.low
-      : suffixMaxClose[candidateObIndex + 1] > candidateOb.high;
+    const candidateObBodyMidpoint = (candidateOb.open + candidateOb.close) / 2;
+    const htfInvalidated = htf.slice(candidateObIndex + 1).some(candle =>
+      direction === "LONG" ? candle.close < candidateObBodyMidpoint : candle.close > candidateObBodyMidpoint
+    );
+    // LTF closes invalidate while the next HTF candle is still forming.
+    const ltfInvalidated = ltf.some(candle =>
+      candle.ts > candidateOb.ts &&
+      (direction === "LONG" ? candle.close < candidateObBodyMidpoint : candle.close > candidateObBodyMidpoint)
+    );
+    const candidateObInvalidated = htfInvalidated || ltfInvalidated;
     if (candidateObInvalidated) {
       candidateFailure ??= "The primary order block was invalidated by a candle-body close.";
       continue;
