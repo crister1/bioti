@@ -692,9 +692,9 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const coreSMCValid = institutional.authorized && stopGeometryValid;
 
   const crtActive = (() => {
-    // CRT is a POI reaction, not an abstract pattern: the volatility recovery must print on
-    // the LTF AFTER the POI has actually been tapped — a 3-candle recovery in open space is noise.
-    if (!htfPoiValid || !tapped || ltfCandles.length < 23) return false;
+    // CRT is advisory confluence after the institutional Primary OB has actually
+    // been tapped. Legacy POI activation timestamps are not an authority.
+    if (!institutional.validStructure || !institutional.obTapped || ltfCandles.length < 23) return false;
     const recent = ltfCandles.slice(-3);
     const volMA = ltfCandles.slice(-23, -3).reduce((a, c) => a + c.volume, 0) / 20;
     const recovery = recent[2];
@@ -703,15 +703,16 @@ function runPipeline(input: ProcessInput): AnalysisResult {
       : recovery.close < recovery.open && recovery.close < recent[1].open;
     return bodyRecover && recovery.volume >= volMA * 1.5;
   })();
-  // Independent predictor: AFTER the CHoCH body close, price must pull back and retest the
-  // broken flip level (wick within 0.25·ATR) while closing on the breakout side.
+  // Institutional execution FVG is the structural flip/retest reference.
+  // Only a post-confirmation retest that closes back on the directional side counts.
   const brActive = (() => {
-    const lvl = choch.preRaidLevel;
-    if (!choch.valid || choch.index == null || lvl == null || !(atr14 > 0)) return false;
-    const tol = atr14 * 0.25;
-    for (let i = choch.index + 1; i < ltfCandles.length; i++) {
-      const c = ltfCandles[i];
-      if (direction === "LONG" ? c.low <= lvl + tol && c.close > lvl : c.high >= lvl - tol && c.close < lvl) return true;
+    const fvgHigh = institutional.executionFvgHigh;
+    const fvgLow = institutional.executionFvgLow;
+    const fvgTs = institutional.executionFvgTs;
+    if (!institutional.ltfConfirmed || fvgHigh == null || fvgLow == null || fvgTs == null) return false;
+    for (const c of ltfCandles) {
+      if (c.ts <= fvgTs) continue;
+      if (direction === "LONG" ? c.low <= fvgHigh && c.close > fvgHigh : c.high >= fvgLow && c.close < fvgLow) return true;
     }
     return false;
   })();
@@ -720,26 +721,26 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   // institutional flow, not by drift. Falls back to the last closed candle when the origin
   // candle isn't on the checklist feed.
   const sdVolumeBacked = (() => {
-    if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
+    if (!institutional.validStructure || institutional.obTs == null || ck.length < 11) return false;
     const win = ck.slice(-21, -1);
     const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
     if (!(volMA > 0)) return false;
     const mult = input.volumeMultiplier ?? 1;
     let origin: Candle | undefined;
-    if (Number.isFinite(poi.ob.ts)) {
+    if (Number.isFinite(institutional.obTs)) {
       // ck is time-sorted: binary-search the OB origin timestamp.
       let lo = 0;
       let hi = ck.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
+        if (ck[mid].ts < institutional.obTs!) lo = mid + 1;
         else hi = mid;
       }
       const a = ck[Math.max(0, lo - 1)];
       const b = ck[Math.min(ck.length - 1, lo)];
-      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
+      origin = !a || b && Math.abs(b.ts - institutional.obTs!) < Math.abs(a.ts - institutional.obTs!) ? b : a;
       const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
-      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
+      if (!origin || Math.abs(origin.ts - institutional.obTs!) > interval * 1.5) origin = undefined;
     }
     const candle = origin ?? ck[ck.length - 1];
     return candle.volume >= volMA * 1.2 * mult;
