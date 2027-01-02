@@ -732,7 +732,7 @@ export function evaluateInstitutionalEngine(
     );
     // LTF closes invalidate while the next HTF candle is still forming.
     const ltfInvalidated = ltf.some(candle =>
-      candle.ts > candidateOb.ts &&
+      candle.ts >= candidateOb.ts + timeframeDurationMs(htfTimeframe) &&
       (direction === "LONG" ? candle.close < candidateObBodyMidpoint : candle.close > candidateObBodyMidpoint)
     );
     const candidateObInvalidated = htfInvalidated || ltfInvalidated;
