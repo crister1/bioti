@@ -716,34 +716,31 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     }
     return false;
   })();
-  // Volume-backed S&D: the POI's own displacement candle (nearest the OB origin timestamp on
-  // the checklist feed) must carry ≥1.2× the preceding 20-bar volume — the zone was built by
-  // institutional flow, not by drift. Falls back to the last closed candle when the origin
-  // candle isn't on the checklist feed.
+  // Volume-backed S&D is supplemental, but its structural anchor must come from the
+  // institutional state machine's selected Primary OB. Do not fall back to a legacy POI
+  // or an unrelated latest candle when the institutional origin is unavailable.
   const sdVolumeBacked = (() => {
-    if (poi.status !== "VALID_PROTECTED" || ck.length < 11) return false;
+    const primaryObTs = institutional.obTs;
+    if (institutional.obHigh == null || institutional.obLow == null ||
+        primaryObTs == null || ck.length < 11) return false;
     const win = ck.slice(-21, -1);
     const volMA = win.reduce((a, c) => a + c.volume, 0) / win.length;
     if (!(volMA > 0)) return false;
     const mult = input.volumeMultiplier ?? 1;
-    let origin: Candle | undefined;
-    if (Number.isFinite(poi.ob.ts)) {
-      // ck is time-sorted: binary-search the OB origin timestamp.
-      let lo = 0;
-      let hi = ck.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (ck[mid].ts < poi.ob.ts) lo = mid + 1;
-        else hi = mid;
-      }
-      const a = ck[Math.max(0, lo - 1)];
-      const b = ck[Math.min(ck.length - 1, lo)];
-      origin = !a || b && Math.abs(b.ts - poi.ob.ts) < Math.abs(a.ts - poi.ob.ts) ? b : a;
-      const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
-      if (!origin || Math.abs(origin.ts - poi.ob.ts) > interval * 1.5) origin = undefined;
+    // ck is time-sorted: binary-search the institutional Primary OB origin timestamp.
+    let lo = 0;
+    let hi = ck.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ck[mid].ts < primaryObTs) lo = mid + 1;
+      else hi = mid;
     }
-    const candle = origin ?? ck[ck.length - 1];
-    return candle.volume >= volMA * 1.2 * mult;
+    const a = ck[Math.max(0, lo - 1)];
+    const b = ck[Math.min(ck.length - 1, lo)];
+    const origin = !a || b && Math.abs(b.ts - primaryObTs) < Math.abs(a.ts - primaryObTs) ? b : a;
+    const interval = ck.length > 1 ? ck[ck.length - 1].ts - ck[ck.length - 2].ts : Infinity;
+    if (!origin || Math.abs(origin.ts - primaryObTs) > interval * 1.5) return false;
+    return origin.volume >= volMA * 1.2 * mult;
   })();
   // Macro Horizontal S&R: a direction-aware macro boundary (support BELOW a long entry,
   // resistance ABOVE a short entry — the POI leg extreme or the nearest un-swept pool) that
