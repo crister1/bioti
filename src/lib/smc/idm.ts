@@ -48,7 +48,7 @@ export function findBestInducementForPOI(
     for (let j = 1; j <= lookback; j++) {
       const before = direction === "LONG" ? candles[i - j].low : candles[i - j].high;
       const after = direction === "LONG" ? candles[i + j].low : candles[i + j].high;
-      if (direction === "LONG" ? before <= price || after <= price : before >= price || after >= price) {
+      if (direction === "LONG" ? before < price || after < price : before > price || after > price) {
         isSwing = false;
         break;
       }
@@ -61,7 +61,9 @@ export function findBestInducementForPOI(
   // The IDM is the FIRST qualifying post-BOS liquidity swing, not the
   // closest swing found after scanning the entire history. Only the first
   // chronological pair may qualify as an equal-low/high liquidity pool.
-  const tolerance = (poi.top - poi.bottom) * 0.25;
+  // Price-scale tolerance independent of the width of the selected OB.
+  const referencePrice = Math.abs(candidateSwings[0].price);
+  const tolerance = Math.max(referencePrice * 0.0005, Number.EPSILON * referencePrice * 16);
   const first = candidateSwings[0];
   const second = candidateSwings[1];
   if (second && Math.abs(second.price - first.price) <= tolerance) {
