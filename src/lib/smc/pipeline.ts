@@ -2,7 +2,6 @@ import type { AnalysisResult, Candle, Direction, Mode, POI, TimeframeMatrix, Che
 import { atr } from "./atr";
 import { buildLiquidityPools, distancePct, unsweptPoolsBeyondSL } from "./liquidity";
 import { detectCHoCH } from "./choch";
-import { buildPOI } from "./pois";
 import { fibLevel, fibZone, validFibEntry } from "./fib";
 import { runPDArrayEngine } from "./pdArrayEngine";
 import { resolveMatrixPD, getChecklistTargetTimeframe } from "./pdMatrixResolver";
@@ -13,7 +12,7 @@ import { resolveBias } from "./bias";
 import { applyTwoTierBtcConfluence, buildBTCMacroState, type HierarchyType } from "./twoTierBtcConfluence";
 import type { BTCCandles } from "./btc-context";
 import {
-  candleOverlapsPoi, estimatedSpread, pushedThrough, riskBuffer,
+  candleOverlapsPoi, estimatedSpread, riskBuffer,
   isCanonicalProtectedSweep, type POITrack, type SetupState, type StructuralLevel,
 } from "./institutional";
 import { idmTrackingTimeframes } from "./matrix";
@@ -389,68 +388,30 @@ function runPipeline(input: ProcessInput): AnalysisResult {
 
   const pools = measure("liquidityPools", () => memoized(input, "liquidityPools", [ck], "", () => buildLiquidityPools(ck)));
 
-  // ---- STEP 2: Dual-POI — Extreme (HTF swing origin) + Decisional (MTF) -----
-  const extremeSrc = views.htf.length >= 12 ? views.htf : views.mtf;
-  const extremeOrigin = extremeSrc === views.htf ? "HTF" : "MTF";
-  const protectedAnchorKey = canonicalProtected
-    ? `${canonicalProtected.tag}|${canonicalProtected.price}|${canonicalProtected.ts}`
-    : "missing-protected-anchor";
-  const extremePoi = measure("buildPOI", () => memoized(
-    input, "buildPOI", [extremeSrc], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(extremeSrc, direction, canonicalProtected, extremeSrc === views.htf),
-  ));
-  const decisionalPoi = measure("buildPOI", () => memoized(
-    input, "buildPOI", [views.mtf], `${direction}|${protectedAnchorKey}`,
-    () => buildPOI(views.mtf, direction, canonicalProtected),
-  ));
-  // Setup 1/2 routing is based on the actual Extreme POI midpoint, not the
-  // latest market close. This prevents a deep-discount/premium POI from
-  // authorizing Setup 1 merely because price has since moved away from it.
-  const deepPdExtreme = extremePoi.status === "VALID_PROTECTED" && isDeepPdExtreme(
-    direction,
-    extremePoi.ob.mid,
-    canonicalRange?.protectedLevel,
-    canonicalRange?.externalRange,
-  );
-  // Decisional POIs require MTF alignment with the directional HTF bias.
-  // Extreme POIs use the HTF bias alone; MTF alignment is deliberately optional.
-  const decisionalBlocked = !passesPoiBiasAlignment(
-    "DECISIONAL", bias.htfBias, bias.mtfBias, direction, bias.counterTrendAllowed,
-  );
-  // Price pushing completely through the Decisional zone re-routes tracking to the Extreme POI.
-  const decisionalBroken =
-    decisionalPoi.status === "VALID_PROTECTED" &&
-    pushedThrough(ltfCandles, decisionalPoi.ob.high, decisionalPoi.ob.low, direction, decisionalPoi.ob.ts);
-  const tfCandles: Record<string, Candle[]> = { [matrix.ltf]: ltfCandles, [matrix.mtf]: views.mtf };
-  const feedsFor = (t: POITrack) => idmTrackingTimeframes(matrix, t).map((tf) => ({ tf, candles: tfCandles[tf] ?? [] }));
-
-  // Concurrent Dual-POI: both tracks are evaluated every cycle; the track price is actually
-  // working (a ready setup) wins. Decisional has priority only when both are ready.
-  // Both POI tracks and all chart/report consumers share the same HTF institutional level.
-  // Execution POI diagnostics remain available; all PD decisions use canonical HTF levels.
-
-  // Extreme POI PD is the directional gate for the MTF Decisional POI.
-  // Build the range from the Extreme POI's native hierarchy, anchored to its protected
-  // external level where available; then test the MTF Decisional POI midpoint inside it.
-  const extremePd = measure("extremePoiPd", () =>
-    memoized(input, "extremePoiPd", [views.htf],
-      `canonical|${canonicalRange?.protectedLevel ?? "missing"}|${canonicalRange?.externalRange ?? "missing"}|${direction}`,
-      () => canonicalRange ? runPDArrayEngine(views.htf, { dealingRange: canonicalRange }) : null));
-  const extremePdHigh = extremePd?.state.highestHigh ?? 0;
-  const extremePdLow = extremePd?.state.lowestLow ?? 0;
-  const extremePdRangeValid = !!canonicalRange && extremePdHigh > extremePdLow &&
-    Number.isFinite(extremePdHigh) && Number.isFinite(extremePdLow);
-  const extremePoiPdQualified = decisionalPoi.status === "VALID_PROTECTED" && extremePdRangeValid &&
-    validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction);
-  const decisionalEligible = !deepPdExtreme && decisionalPoi.status === "VALID_PROTECTED" &&
-    !decisionalBroken && !decisionalBlocked && extremePoiPdQualified;
-
-  // Setup 1 and Setup 2 are paused for this isolation run. Keep only the
-  // structurally selected protected POI as shared context; neither legacy
-  // evaluator may select, activate, or authorize an entry.
-  const poiTrack: POITrack = decisionalEligible ? "DECISIONAL" : "EXTREME";
-  const poi: POI = poiTrack === "DECISIONAL" ? decisionalPoi : extremePoi;
-  const poiOrigin = poiTrack === "DECISIONAL" ? "MTF" : extremeOrigin;
+  // ---- STEP 2: Institutional Primary POI adapter -------------------------
+  // Structural ownership stays in the institutional state machine. This POI
+  // object exists only to preserve the AnalysisResult/chart compatibility shape;
+  // it does not select, qualify, or authorize a separate legacy POI.
+  const primaryObValid = institutional.obHigh != null &&
+    institutional.obLow != null && institutional.obTs != null &&
+    Number.isFinite(institutional.obHigh) && Number.isFinite(institutional.obLow) &&
+    institutional.obHigh > institutional.obLow;
+  const poi: POI = {
+    ob: primaryObValid
+      ? {
+          high: institutional.obHigh!,
+          low: institutional.obLow!,
+          mid: (institutional.obHigh! + institutional.obLow!) / 2,
+          direction,
+          ts: institutional.obTs!,
+        }
+      : { high: 0, low: 0, mid: 0, direction, ts: 0 },
+    status: primaryObValid ? "VALID_PROTECTED" : "PENDING",
+    label: direction === "LONG" ? "Protected Low" : "Protected High",
+    ...(institutional.idmLevel != null ? { inducementPrice: institutional.idmLevel } : {}),
+  };
+  const poiTrack: POITrack = "EXTREME";
+  const poiOrigin = "HTF";
   const setupState: SetupState = "TRACKING";
   const poiActivationTs: number | undefined = undefined;
   // Checklist sweep is the raid that created the canonical HTF protected level.
@@ -630,14 +591,11 @@ function runPipeline(input: ProcessInput): AnalysisResult {
   const fibValid = fibRangeValid &&
     executionObValid &&
     validFibEntry(entryB, swingHigh, swingLow, direction);
-  // Report the Extreme POI PD gate applied to the MTF Decisional POI.
-  // The qualification is independent of the selected execution track so the report
-  // can show why a Decisional MTF setup was accepted or rejected.
-  const htfPdQualified = decisionalPoi.status !== "VALID_PROTECTED"
+  // Diagnostic qualification now measures the institutional Primary OB,
+  // not a separately rebuilt legacy Decisional POI.
+  const htfPdQualified = !primaryObValid || !extremePdRangeValid
     ? null
-    : extremePdRangeValid
-      ? validFibEntry(decisionalPoi.ob.mid, extremePdHigh, extremePdLow, direction)
-      : null;
+    : validFibEntry(poi.ob.mid, extremePdHigh, extremePdLow, direction);
 
   const volMA5 = ck.slice(-6, -1).reduce((a, c) => a + c.volume, 0) / 5;
   const volumeOK = ck[ck.length - 1].volume >= volMA5 * (input.volumeMultiplier ?? 1);
