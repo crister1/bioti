@@ -862,7 +862,7 @@ function runPipeline(input: ProcessInput): AnalysisResult {
     setupState,
     ltfTrigger,
     ltfChochType: ltfTrigger === "CHOCH" ? (institutional.ltfChochType ?? undefined) : undefined,
-    scob: { phase: scob.phase === "CANCELLED" && scobAtPoi ? "CANCELLED" : "NONE", reason: "SCOB is not an institutional confirmation path.", entry: null, anchor: null, candle1Ts: undefined },
+    scob: { phase: "NONE", reason: "SCOB is disabled; institutional CHoCH is the only confirmation.", entry: null, anchor: null, candle1Ts: undefined },
     protectedLow: direction === "LONG" ? canonicalProtected?.price : undefined,
     protectedHigh: direction === "SHORT" ? canonicalProtected?.price : undefined,
     spread,
